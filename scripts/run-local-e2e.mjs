@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import pg from 'pg';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { migrate } from './migrate.mjs';
 import path from 'node:path';
 
 const SUPABASE_CLI_VERSION = '2.109.1';
@@ -92,20 +93,11 @@ const env = {
   E2E_PRODUCTION_BUILD: '1',
 };
 
-if (!reuseLocalDatabase) {
-  console.log('Applying the application schema to local Supabase...');
-  npx(['--no-install', 'drizzle-kit', 'push', '--force'], { env });
-} else {
-  console.log('Reusing the verified local database for a fast developer rerun...');
-}
-
 const database = new pg.Client({ connectionString: local.DB_URL });
 await database.connect();
 try {
-  for (const script of ['audit-backend', 'enable-rls', 'enable-realtime']) {
-    await database.query(readFileSync('scripts/' + script + '.sql', 'utf8'));
-  }
-  await database.query("NOTIFY pgrst, 'reload schema'");
+  console.log('Applied local migrations', await migrate(database));
+  if ((await migrate(database)).length) throw new Error('Second migration pass was not a no-op.');
 } finally {
   await database.end();
 }

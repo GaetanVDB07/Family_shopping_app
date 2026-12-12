@@ -25,7 +25,7 @@ interface SortableGroceryItemRowProps {
   item: GroceryItem;
   onToggle: (id: number) => void;
   onDelete: (item: GroceryItem, source: GroceryItemDeleteSource) => void;
-  onUpdate?: (id: number, updates: GroceryItemEditValues) => Promise<void> | void;
+  onUpdate?: (id: number, updates: GroceryItemEditValues, original: GroceryItem) => Promise<void> | void;
   disabled?: boolean;
 }
 
@@ -80,7 +80,7 @@ interface SortableGroceryListProps {
   onReorder: (orderedIds: number[]) => void;
   onToggle: (id: number) => void;
   onDelete: (item: GroceryItem, source: GroceryItemDeleteSource) => void;
-  onUpdate?: (id: number, updates: GroceryItemEditValues) => Promise<void> | void;
+  onUpdate?: (id: number, updates: GroceryItemEditValues, original: GroceryItem) => Promise<void> | void;
   disabled?: boolean;
 }
 
@@ -136,7 +136,7 @@ export function SortableGroceryList({
 
             return (
             <div
-              key={`pending-${item.id}-${item.name}`}
+              key={item.id}
               className={enterAnimation.className}
               style={enterAnimation.style}
             >

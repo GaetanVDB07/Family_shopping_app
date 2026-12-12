@@ -27,7 +27,7 @@ interface GroceryItemProps {
   item: GroceryItem;
   onToggle: (id: number) => void;
   onDelete: (item: GroceryItem, source: GroceryItemDeleteSource) => void;
-  onUpdate?: (id: number, updates: GroceryItemEditValues) => Promise<void> | void;
+  onUpdate?: (id: number, updates: GroceryItemEditValues, original: GroceryItem) => Promise<void> | void;
   dragHandleProps?: React.ButtonHTMLAttributes<HTMLButtonElement>;
   dragHandleRef?: React.Ref<HTMLButtonElement>;
 }
@@ -91,6 +91,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   const [isDragging, setIsDragging] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const original = useRef(item);
   const [editName, setEditName] = useState(item.name);
   const [editQuantity, setEditQuantity] = useState(item.quantity ?? "");
   const [editUnit, setEditUnit] = useState(item.unit ?? "");
@@ -150,6 +151,8 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   const handleMouseLeave = () => setIsPressed(false);
 
   const startEdit = () => {
+    // Realtime can update item props while the shopper is typing.
+    original.current = item;
     setEditName(item.name);
     setEditQuantity(item.quantity ?? "");
     setEditUnit(item.unit ?? "");
@@ -177,7 +180,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
         quantity: editQuantity.trim() || null,
         unit: editUnit.trim() || null,
         notes: editNotes.trim() || null,
-      });
+      }, original.current);
       setIsEditing(false);
     } catch {
       // The parent mutation shows the toast and rolls back optimistic state.

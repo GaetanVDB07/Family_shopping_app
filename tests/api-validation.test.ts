@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import {
   createFamilyRequestSchema,
   createGroceryItemRequestSchema,
+  deleteGroceryItemRequestSchema,
   joinFamilyRequestSchema,
   reorderGroceryItemsRequestSchema,
   updateGroceryItemRequestSchema,
@@ -22,6 +23,15 @@ describe("API request schemas", () => {
   it("rejects whitespace-only family names", () => {
     const result = createFamilyRequestSchema.safeParse({ name: "   " });
     expect(result.success).toBe(false);
+  });
+
+  it("only accepts explicit active-row preconditions with recognized fields", () => {
+    for (const expected of [{}, { archivedAt: '2026-01-01' }, { archivedAt: null, addedBy: 'other' }]) {
+      expect(deleteGroceryItemRequestSchema.safeParse({ expected }).success).toBe(false);
+      expect(updateGroceryItemRequestSchema.safeParse({ expected, completed: true }).success).toBe(false);
+    }
+    const expected = { archivedAt: null, name: " Oude naam ", notes: null };
+    expect(deleteGroceryItemRequestSchema.parse({ expected }).expected).toEqual(expected);
   });
 
   it("accepts trimmed family names", () => {

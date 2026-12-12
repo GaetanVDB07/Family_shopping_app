@@ -17,6 +17,7 @@ jobs:
           set -euo pipefail
 
           if [[ "$HEAD_REF" =~ ^feature/ ]] \
+            || [[ "$HEAD_REF" =~ ^dependabot/ && "${{ github.event.pull_request.user.login }}" == "dependabot[bot]" ]] \
             || [[ "$HEAD_REF" =~ ^fix/ ]] \
             || [[ "$HEAD_REF" =~ ^cursor/ ]] \
             || [[ "$HEAD_REF" =~ ^automation/sync-main- ]]; then

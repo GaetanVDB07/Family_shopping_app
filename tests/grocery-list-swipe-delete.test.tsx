@@ -155,7 +155,7 @@ describe("GroceryList swipe-delete warning", () => {
     expect(deleteMutate).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Melk verwijderen" })).not.toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(6000); });
-    expect(deleteMutate).toHaveBeenCalledWith(1);
+    expect(deleteMutate).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
     expect(localStorage.getItem("swipe-delete-warning-shown-at:user-1")).not.toBeNull();
   });
 
@@ -181,7 +181,7 @@ describe("GroceryList swipe-delete warning", () => {
     fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
     fireEvent(window, new PopStateEvent("popstate"));
     act(() => { vi.advanceTimersByTime(7000); });
-    expect(deleteMutate).toHaveBeenCalledExactlyOnceWith(1);
+    expect(deleteMutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 1 }));
   });
 
   it("queues a delete when connectivity drops during Undo", () => {
@@ -231,7 +231,7 @@ describe("GroceryList swipe-delete warning", () => {
     expect(deleteMutate).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Melk verwijderen" })).not.toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(6000); });
-    expect(deleteMutate).toHaveBeenCalledWith(1);
+    expect(deleteMutate).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
     expect(screen.queryByText("Item verwijderen?")).not.toBeInTheDocument();
   });
 
@@ -243,7 +243,7 @@ describe("GroceryList swipe-delete warning", () => {
     expect(deleteMutate).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Melk verwijderen" })).not.toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(6000); });
-    expect(deleteMutate).toHaveBeenCalledWith(1);
+    expect(deleteMutate).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
     expect(screen.queryByText("Item verwijderen?")).not.toBeInTheDocument();
   });
 });

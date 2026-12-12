@@ -55,7 +55,7 @@ test.describe.serial('mobile release flow', () => {
 
     await expect(page.getByRole('heading', { name: familyName })).toBeVisible();
     await page.getByPlaceholder('Voeg een item toe...').fill(itemName);
-    await page.getByRole('button', { name: `Voeg ${itemName} toe` }).click();
+    await page.getByRole('button', { name: `Voeg toe (${itemName})` }).click();
     await expect(page.getByText(itemName, { exact: true })).toBeVisible();
 
     const toggleResponse = page.waitForResponse((response) => (
@@ -97,7 +97,7 @@ test.describe.serial('mobile release flow', () => {
       await expect(page.getByText(itemName, { exact: true })).toBeVisible();
       const offlineItem = 'Offline appels';
       await page.getByPlaceholder('Voeg een item toe...').fill(offlineItem);
-      await page.getByRole('button', { name: `Voeg ${offlineItem} toe` }).tap();
+      await page.getByRole('button', { name: `Voeg toe (${offlineItem})` }).tap();
       await expect(page.getByText(offlineItem, { exact: true })).toBeVisible();
       const synced = page.waitForResponse(response =>
         response.request().method() === 'POST' && response.url().endsWith('/api/grocery-items') && response.ok());

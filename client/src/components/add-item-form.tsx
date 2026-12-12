@@ -304,7 +304,7 @@ export function AddItemForm({
             <Button
               type="submit"
               disabled={isLoading || isSubmitting || !canSubmit}
-              aria-label={name.trim() ? `Voeg ${name.trim()} toe` : "Voeg item toe"}
+              aria-label={name.trim() ? `Voeg toe (${name.trim()})` : "Voeg item toe"}
               className={`
                 bg-primary hover:bg-green-700 text-white font-medium
                 rounded-xl transition-all duration-200 text-base
@@ -359,7 +359,7 @@ export function AddItemForm({
             <button
               type="button"
               onClick={() => setShowDetails((current) => !current)}
-              className="min-h-11 flex items-center gap-1 text-sm font-medium text-primary hover:text-green-700 transition-colors"
+              className="min-h-11 flex items-center gap-1 text-sm font-medium text-primary hover:text-green-700 dark:text-green-400 dark:hover:text-green-300 transition-colors"
               aria-expanded={showDetails}
             >
               {showDetails ? (

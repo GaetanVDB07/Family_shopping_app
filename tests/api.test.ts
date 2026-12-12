@@ -68,7 +68,7 @@ async function callHandler(method: string, url: string, headers: Record<string, 
   return res;
 }
 
-describe('api/index.js integration', () => {
+describe('API entry point integration', () => {
   beforeEach(() => {
     vi.resetModules();
     process.env.DATABASE_URL = 'postgres://test';
@@ -98,6 +98,7 @@ describe('api/index.js integration', () => {
   });
 
   it('requires authentication on protected routes', async () => {
+    expect((await callHandler('POST', '/api/client-errors')).statusCode).toBe(401);
     const res = await callHandler('GET', '/api/user/family');
 
     expect(res.statusCode).toBe(401);

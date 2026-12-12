@@ -5,6 +5,8 @@ import {
   replayGroceryMutationQueue,
   recoverLegacyGroceryQueue,
   purgeQueuedGroceryMutations,
+  inspectGroceryQueue,
+  resolveGroceryConflict,
 } from "@/lib/offline-grocery-queue";
 import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
 import type { GroceryItem } from "@shared/schema";
@@ -16,7 +18,8 @@ const add = {
   payload: { tempId: -1, name: "Melk", addedBy: owner, completed: false },
 } as const;
 const toggle = { type: "toggle", payload: { id: 12, completed: true } } as const;
-const remove = { type: "delete", payload: { id: 13 } } as const;
+const before = { name: "Melk", quantity: "1", unit: "L", notes: null, completed: false };
+const remove = { type: "delete", payload: { id: 13 }, before } as const;
 const pending = () => getQueuedGroceryMutations(family, owner);
 const response = { json: async () => ({ id: 99 }) };
 const legacyKey = "grocery-mutation-queue:v1:family-1";
@@ -71,7 +74,9 @@ describe("offline grocery queue", () => {
     const apiRequest = vi.fn();
     await replayGroceryMutationQueue(family, apiRequest, "user-2");
     expect(apiRequest).toHaveBeenCalledTimes(1);
-    expect(apiRequest).toHaveBeenCalledWith("DELETE", "/api/grocery-items/13?familyId=family-1");
+    expect(apiRequest).toHaveBeenCalledWith("DELETE", "/api/grocery-items/13?familyId=family-1", {
+      expected: { ...before, archivedAt: null },
+    });
     expect(pending()).toHaveLength(2);
   });
 
@@ -88,9 +93,73 @@ describe("offline grocery queue", () => {
       name: "Melk", addedBy: owner, completed: false, familyId: family, clientMutationId: first.clientMutationId,
     });
     expect(apiRequest).toHaveBeenNthCalledWith(2, "PATCH", "/api/grocery-items/12", {
-      completed: true, familyId: family,
+      completed: true, familyId: family, expected: { completed: false, archivedAt: null },
     });
     expect(pending()).toEqual([]);
+  });
+
+  it("isolates one conflicting row and rebases only reviewed fields onto the shared item", async () => {
+    const api = vi.fn().mockRejectedValueOnce({ status: 409 }).mockResolvedValue({});
+    enqueueGroceryMutation(family, { type: "edit", before, payload: { id: 12, updates: { quantity: "3" } } }, owner);
+    enqueueGroceryMutation(family, { ...toggle, before: { ...before, quantity: "3" } }, owner);
+    enqueueGroceryMutation(family, remove, owner);
+    expect(await replayGroceryMutationQueue(family, api, owner)).toEqual({ replayed: 1, remaining: 0, failed: false });
+    expect(api).toHaveBeenNthCalledWith(1, "PATCH", "/api/grocery-items/12", {
+      familyId: family, quantity: "3", expected: { quantity: "1", archivedAt: null },
+    });
+    expect(api).toHaveBeenCalledTimes(2);
+    const server = { ...before, familyId: family, id: 12, quantity: "2", notes: "Bio" } as GroceryItem;
+    expect(applyQueuedGroceryMutations(family, [server], owner)).toEqual([server]);
+    await replayGroceryMutationQueue(family, api, owner);
+    expect(api).toHaveBeenCalledTimes(2);
+    const { conflicts: [conflict] } = inspectGroceryQueue(family, owner);
+    expect(conflict.entries).toHaveLength(2);
+    expect(await resolveGroceryConflict(conflict, "retry", server)).toBe(true);
+    await replayGroceryMutationQueue(family, api, owner);
+    expect(api).toHaveBeenLastCalledWith("PATCH", "/api/grocery-items/12", {
+      familyId: family, quantity: "3", completed: true, expected: { quantity: "2", completed: false, archivedAt: null },
+    });
+    expect(pending()).toEqual([]);
+  });
+
+  it("never revives a removed row and only makes a new copy after an explicit choice", async () => {
+    enqueueGroceryMutation(family, { ...toggle, before }, owner);
+    const api = vi.fn().mockRejectedValueOnce({ status: 404 }).mockResolvedValue(response);
+    await replayGroceryMutationQueue(family, api, owner);
+    const { conflicts: [conflict] } = inspectGroceryQueue(family, owner);
+    expect(await resolveGroceryConflict(conflict, "retry")).toBe(false);
+    expect(await resolveGroceryConflict(conflict, "retry", { id: 12, familyId: family, archivedAt: new Date() } as GroceryItem)).toBe(false);
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(await resolveGroceryConflict(conflict, "copy")).toBe(true);
+    expect(await resolveGroceryConflict(conflict, "copy")).toBe(false);
+    await replayGroceryMutationQueue(family, api, owner);
+    expect(api).toHaveBeenLastCalledWith("POST", "/api/grocery-items", expect.objectContaining({
+      familyId: family, name: "Melk", completed: true, clientMutationId: expect.any(String),
+    }));
+    expect(pending()).toEqual([]);
+  });
+
+  it("requires review for old unguarded deletes and protects against stale decisions in another tab", async () => {
+    const api = vi.fn();
+    enqueueGroceryMutation(family, { type: "delete", payload: { id: 12 } }, owner);
+    await replayGroceryMutationQueue(family, api, owner);
+    const { conflicts: [conflict] } = inspectGroceryQueue(family, owner);
+    expect(conflict.entries[0].conflict).toBe("legacy");
+    enqueueGroceryMutation(family, toggle, owner);
+    expect(await resolveGroceryConflict(conflict, "discard")).toBe(false);
+    expect(api).not.toHaveBeenCalled();
+    const { conflicts: [latest] } = inspectGroceryQueue(family, owner);
+    expect(await resolveGroceryConflict(latest, "discard")).toBe(true);
+    expect(pending()).toEqual([]);
+  });
+
+  it.each([401, 403, 429, 500])("retains the queue on %i and does not mislabel it as a conflict", async status => {
+    const api = vi.fn().mockRejectedValue({ status });
+    enqueueGroceryMutation(family, toggle, owner);
+    enqueueGroceryMutation(family, remove, owner);
+    expect(await replayGroceryMutationQueue(family, api, owner)).toEqual({ replayed: 0, remaining: 2, failed: true });
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(inspectGroceryQueue(family, owner).conflicts).toEqual([]);
   });
 
   it("keeps new operations arriving during both successful and failed requests", async () => {
@@ -118,7 +187,7 @@ describe("offline grocery queue", () => {
     expect(apiRequest.mock.calls[0]).toEqual(apiRequest.mock.calls[1]);
     expect(apiRequest.mock.calls[1][2].clientMutationId).toBe(first.clientMutationId);
     expect(apiRequest).toHaveBeenNthCalledWith(3, "PATCH", "/api/grocery-items/99", {
-      completed: true, familyId: family,
+      completed: true, familyId: family, expected: { completed: false, archivedAt: null },
     });
     expect(pending()).toHaveLength(0);
   });
@@ -127,9 +196,11 @@ describe("offline grocery queue", () => {
     enqueueGroceryMutation(family, add, owner);
     const apiRequest = vi.fn().mockResolvedValue(response);
     await replayGroceryMutationQueue(family, apiRequest, owner);
-    enqueueGroceryMutation(family, { type: "delete", payload: { id: -1 } }, owner);
+    enqueueGroceryMutation(family, { type: "delete", payload: { id: -1 }, before }, owner);
     await replayGroceryMutationQueue(family, apiRequest, owner);
-    expect(apiRequest).toHaveBeenLastCalledWith("DELETE", "/api/grocery-items/99?familyId=family-1");
+    expect(apiRequest).toHaveBeenLastCalledWith("DELETE", "/api/grocery-items/99?familyId=family-1", {
+      expected: { ...before, archivedAt: null },
+    });
   });
 
   it("serializes concurrent replays and sends the add only once", async () => {
@@ -186,7 +257,7 @@ describe("offline grocery queue", () => {
     enqueueGroceryMutation(family, add, owner);
     const apiRequest = vi.fn(async () => {
       enqueueGroceryMutation(family, { type: "toggle", payload: { id: -1, completed: true } }, owner);
-      enqueueGroceryMutation(family, { type: "edit", payload: {
+      enqueueGroceryMutation(family, { type: "edit", before, payload: {
         id: -1, updates: { name: "Halfvolle melk", quantity: null, unit: null, notes: null },
       } }, owner);
       return response;

@@ -10,7 +10,7 @@ For deployment and environment setup, see [DEPLOYMENT.md](./DEPLOYMENT.md) and [
 
 1. The **browser** uses **Supabase Auth** for login and **Supabase Realtime** for live grocery list updates.
 2. The **browser** calls **`/api/*`** for all CRUD (families, members, grocery items).
-3. **`api/index.js`** validates JWTs via Supabase and reads/writes PostgreSQL via Drizzle.
+3. **`api/index.ts`** validates JWTs via Supabase and reads/writes PostgreSQL via Drizzle.
 4. **Vercel** serves the built React app and the same API in production.
 5. **Express** is the local dev (and optional self-host) wrapper around that same API.
 
@@ -18,7 +18,7 @@ For deployment and environment setup, see [DEPLOYMENT.md](./DEPLOYMENT.md) and [
 
 ## 1. Runtime architecture
 
-One API implementation (`api/index.js`) is shared everywhere. Vercel runs it as serverless; locally, Express mounts it at `/api`.
+One API implementation (`api/index.ts`) is shared everywhere. Vercel runs it as serverless; locally, Express mounts it at `/api`.
 
 ```mermaid
 flowchart TB
@@ -43,7 +43,7 @@ flowchart TB
 
   subgraph Hosting["Vercel (production)"]
     Static["Static files<br/>dist/public"]
-    API["Serverless API<br/>api/index.js"]
+    API["Serverless API<br/>api/index.ts"]
     Cron["Cron /api/cron/keepalive<br/>(daily)"]
   end
 
@@ -51,7 +51,7 @@ flowchart TB
     Express["Express server<br/>server/index.ts :5000"]
     ViteDev["Vite dev middleware"]
     Express --> ViteDev
-    Express --> APILocal["Same API<br/>api/index.js"]
+    Express --> APILocal["Same API<br/>api/index.ts"]
   end
 
   AuthHook -->|"signIn / signUp / session"| SupaAuth
@@ -131,12 +131,12 @@ flowchart LR
 | **Client state** | TanStack Query | `client/src/lib/queryClient.ts` |
 | **Auth (client)** | Supabase JS SDK | `client/src/lib/supabase.ts` |
 | **Live updates** | Supabase Realtime (`postgres_changes`) | `client/src/hooks/use-websocket.ts` |
-| **API** | Single JavaScript handler | `api/index.js` |
+| **API** | Single JavaScript handler | `api/index.ts` |
 | **Local server** | Express + Vite middleware | `server/index.ts` |
 | **Production host** | Vercel static build + serverless Node | `vercel.json` |
-| **ORM / validation** | Drizzle + Zod | `shared/schema.ts`, `api/index.js` |
+| **ORM / validation** | Drizzle + Zod | `shared/schema.ts`, `api/index.ts` |
 | **Database** | PostgreSQL (Supabase-hosted) | via `DATABASE_URL` |
-| **Auth (server)** | Supabase `getUser(token)` | `api/index.js` |
+| **Auth (server)** | Supabase `getUser(token)` | `api/index.ts` |
 | **Build** | Vite (client), esbuild (server bundle) | `vite.config.ts`, `scripts/build-server.mjs` |
 | **Tests** | Vitest + Testing Library | `tests/` |
 | **CI/CD** | GitHub Actions | `.github/workflows/` |
@@ -149,7 +149,7 @@ flowchart LR
 sequenceDiagram
   participant U as User (Browser)
   participant SA as Supabase Auth
-  participant API as api/index.js
+  participant API as api/index.ts
   participant DB as PostgreSQL
   participant RT as Supabase Realtime
 
@@ -172,7 +172,7 @@ sequenceDiagram
 
 1. **Client** — `AuthProvider` in `client/src/hooks/use-auth.tsx` handles sign-up, sign-in, sign-out, and session state via the Supabase client.
 2. **API calls** — TanStack Query attaches the Supabase access token as `Authorization: Bearer …` on every request.
-3. **Server validation** — `authenticateUser()` in `api/index.js` calls `supabase.auth.getUser(token)` using `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
+3. **Server validation** — `authenticateUser()` in `api/index.ts` calls `supabase.auth.getUser(token)` using `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 4. **Account deletion** — optional `SUPABASE_SERVICE_ROLE_KEY` enables `auth.admin.deleteUser`.
 5. **User IDs** — stored as UUIDs referencing Supabase `auth.users` (`created_by`, `user_id`, `added_by` in `shared/schema.ts`).
 
@@ -184,14 +184,14 @@ sequenceDiagram
 flowchart TB
   subgraph Prod["Production (recommended)"]
     V1["Vercel static build<br/>npm run build → dist/public"]
-    V2["Vercel serverless<br/>api/index.js"]
+    V2["Vercel serverless<br/>api/index.ts"]
     V3["Vercel cron<br/>keepalive ping"]
   end
 
   subgraph Dev["Development"]
     D1["npm run dev"]
     D2["Express :5000"]
-    D3["Vite HMR + api/index.js"]
+    D3["Vite HMR + api/index.ts"]
     D1 --> D2 --> D3
   end
 
@@ -207,9 +207,9 @@ flowchart TB
 
 | Mode | Entry | API served by |
 |------|-------|---------------|
-| **Local dev** | `npm run dev` → `server/index.ts` | Express mounts `expressMiddleware` from `api/index.js` at `/api` |
+| **Local dev** | `npm run dev` → `server/index.ts` | Express mounts `expressMiddleware` from `api/index.ts` at `/api` |
 | **Self-hosted prod** | `npm run build` + `npm start` | Express serves `dist/public` and the bundled server |
-| **Vercel (recommended)** | `vercel.json` | Static SPA from `dist/public`; `/api/*` routed to `api/index.js` via `@vercel/node` |
+| **Vercel (recommended)** | `vercel.json` | Static SPA from `dist/public`; `/api/*` routed to `api/index.ts` via `@vercel/node` |
 
 Key config files:
 
@@ -259,7 +259,7 @@ erDiagram
 
 ### Runtime database connection
 
-- **Active path** — `pg.Client` + `drizzle-orm/node-postgres` in `api/index.js`
+- **Active path** — `pg.Client` + `drizzle-orm/node-postgres` in `api/index.ts`
 - **Schema push** — `drizzle.config.ts` reads `DATABASE_URL` and targets `./shared/schema.ts`
 - **Hosting** — PostgreSQL via Supabase (or Neon-compatible connection string)
 
@@ -269,7 +269,7 @@ erDiagram
 
 | Service | Role | Where used |
 |---------|------|------------|
-| **Supabase Auth** | Login, signup, JWT validation | `client/src/lib/supabase.ts`, `api/index.js` |
+| **Supabase Auth** | Login, signup, JWT validation | `client/src/lib/supabase.ts`, `api/index.ts` |
 | **Supabase Realtime** | Live grocery list updates on `grocery_items` | `client/src/hooks/use-websocket.ts` |
 | **Supabase Postgres** | Application data | `DATABASE_URL` in API layer |
 | **Vercel** | Static hosting, serverless API, cron | `vercel.json` |
@@ -346,7 +346,7 @@ Routing is defined in `client/src/App.tsx` using Wouter.
 
 ## 10. API surface
 
-All endpoints live in `api/index.js`. The Express adapter (`expressMiddleware`) and Vercel handler (`export default handler`) both delegate to the same route logic.
+All endpoints live in `api/index.ts`. The Express adapter (`expressMiddleware`) and Vercel handler (`export default handler`) both delegate to the same route logic.
 
 Representative endpoints:
 

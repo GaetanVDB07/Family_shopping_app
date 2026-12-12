@@ -9,7 +9,7 @@ on:
 jobs:
   check-feature-version-bump:
     name: Check develop version bump
-    if: github.base_ref == 'develop' && !startsWith(github.head_ref, 'automation/sync-main-')
+    if: github.base_ref == 'develop' && !startsWith(github.head_ref, 'automation/sync-main-') && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

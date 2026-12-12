@@ -1,12 +1,12 @@
 import type { GroceryItem } from "@shared/schema";
-import { getQueuedGroceryMutations, resolveItemId } from "@/lib/offline-grocery-queue";
+import { inspectGroceryQueue, resolveItemId } from "@/lib/offline-grocery-queue";
 
 export function applyQueuedGroceryMutations(
   familyId: string,
   items: GroceryItem[],
   userId: string,
 ): GroceryItem[] {
-  return getQueuedGroceryMutations(familyId, userId).reduce<GroceryItem[]>(
+  return inspectGroceryQueue(familyId, userId).ready.reduce<GroceryItem[]>(
     (currentItems, mutation) => {
       if (mutation.type === "add") {
         if (currentItems.some((item) => item.id === mutation.payload.tempId)) {
