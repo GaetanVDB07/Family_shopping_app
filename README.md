@@ -2,6 +2,10 @@
 
 A collaborative grocery list application for families, with shared family spaces and real-time list updates.
 
+Version 1.14 adds separate shopping lists, Dutch category grouping, weekly
+suggestions, shared budgets and a camera scanner. See the [release and
+migration guide](docs/DEPLOYMENT.md) before upgrading an existing database.
+
 ## Tech Stack
 
 ### Frontend
@@ -14,7 +18,7 @@ A collaborative grocery list application for families, with shared family spaces
 
 ### Backend
 - Express with TypeScript (local dev and self-host)
-- Vercel serverless (`api/index.js`) in production
+- Vercel serverless (`api/index.ts`) in production
 - Drizzle ORM
 - Zod validation
 
@@ -25,22 +29,22 @@ A collaborative grocery list application for families, with shared family spaces
 ## Getting Started
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 24 (the CI version)
 - npm
 - PostgreSQL database credentials for persistent environments
 
 ### Install
 
 ```bash
-npm install
+npm ci
 ```
 
 ### Environment
 
-Create a `.env` file from `.env.example`, or use the environment helpers when available:
+Create a development environment file and fill it with local Supabase credentials.
 
 ```bash
-cp .env.example .env
+cp .env.example .env.development
 ```
 
 Required values:
@@ -50,6 +54,7 @@ DATABASE_URL=your_postgresql_connection_string
 NODE_ENV=development
 SUPABASE_URL=your_supabase_url
 SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_SERVICE_ROLE_KEY=server_only_service_role_key
 VITE_SUPABASE_URL=your_supabase_url
 VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
@@ -57,6 +62,7 @@ VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 ### Run Locally
 
 ```bash
+node --env-file=.env.development scripts/migrate.mjs
 npm run dev
 ```
 
@@ -71,9 +77,9 @@ Open `http://localhost:5000`.
 - `npm run start:prod` - start with production environment values
 - `npm run check` - run TypeScript checks
 - `npm test` - run tests
-- `npm run db:push` - push database schema changes
-- `npm run db:push:dev` - push schema using development environment values
-- `npm run db:push:prod` - push schema using production environment values
+- `npm run db:migrate -- --dry-run` - verify pending migrations with the explicitly selected DATABASE_URL
+- `npm run db:migrate` - apply the pending migrations
+- `npm run test:e2e:local` - reset a disposable local Supabase project and test the production build
 - `npm run fix:start` - start a fix branch from develop with a version bump
 - `npm run hotfix:start` - start a hotfix branch from main with a version bump
 

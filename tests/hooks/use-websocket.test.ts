@@ -169,6 +169,9 @@ describe('useWebSocket', () => {
 
     expect(onItemAdded).toHaveBeenCalledWith({
       id: 12,
+      listId: null,
+      priceCents: null,
+      barcode: null,
       name: 'Melk',
       quantity: null,
       unit: null,

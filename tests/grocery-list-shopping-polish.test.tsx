@@ -7,6 +7,10 @@ import type { GroceryItem } from "@shared/schema";
 import { getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
 
 let mockItems: GroceryItem[] = [];
+vi.mock("@/lib/realtime", () => ({ default: {} }));
+vi.mock("@/hooks/use-shopping", () => ({
+  useShopping: () => ({ listId: null, shopping: { color: "teal", icon: "home", lists: [], purchases: [], recurring: [] } }),
+}));
 let mockIsOfflineData = false;
 let mockIsOnline = true;
 let mockFamilies = [{ familyId: "family-1", familyName: "Test Family" }];

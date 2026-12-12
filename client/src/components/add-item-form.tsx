@@ -5,8 +5,10 @@ import { ChevronDown, ChevronUp, Plus } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { maxLengthInputProps, toastApiError } from "@/lib/api-error";
 import { GroceryItem } from "@shared/schema";
+import { parsePriceCents } from "@/lib/euro";
 
 interface AddItemOptions {
+  priceCents?: number;
   notes?: string;
   quantity?: string;
   unit?: string;
@@ -50,6 +52,7 @@ export function AddItemForm({
   const [quantity, setQuantity] = useState("");
   const [unit, setUnit] = useState("");
   const [notes, setNotes] = useState("");
+  const [price, setPrice] = useState("");
   const [formHeight, setFormHeight] = useState(96);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
@@ -171,7 +174,7 @@ export function AddItemForm({
   const hasDetailValues =
     quantity.trim().length > 0 ||
     unit.trim().length > 0 ||
-    notes.trim().length > 0;
+    notes.trim().length > 0 || price.trim().length > 0;
 
   const showDetailsToggle = showDetails || name.trim().length > 0 || hasDetailValues;
   const canSubmit = name.trim().length > 0;
@@ -181,6 +184,7 @@ export function AddItemForm({
     setQuantity("");
     setUnit("");
     setNotes("");
+    setPrice("");
     setShowDetails(false);
     requestAnimationFrame(() => inputRef.current?.focus());
   };
@@ -218,6 +222,9 @@ export function AddItemForm({
       const trimmedQuantity = quantity.trim();
       const trimmedUnit = unit.trim();
       const trimmedNotes = notes.trim();
+      const cents = parsePriceCents(price);
+      if (cents === undefined) throw new Error("Vul een geldige totaalprijs in, bijvoorbeeld 3,50.");
+      if (cents !== null) options.priceCents = cents;
 
       if (trimmedQuantity) {
         options.quantity = trimmedQuantity;
@@ -407,6 +414,10 @@ export function AddItemForm({
                   {...maxLengthInputProps(20, toast)}
                 />
               </div>
+              <Input inputMode="decimal" value={price} maxLength={8}
+                aria-label="Totaalprijs in euro" placeholder="Totaalprijs in euro (optioneel)"
+                className={optionalFieldClassName} onChange={(e) => setPrice(e.target.value)}
+                disabled={isLoading || isSubmitting} />
               <Input
                 type="text"
                 placeholder="Notitie (optioneel), bijv. halfvolle melk"

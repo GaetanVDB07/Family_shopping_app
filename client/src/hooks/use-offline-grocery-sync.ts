@@ -20,6 +20,9 @@ import {
 type GroceryItemsQueryCache = (GroceryItem[] & { isOfflineData?: boolean }) | undefined;
 
 interface AddItemOptions {
+  listId?: string | null;
+  priceCents?: number | null;
+  barcode?: string | null;
   notes?: string;
   quantity?: string;
   unit?: string;
@@ -194,6 +197,7 @@ export function useOfflineGrocerySync({
       const offlineItem: GroceryItem = {
         id: tempId,
         name,
+        ...options,
         quantity: options?.quantity ?? null,
         unit: options?.unit ?? null,
         notes: options?.notes ?? null,
@@ -213,6 +217,7 @@ export function useOfflineGrocerySync({
         payload: {
           tempId,
           name,
+          ...options,
           quantity: options?.quantity ?? null,
           unit: options?.unit ?? null,
           notes: options?.notes ?? null,

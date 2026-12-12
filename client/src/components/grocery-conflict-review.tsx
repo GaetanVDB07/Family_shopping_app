@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatEuro } from "@/lib/euro";
 import type { GroceryItem } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { describeConflict, type GroceryConflict, type GroceryValues } from "@/lib/offline-grocery-queue";
@@ -8,7 +9,8 @@ type Choice = "discard" | "retry" | "copy";
 function summary(values: Partial<GroceryValues>) {
   const amount = [values.quantity, values.unit].filter(Boolean).join(" ");
   const status = values.completed === undefined ? "" : values.completed ? "afgevinkt" : "nog nodig";
-  return [values.name, amount, values.notes, status].filter(Boolean).join(" · ");
+  const price = values.priceCents == null ? "" : formatEuro(values.priceCents);
+  return [values.name, amount, price, values.notes, status].filter(Boolean).join(" · ");
 }
 
 export function GroceryConflictReview({ conflict, server, disabled, resolve }: {

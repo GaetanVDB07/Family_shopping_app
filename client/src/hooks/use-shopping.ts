@@ -1,0 +1,55 @@
+import { useState, useEffect, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ShoppingAction, ShoppingData } from "@shared/shopping";
+import { apiRequest, getActiveUserId } from "@/lib/queryClient";
+import { defaultShopping, listCacheKey, readLists } from "@/lib/shopping-lists";
+import { purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
+import { clearFamilySnapshot } from "@/lib/family-snapshot";
+
+export function useShopping(userId: string, familyId: string, online: boolean) {
+  const client = useQueryClient();
+  const saved = useMemo(() => readLists(userId, familyId), [userId, familyId]);
+  const [selected, select] = useState(saved.selected);
+  const endpoint = "/api/shopping/" + familyId;
+  const queryKey = ["/api/shopping", familyId];
+  const query = useQuery<ShoppingData>({
+    queryKey,
+    queryFn: async () => {
+      const data: ShoppingData = await (await apiRequest("GET", endpoint)).json();
+      if (!Array.isArray(data?.lists) || !Array.isArray(data.recurring) || !Array.isArray(data.purchases)) {
+        throw new Error("Ongeldige lijstgegevens");
+      }
+      return data;
+    },
+    enabled: Boolean(userId && familyId && online),
+    staleTime: 30_000,
+    refetchInterval: online ? 120_000 : false,
+  });
+  const revoked = (query.error as { status?: number } | null)?.status === 403;
+  const shopping = revoked ? defaultShopping : query.data ?? { ...defaultShopping, lists: saved.lists };
+  const listId = shopping.lists.some(list => list.id === selected) ? selected : null;
+  useEffect(() => {
+    if (!userId || !familyId || getActiveUserId() !== userId) return;
+    if (revoked) {
+      clearFamilySnapshot(userId);
+      purgeOfflineGroceryFamily(familyId, userId);
+      void client.invalidateQueries({ queryKey: ["/api/user/families", userId] });
+      void client.invalidateQueries({ queryKey: ["/api/grocery-items", familyId] });
+      return;
+    }
+    try {
+      localStorage.setItem(listCacheKey(userId, familyId), JSON.stringify({ lists: shopping.lists, selected: listId }));
+    } catch { /* The full list remains usable online. */ }
+  }, [userId, familyId, shopping.lists, listId, revoked, client]);
+  const act = async (input: ShoppingAction) => {
+    const updated: ShoppingData = await (await apiRequest("POST", endpoint, input)).json();
+    if (getActiveUserId() !== userId) return;
+    await client.cancelQueries({ queryKey });
+    client.setQueryData(queryKey, updated);
+    if (input.action === "createList") {
+      const match = updated.lists.find(list => list.name === input.name.trim());
+      if (match) select(match.id);
+    }
+  };
+  return { shopping, listId, select, act, revoked, error: query.isError, retry: query.refetch };
+}

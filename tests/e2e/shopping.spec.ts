@@ -1,0 +1,94 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import { createClient } from '@supabase/supabase-js';
+
+const url = process.env.SUPABASE_URL ?? '';
+const anon = process.env.SUPABASE_ANON_KEY ?? '';
+const service = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+const local = /^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/;
+if (!local.test(url) || !anon || !service) throw new Error('Shopping tests require local Supabase.');
+const options = { auth: { persistSession: false, autoRefreshToken: false } };
+const admin = createClient(url, service, options);
+
+test('lists isolate bulk operations and preserve family purchase history', async ({ request, baseURL }) => {
+  if (!baseURL || !local.test(baseURL)) throw new Error('Use a local app server.');
+  test.setTimeout(90_000);
+  const users: string[] = [];
+  async function shopper() {
+    const email = 'shopping-' + randomUUID() + '@example.invalid';
+    const password = randomUUID();
+    const account = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+    if (account.error) throw account.error;
+    users.push(account.data.user.id);
+    const client = createClient(url, anon, options);
+    const session = await client.auth.signInWithPassword({ email, password });
+    if (session.error) throw session.error;
+    const headers = { Authorization: 'Bearer ' + session.data.session.access_token };
+    return async (method: string, path: string, data?: object, status = 200) => {
+      const result = await request.fetch('/api/' + path, { method, headers, data });
+      expect(result.status(), method + ' ' + path).toBe(status);
+      return result.json();
+    };
+  }
+  try {
+    const owner = await shopper();
+    const member = await shopper();
+    const { family: { id: familyId, code } } = await owner('POST', 'families', { name: 'Samen' }, 201);
+    const { family: other } = await owner('POST', 'families', { name: 'Anders' }, 201);
+    const shopping = 'shopping/' + familyId;
+    const read = () => owner('GET', shopping);
+    const write = (data: object) => owner('POST', shopping, data);
+    await member('GET', shopping, undefined, 403);
+    await member('POST', shopping, { action: 'createList', name: 'Geen toegang' }, 403);
+    await member('POST', 'families/join', { code });
+    const prefs = { action: 'preferences', color: 'blue', icon: 'star', budgetCents: 40000 };
+    await member('POST', shopping, prefs, 403);
+    expect(await write(prefs)).toMatchObject({ color: 'blue', icon: 'star', budgetCents: 40000 });
+    const { lists } = await write({ action: 'createList', name: 'Markt' });
+    await owner('POST', shopping, { action: 'createList', name: ' Boodschappen ' }, 400);
+    const listId = lists[0].id;
+    await owner('POST', shopping, { action: 'createList', name: ' markt ' }, 409);
+    await owner('POST', 'grocery-items', { familyId: other.id, listId, name: 'Peer' }, 404);
+
+    const main = await member('POST', 'grocery-items', { familyId, name: 'Melk', priceCents: 99 }, 201);
+    expect(main.listId).toBeNull();
+    const fruit = { familyId, listId, name: 'Peer', quantity: '2', priceCents: 199, barcode: '12345670' };
+    const pear = await owner('POST', 'grocery-items', fruit, 201);
+    expect(pear).toMatchObject(fruit);
+    await owner('PATCH', 'grocery-items/reorder', { familyId, listId, orderedIds: [main.id] }, 400);
+    const result = await member('PATCH', 'grocery-items/reorder', { familyId, listId, orderedIds: [pear.id] });
+    expect(result.items).toHaveLength(2);
+    const subscription = { action: 'subscribe', itemId: pear.id };
+    await owner('POST', 'shopping/' + other.id, subscription, 404);
+    const { recurring } = await write(subscription);
+    expect(recurring[0]).toMatchObject({ name: 'Peer', listId, quantity: '2', priceCents: 199 });
+    expect((await write(subscription)).recurring).toHaveLength(1);
+    expect((await write({ action: 'added', id: recurring[0].id })).recurring[0].lastAddedAt).toBeTruthy();
+    expect((await write({ action: 'unsubscribe', id: recurring[0].id })).recurring).toEqual([]);
+
+    await member('PATCH', 'grocery-items/mark-all-completed/' + familyId, { listId });
+    expect((await read()).purchases).toMatchObject([{ name: 'Peer', listId, priceCents: 199 }]);
+    await owner('PATCH', 'grocery-items/mark-all-pending/' + familyId + '?listId=' + listId);
+    expect((await read()).purchases).toEqual([]);
+    const patch = (data: object) => member('PATCH', 'grocery-items/' + pear.id, { familyId, ...data });
+    await patch({ completed: true });
+    await patch({ priceCents: 220 });
+    expect((await read()).purchases).toMatchObject([{ priceCents: 220 }]);
+    await patch({ completed: false });
+    expect((await read()).purchases).toEqual([]);
+    await patch({ completed: true });
+    await owner('DELETE', 'grocery-items/delete-all/' + familyId + '?listId=' + listId);
+    const remaining = await member('GET', 'grocery-items/' + familyId);
+    expect(remaining).toMatchObject([{ id: main.id, completed: false }]);
+    await patch({ completed: false });
+    await patch({ completed: true, priceCents: 250 });
+    expect((await read()).purchases).toMatchObject([{ priceCents: 250 }, { priceCents: 220 }]);
+    await owner('DELETE', 'grocery-items/' + pear.id + '?familyId=' + familyId);
+    await patch({ completed: false });
+    expect((await read()).purchases).toHaveLength(2);
+    expect((await owner('GET', 'shopping/' + other.id)).purchases).toEqual([]);
+  } finally {
+    if (users[0]) await admin.from('families').delete().eq('created_by', users[0]);
+    await Promise.all(users.map(id => admin.auth.admin.deleteUser(id)));
+  }
+});

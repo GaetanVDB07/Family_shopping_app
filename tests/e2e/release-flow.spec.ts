@@ -66,7 +66,7 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: `${itemName} afvinken` }).tap();
     await toggleResponse;
     await expect(page).toHaveURL(/\/grocery-list\//);
-    await expect(page.getByRole('button', { name: `${itemName} opnieuw kopen` })).toBeVisible();
+    await expect(page.getByRole('button', { name: `${itemName} afvinken ongedaan maken` })).toBeVisible();
 
     if (process.env.E2E_PRODUCTION_BUILD) {
       await page.evaluate(async () => { await navigator.serviceWorker.ready; });
@@ -113,7 +113,7 @@ test.describe.serial('mobile release flow', () => {
         const remove = page.getByRole('button', { name: `${offlineItem} verwijderen` });
         await expect(remove).toBeInViewport({ ratio: 1 });
         await remove.tap();
-        await page.getByRole('button', { name: 'Ongedaan maken' }).tap();
+        await page.getByRole('button', { name: 'Ongedaan maken', exact: true }).tap();
         await expect(page.getByText(offlineItem, { exact: true })).toBeVisible();
       }
     }
@@ -124,7 +124,7 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: 'Uitloggen' }).click();
     await expect(page.getByRole('button', { name: 'Inloggen' })).toBeVisible();
     expect(await page.evaluate(() => Object.keys(localStorage)
-      .filter(key => /^(family-snapshot|grocery-items-cache):/.test(key)))).toEqual([]);
+      .filter(key => /^(family-snapshot|grocery-items-cache|shopping-lists):/.test(key)))).toEqual([]);
 
     expect(browserErrors).toEqual([]);
   });

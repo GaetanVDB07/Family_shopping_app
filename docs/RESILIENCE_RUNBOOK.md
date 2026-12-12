@@ -11,7 +11,8 @@
   structured runtime logs for elevated 401/500 rates and slow p95 responses.
 - `database-backup.yml` creates an AES-256-GCM encrypted logical backup of
   `families`, `family_members`, `grocery_items`, and the private create receipts and
-  account deletion jobs every day. Transient join counters are excluded. Before retention,
+  account deletion jobs every day. The current dump also includes join counters,
+  migration history, named lists, preferences, recurring items and purchases. Before retention,
   it restores the dump into an isolated Postgres 17 container and validates row
   counts and foreign keys. Encrypted artifacts are retained for 14 days.
 
@@ -38,7 +39,17 @@ Required GitHub secrets:
 For version 1.12 or later, ensure the `shopping_private` schema exists before
 restoring a table-only dump. Review queued account deletions against the restored
 Auth state before resuming the keepalive job. Reapply the [database setup scripts](DEPLOYMENT.md#upgrade-to-1120)
-to restore grants, join counters and publications.
+to restore grants, join counters and publications. Apply the versioned migrations
+for any newer release after checking the restored migration ledger.
+
+For 1.14 and later, a table-only restore excludes the managed
+`realtime.messages` table. Its policies must be recreated even if
+`shopping_private.schema_migrations` already contains both presence entries.
+On a fresh target without these two policies, apply
+[the presence policies](../migrations/20261212214625_presence.sql) followed by
+[the private channel read policy](../migrations/20261212215441_channel_access.sql).
+On a target with existing policies, compare the definitions first. Check
+that a member can join and a nonmember is denied before resuming traffic.
 
 Never point the restore-drill workflow at production. A production restoration
 requires explicit approval, a maintenance window, a fresh backup, and a written

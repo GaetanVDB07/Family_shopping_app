@@ -28,6 +28,9 @@ export function mapRealtimeGroceryRow(row: Record<string, unknown>): GroceryItem
 
   return {
     id: Number(row.id),
+    listId: typeof row.list_id === "string" ? row.list_id : null,
+    priceCents: typeof row.price_cents === "number" ? row.price_cents : null,
+    barcode: typeof row.barcode === "string" ? row.barcode : null,
     name: String(row.name ?? ""),
     quantity: row.quantity == null ? null : String(row.quantity),
     unit: row.unit == null ? null : String(row.unit),

@@ -1,5 +1,34 @@
 # Deployment Guide
 
+## Upgrade to 1.14.0
+
+Use Supabase with PostgreSQL 15 or later. The recurring-item uniqueness
+constraint uses `NULLS NOT DISTINCT`. Follow the migration procedure below
+before enabling the new API. The migrations retain existing groceries on
+the default list, add private shopping tables and configure private Realtime
+channels. Check the project's other `realtime.messages` policies before
+deployment. Additional permissive policies may grant access independently.
+
+Deploy the API and client together. **Do not serve an older API once named
+lists are in use.** Earlier APIs read every list as one family list and
+apply bulk operations to all lists. If a rollback is necessary, pause writes
+and keep the list-aware API until a compatible build is available. Never drop
+the shopping columns to undo a client release.
+
+Check the default list, a new store list, two authenticated shoppers and
+a nonmember. Check off a priced item, undo it, then repeat and clear the
+list to confirm that the completed purchase stays in the spending history.
+Use HTTPS on real phones for the optional camera and screen wake features.
+Camera input stays on the device. Recognition uses family history. Unknown
+codes require a product name. Manual entry remains available without camera
+access. Weekly suggestions appear in the app after seven days.
+
+The local release suite exercises mobile Chromium. On physical Android
+and iOS hardware, also check permission denial and resumption, barcode focus,
+sleep and unlock, keyboard handling, installation and a cold offline launch.
+After a separately approved release, run the production health workflow and
+review `client_error`, API latency and failed account-deletion retries.
+
 ## Upgrade to 1.13.0
 
 Set `DATABASE_URL` explicitly to the intended Supabase database in a trusted
@@ -59,7 +88,7 @@ can reopen offline for up to 24 hours after the last membership check. Reconnect
 revalidates membership before replay.
 
 Run `npm run test:e2e:local` on a disposable local Supabase project. It resets
-that project's database by default, applies the schema and all three SQL scripts,
+that project's database by default, applies the versioned schema and policies,
 and builds the app with local credentials. Set `LOCAL_E2E_WORKDIR` to the parent
 of a separately initialized `supabase` directory to isolate an existing local project.
 Rebuild with the target project's public Vite variables before releasing.
@@ -154,12 +183,12 @@ git push origin main
 
 ### Development
 ```bash
-npm run db:push:dev
+node --env-file=.env.development scripts/migrate.mjs
 ```
 
 ### Production
 ```bash
-npm run db:push:prod
+node --env-file=.env.production scripts/migrate.mjs --dry-run
 ```
 
 ## Environment Variables Needed

@@ -8,6 +8,7 @@ import {
 import { authenticateUser, type Shopper } from './auth.js';
 import type { Database, Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
+import { assertShoppingList, listFilter, updatePurchases } from './shopping.js';
 import {
   formatGroceryItemAddedBy, resolveMemberDisplayName, resolveDenormalizedAddedByName,
 } from './grocery-read.js';
@@ -36,22 +37,24 @@ async function checkExpectedItem(
 }
 
 async function insertGroceryItem(database: Database, input: CreateItem, user: Shopper, membership: FamilyMember) {
-  const { name, quantity, unit, notes, completed = false } = input;
+  const { name, quantity, unit, notes, listId, priceCents, barcode, completed = false } = input;
   const { familyId } = membership;
+  await assertShoppingList(database, familyId, listId);
   const [{ maxSortOrder }] = await database
     .select({ maxSortOrder: max(groceryItems.sortOrder) })
     .from(groceryItems)
-    .where(and(eq(groceryItems.familyId, familyId), isNull(groceryItems.archivedAt)));
+    .where(and(eq(groceryItems.familyId, familyId), listFilter(listId), isNull(groceryItems.archivedAt)));
 
   const addedByName = resolveMemberDisplayName(membership, user);
   const [item] = await database.insert(groceryItems).values({
-    name, quantity, unit, notes, completed,
+    name, quantity, unit, notes, completed, listId, priceCents, barcode,
     completedAt: completed ? new Date() : null,
     addedBy: user.id,
     addedByName,
     familyId,
     sortOrder: (maxSortOrder ?? -1) + 1,
   }).returning();
+  if (completed && priceCents != null) await updatePurchases(database, familyId, [item.id], 'record');
   return { ...item, addedBy: addedByName };
 }
 
@@ -99,12 +102,14 @@ export async function handleCreateGroceryItem(req: ApiRequest, res: ApiResponse)
 
 export async function handleUpdateGroceryItem(req: ApiRequest, res: ApiResponse, itemId: number) {
   const user = await authenticateUser(req);
-  const { name, completed, quantity, unit, notes, familyId, expected } = parseRequestBody(
+  const { name, completed, quantity, unit, notes, familyId, expected, priceCents, barcode } = parseRequestBody(
     updateGroceryItemRequestSchema,
     req.body,
   );
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     const updates: Partial<GroceryItem> = {};
+    if (priceCents !== undefined) updates.priceCents = priceCents;
+    if (barcode !== undefined) updates.barcode = barcode;
     if (name !== undefined) {
       updates.name = name;
     }
@@ -173,6 +178,12 @@ export async function handleUpdateGroceryItem(req: ApiRequest, res: ApiResponse,
       throw new HttpError(404, 'Item not found');
     }
 
+    if (updates.completed === false || updates.priceCents === null) {
+      await updatePurchases(tx, userFamily.familyId, [item.id], 'undo');
+    } else if (item.completed && item.priceCents != null && !item.archivedAt) {
+      await updatePurchases(tx, userFamily.familyId, [item.id], 'record');
+    }
+
     const addedBy = await formatGroceryItemAddedBy(
       tx,
       userFamily.familyId,
@@ -225,6 +236,9 @@ export async function handleDeleteGroceryItem(req: ApiRequest, res: ApiResponse,
         ))
         .returning();
 
+      if (archivedItem.priceCents != null) {
+        await updatePurchases(tx, userFamily.familyId, [itemId], 'archive');
+      }
       return {
         message: 'Item archived successfully',
         archived: true,

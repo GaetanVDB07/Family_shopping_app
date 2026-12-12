@@ -6,10 +6,32 @@ import {
   deleteGroceryItemRequestSchema,
   joinFamilyRequestSchema,
   reorderGroceryItemsRequestSchema,
+  shoppingActionSchema,
   updateGroceryItemRequestSchema,
 } from "../shared/api-validation.js";
 
 describe("API request schemas", () => {
+  it("accepts nullable shopping fields and validates prices in whole euro cents", () => {
+    const item = { name: "Kaas", barcode: "12345670", priceCents: 0, listId: null };
+    expect(createGroceryItemRequestSchema.parse(item)).toEqual(item);
+    for (const priceCents of [-1, 0.1, 1_000_000, "10"]) {
+      expect(updateGroceryItemRequestSchema.safeParse({ priceCents }).success).toBe(false);
+    }
+    expect(updateGroceryItemRequestSchema.parse({ priceCents: null, expected: { priceCents: 199, archivedAt: null } }))
+      .toEqual({ priceCents: null, expected: { priceCents: 199, archivedAt: null } });
+    expect(createGroceryItemRequestSchema.safeParse({ ...item, listId: "unknown" }).success).toBe(false);
+    expect(createGroceryItemRequestSchema.safeParse({ ...item, barcode: "0123abcd" }).success).toBe(false);
+  });
+
+  it("validates the action-specific fields for family shopping settings", () => {
+    expect(shoppingActionSchema.parse({ action: "createList", name: " Markt " })).toEqual({ action: "createList", name: "Markt" });
+    for (const invalid of [
+      { action: "createList", name: "   " }, { action: "createList", name: "x".repeat(61) },
+      { action: "preferences", color: "red", icon: "leaf", budgetCents: -1 },
+      { action: "subscribe", itemId: -1 }, { action: "added", id: "abc" },
+      { action: "subscribe", itemId: 1, familyId: "other" },
+    ]) expect(shoppingActionSchema.safeParse(invalid).success).toBe(false);
+  });
   it("keeps the production JS schema synchronized with the Drizzle source", () => {
     execFileSync(process.execPath, ["scripts/generate-runtime-schema.mjs", "--check"]);
   });

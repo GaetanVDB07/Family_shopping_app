@@ -11,11 +11,13 @@ import { getCachedGroceryItems, setCachedGroceryItems } from "@/lib/offline-groc
 import { enqueueGroceryMutation, getQueuedGroceryMutations, groceryValues } from "@/lib/offline-grocery-queue";
 import type { GroceryItem } from "@shared/schema";
 import type { useWebSocket } from "@/hooks/use-websocket";
+import { defaultShopping } from "@/lib/shopping-lists";
 
 const families = [
   { familyId: "a", familyName: "Familie A", role: "admin" },
   { familyId: "b", familyName: "Familie B", role: "member" },
 ];
+vi.mock("@/lib/realtime", () => ({ default: {} }));
 let socket: Parameters<typeof useWebSocket>[0];
 let offlineMembership = false;
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { id: "shopper" } }) }));
@@ -54,6 +56,7 @@ describe("Grocery list with real React Query hooks", () => {
     setAuthTokenGetter(() => "local", "shopper");
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     for (const { familyId } of families) {
+      client.setQueryData(["/api/shopping", familyId], defaultShopping);
       client.setQueryData(["/api/grocery-items", familyId], [{ ...item, familyId }]);
       client.setQueryData(["/api/family", familyId, "member-names"], {
         members: [{ userName: "Lisa", userId: "shopper" }],
@@ -76,6 +79,19 @@ describe("Grocery list with real React Query hooks", () => {
     expect(writes).not.toHaveBeenCalled();
   });
 
+  it("drops cached list names and spending on a confirmed shopping access denial", async () => {
+    const shoppingKey = ["/api/shopping", "a"];
+    client.setQueryData(shoppingKey, { ...defaultShopping, lists: [{ id: "store", name: "Markt" }] });
+    const denied = vi.fn().mockResolvedValue(new Response("", { status: 403 }));
+    vi.stubGlobal("fetch", denied);
+    mountList();
+    await waitFor(() => expect(localStorage.getItem("shopping-lists:shopper:a")).toContain("Markt"));
+    await act(async () => { await client.invalidateQueries({ queryKey: shoppingKey }); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("geen toegang");
+    expect(localStorage.getItem("shopping-lists:shopper:a")).toBeNull();
+    expect(screen.queryByText("Melk")).not.toBeInTheDocument();
+  });
+
   it("removes archives, restores absent rows and ignores other families in memory and on disk", async () => {
     setCachedGroceryItems("a", [item], "shopper");
     mountList();
@@ -96,7 +112,7 @@ describe("Grocery list with real React Query hooks", () => {
     const fetch = vi.fn(() => request);
     vi.stubGlobal("fetch", fetch);
     mountList();
-    await userEvent.click(screen.getByRole("button", { name: "Melk opnieuw kopen" }));
+    await userEvent.click(screen.getByRole("button", { name: "Melk afvinken ongedaan maken" }));
     await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     act(() => {
       socket.onItemAdded({ ...item, id: 2, name: "Appels" });

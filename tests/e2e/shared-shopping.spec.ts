@@ -48,6 +48,17 @@ test('shared shopping respects membership, live updates and a cached family swit
       return result.data;
     };
     expect(await read()).toEqual([]);
+    const outsider = member.client.channel('shopping:' + a.id, {
+      config: { private: true, presence: { key: member.id } },
+    });
+    try {
+      const access = await new Promise<string>(resolve => {
+        outsider.on('presence', { event: 'sync' }, () => {}).subscribe(status => resolve(status));
+      });
+      expect(access).toBe('CHANNEL_ERROR');
+    } finally {
+      await member.client.removeChannel(outsider);
+    }
     expect((await member.api('GET', 'grocery-items/' + a.id)).status()).toBe(403);
     expect((await member.api('POST', 'families/join', { code: a.code })).ok()).toBe(true);
     expect(await read()).toEqual([{ id: item.id }]);
@@ -64,6 +75,19 @@ test('shared shopping respects membership, live updates and a cached family swit
     await page.getByLabel('Wachtwoord').fill(password);
     await page.getByRole('button', { name: 'Inloggen' }).tap();
     await expect(page.getByText('Yoghurt', { exact: true })).toBeVisible();
+    const presence = owner.client.channel('shopping:' + a.id, {
+      config: { private: true, presence: { key: owner.id } },
+    });
+    try {
+      presence.on('presence', { event: 'sync' }, () => {}).subscribe(status => {
+        if (status === 'SUBSCRIBED') void presence.track({ listId: null });
+      });
+      await expect(page.getByText('1 ander gezinslid winkelt mee')).toBeVisible({ timeout: 15_000 });
+      await presence.untrack();
+      await expect(page.getByText('1 ander gezinslid winkelt mee')).toHaveCount(0);
+    } finally {
+      await owner.client.removeChannel(presence);
+    }
     // Retry an idempotent edit until the browser's Realtime subscription is ready.
     await expect(async () => {
       const edited = await owner.api('PATCH', 'grocery-items/' + item.id, { familyId: a.id, notes: 'Halfvol' });
