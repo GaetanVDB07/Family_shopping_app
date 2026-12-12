@@ -185,6 +185,17 @@ describe("GroceryList shopping-friendly polish", () => {
     expect(screen.getByRole("button", { name: "Klaar" })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("collapses completed rows without hiding progress", () => {
+    mockItems.push(groceryItem({ completed: true }));
+    render(<GroceryList />);
+    const disclosure = screen.getByRole("button", { name: "Afgevinkt (1)" });
+    fireEvent.click(disclosure);
+    expect(screen.queryByText("Melk")).not.toBeInTheDocument();
+    expect(screen.getByText("1 van 1 klaar")).toBeVisible();
+    fireEvent.click(disclosure);
+    expect(screen.getByText("Melk")).toBeVisible();
+  });
+
   it("shows a done state when every item is completed", () => {
     mockItems.push(
       groceryItem({ id: 1, name: "Melk", completed: true }),
@@ -226,6 +237,7 @@ describe("GroceryList shopping-friendly polish", () => {
 
     render(<GroceryList />);
 
+    await user.click(screen.getByRole("button", { name: "Zoeken" }));
     const search = screen.getByPlaceholderText("Zoek in boodschappenlijst...");
     await user.type(search, "melk");
 
@@ -243,6 +255,7 @@ describe("GroceryList shopping-friendly polish", () => {
 
     render(<GroceryList />);
 
+    await user.click(screen.getByRole("button", { name: "Zoeken" }));
     const search = screen.getByPlaceholderText("Zoek in boodschappenlijst...");
     await user.type(search, "xyz");
 
@@ -337,7 +350,8 @@ describe("GroceryList shopping-friendly polish", () => {
     ];
     rerender(<GroceryList />);
 
-    expect(mockItems[0]?.addedBy).toBe("Lisa");
+    expect(screen.getByText(/door Lisa/)).toBeInTheDocument();
+    expect(setQueryData).not.toHaveBeenCalled();
   });
 
   it("queues and optimistically caches a new item while offline", async () => {
@@ -362,7 +376,7 @@ describe("GroceryList shopping-friendly polish", () => {
         familyId: "family-1",
       }),
     ]);
-    expect(getQueuedGroceryMutations("family-1")).toEqual([
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([
       expect.objectContaining({
         type: "add",
         payload: expect.objectContaining({ name: "Offline melk" }),

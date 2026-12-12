@@ -55,7 +55,7 @@ export function buildFamilyMemberNameMap(
   members: Array<{
     userId: string;
     userName: string | null;
-    userEmail: string;
+    userEmail?: string;
   }>,
 ): Map<string, string> {
   const map = new Map<string, string>();
@@ -63,7 +63,7 @@ export function buildFamilyMemberNameMap(
   for (const member of members) {
     const displayName =
       member.userName?.trim() ||
-      member.userEmail.split("@")[0]?.trim() ||
+      member.userEmail?.split("@")[0]?.trim() ||
       "Onbekend";
     map.set(member.userId, displayName);
   }

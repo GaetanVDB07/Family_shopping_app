@@ -1,0 +1,109 @@
+import { expect, test } from '@playwright/test';
+import { createClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
+
+const url = process.env.SUPABASE_URL ?? '';
+const anon = process.env.SUPABASE_ANON_KEY ?? '';
+const service = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(url) || !anon || !service) {
+  throw new Error('Shared shopping tests require local Supabase.');
+}
+const options = { auth: { persistSession: false, autoRefreshToken: false } };
+const admin = createClient(url, service, options);
+
+test('shared shopping respects membership, live updates and a cached family switch', async ({ request, page }) => {
+  test.setTimeout(90_000);
+  const ids: string[] = [];
+  const password = randomUUID();
+  async function shopper() {
+    const email = `shopper-${randomUUID()}@example.invalid`;
+    const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+    if (created.error) throw created.error;
+    ids.push(created.data.user.id);
+    const client = createClient(url, anon, options);
+    const login = await client.auth.signInWithPassword({ email, password });
+    if (login.error) throw login.error;
+    const headers = { Authorization: `Bearer ${login.data.session.access_token}` };
+    const api = (method: string, path: string, data?: object) =>
+      request.fetch('/api/' + path, { method, headers, data });
+    return { client, email, api, id: created.data.user.id };
+  }
+  try {
+    const owner = await shopper();
+    const member = await shopper();
+    const create = async (name: string) => {
+      const response = await owner.api('POST', 'families', { name });
+      expect(response.status()).toBe(201);
+      return (await response.json()).family;
+    };
+    const a = await create('Aardbei');
+    const b = await create('Banaan');
+    const shared = { familyId: a.id, name: 'Yoghurt', completed: true, notes: 'Vol' };
+    const inserted = await owner.api('POST', 'grocery-items', shared);
+    expect(inserted.ok()).toBe(true);
+    const item = await inserted.json();
+    const read = async () => {
+      const result = await member.client.from('grocery_items').select('id').eq('id', item.id);
+      if (result.error) throw result.error;
+      return result.data;
+    };
+    expect(await read()).toEqual([]);
+    expect((await member.api('GET', 'grocery-items/' + a.id)).status()).toBe(403);
+    expect((await member.api('POST', 'families/join', { code: a.code })).ok()).toBe(true);
+    expect(await read()).toEqual([{ id: item.id }]);
+    const visible = await member.client.from('families').select('id');
+    expect(visible.data).toEqual([{ id: a.id }]);
+    const privateCode = await member.client.from('families').select('code');
+    expect(privateCode.error?.code).toBe('42501');
+    const forbiddenWrite = await member.client.from('grocery_items')
+      .update({ name: 'Ongewenst' }).eq('id', item.id).select('id');
+    expect(forbiddenWrite.error?.code).toBe('42501');
+
+    await page.goto('/');
+    await page.getByLabel('Email').fill(member.email);
+    await page.getByLabel('Wachtwoord').fill(password);
+    await page.getByRole('button', { name: 'Inloggen' }).tap();
+    await expect(page.getByText('Yoghurt', { exact: true })).toBeVisible();
+    // Retry an idempotent edit until the browser's Realtime subscription is ready.
+    await expect(async () => {
+      const edited = await owner.api('PATCH', 'grocery-items/' + item.id, { familyId: a.id, notes: 'Halfvol' });
+      expect(edited.ok()).toBe(true);
+      await expect(page.getByText('Halfvol', { exact: true })).toBeVisible({ timeout: 1_500 });
+    }).toPass({ timeout: 15_000 });
+    expect((await owner.api('DELETE', `grocery-items/${item.id}?familyId=${a.id}`)).ok()).toBe(true);
+    await expect(page.getByText('Yoghurt', { exact: true })).toHaveCount(0);
+    const restored = await owner.api('PATCH', 'grocery-items/' + item.id, {
+      familyId: a.id, completed: false, notes: null,
+    });
+    expect((await restored.json()).notes).toBeNull();
+    await expect(page.getByText('Yoghurt', { exact: true })).toBeVisible();
+    await expect(page.getByText('Halfvol', { exact: true })).toHaveCount(0);
+
+    expect((await member.api('POST', 'families/join', { code: b.code })).ok()).toBe(true);
+    await page.reload();
+    for (const name of ['Banaan', 'Aardbei', 'Banaan']) {
+      await page.getByRole('button', { name: 'Wissel van familie' }).tap();
+      await page.getByRole('menuitem', { name }).tap();
+      await expect(page.getByRole('heading', { name })).toBeVisible();
+    }
+    await page.getByRole('button', { name: 'Menu openen' }).tap();
+    await page.getByRole('menuitem', { name: 'Instellingen' }).tap();
+    await expect(page).toHaveURL(new RegExp('/settings/' + b.id + '$'));
+    await expect(page.getByRole('banner').getByText('Banaan')).toBeVisible();
+
+    const membership = await member.client.from('family_members').select('id').eq('family_id', a.id).single();
+    if (membership.error) throw membership.error;
+    const removed = await owner.api('DELETE', `family/members/${membership.data.id}?familyId=${a.id}`);
+    expect(removed.ok()).toBe(true);
+    expect(await read()).toEqual([]);
+    expect((await member.api('GET', 'grocery-items/' + a.id)).status()).toBe(403);
+    await page.goto('/settings/' + a.id);
+    await expect(page).toHaveURL(/\/families$/);
+    await expect(page.getByRole('button', { name: 'Lijst kopiëren' })).toHaveCount(0);
+  } finally {
+    for (const id of ids) {
+      await admin.from('families').delete().eq('created_by', id);
+      await admin.auth.admin.deleteUser(id);
+    }
+  }
+});

@@ -1,12 +1,14 @@
 import { pgTable, text, serial, boolean, timestamp, uuid, unique, integer, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import { sql } from "drizzle-orm";
 
 // Families table
 export const families = pgTable("families", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   code: text("code").notNull().unique(), // 6-digit family code
+  codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }).notNull().default(sql`now() + interval '30 days'`),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   createdBy: uuid("created_by").notNull(), // user id from auth.users
 });
@@ -59,6 +61,7 @@ export const groceryItems = pgTable("grocery_items", {
 // Schemas for validation
 export const insertFamilySchema = createInsertSchema(families).omit({
   id: true,
+  codeExpiresAt: true,
   createdAt: true,
 });
 
@@ -96,6 +99,7 @@ export interface UserFamilyMembership {
   familyId: string;
   familyName: string;
   familyCode: string;
+  codeExpiresAt?: string;
   role: string;
   joinedAt: string;
   memberCount: number;

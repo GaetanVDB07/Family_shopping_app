@@ -18,6 +18,8 @@ import {
   Volume2,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
+import { clearFamilySnapshot } from "@/lib/family-snapshot";
+import { purgeAllOfflineData, purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
 import { toastApiError } from "@/lib/api-error";
 import { useAuth } from "@/hooks/use-auth";
 import { useCurrentFamily } from "@/hooks/use-current-family";
@@ -61,11 +63,14 @@ export function SettingsPage() {
   const { toast } = useToast();
   const { theme, setTheme } = useTheme();
   const { signOut, user } = useAuth();
-  const { allFamilies } = useFamilyStatus();
+  const { allFamilies, isOfflineMembership } = useFamilyStatus();
   const { currentFamilyId } = useCurrentFamily();
   const familyId = params.familyId || currentFamilyId;
   const family = allFamilies.find((entry) => entry.familyId === familyId);
-  const { data: groceryItems = [] } = useGroceryItems(familyId);
+  const groceryQuery = useGroceryItems(family?.familyId);
+  const groceryItems = groceryQuery.data;
+  const canShare = !!family && !isOfflineMembership && groceryQuery.hasData &&
+    !groceryQuery.isError && !groceryQuery.isOfflineData && !groceryQuery.isFetching;
   const [preferences, setPreferences] = useState<CheckoffFeedbackPreferences>(
     () => getCheckoffFeedbackPreferences(),
   );
@@ -88,6 +93,10 @@ export function SettingsPage() {
       return response.json();
     },
     onSuccess: () => {
+      if (user && familyId) {
+        purgeOfflineGroceryFamily(familyId, user.id);
+        clearFamilySnapshot(user.id);
+      }
       void queryClient.invalidateQueries({ queryKey: userFamiliesQueryKey(user?.id ?? null) });
       setShowLeaveDialog(false);
       setLocation("/families");
@@ -102,10 +111,14 @@ export function SettingsPage() {
       const response = await apiRequest("DELETE", "/api/user/account");
       return response.json();
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      if (user) purgeAllOfflineData(user.id);
       queryClient.clear();
       await signOut();
       setLocation("/");
+      if (result.deletionPending) {
+        toast({ title: "Verwijdering aangevraagd", description: "Je gegevens zijn verwijderd. Je inlogaccount wordt automatisch verder afgehandeld." });
+      }
     },
     onError: (error: Error) => {
       toastApiError(toast, error, "Kon account niet verwijderen");
@@ -136,7 +149,8 @@ export function SettingsPage() {
 
   const handleSignOut = async () => {
     try {
-      await signOut();
+      const { error } = await signOut();
+      if (error) throw error;
       setLocation("/");
     } catch (error) {
       toast({
@@ -253,12 +267,18 @@ export function SettingsPage() {
             <CardDescription>Deel de openstaande boodschappen met iemand anders.</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-2 min-[380px]:grid-cols-2">
-            <Button variant="outline" onClick={() => void handleCopyList()}>
+            {!canShare && (
+              <p className="col-span-full text-sm text-muted-foreground" role="status">
+                {groceryQuery.isFetching ? "Lijst wordt geladen…" : "Delen kan zodra je lijst online is bijgewerkt."}
+              </p>
+            )}
+            <Button disabled={!canShare} variant="outline" onClick={() => void handleCopyList()}>
               <Copy className="h-4 w-4" />
               Lijst kopiëren
             </Button>
             <Button
               variant="outline"
+              disabled={!canShare}
               onClick={() => window.open(buildWhatsAppShareUrl(exportText), "_blank", "noopener,noreferrer")}
             >
               <MessageCircle className="h-4 w-4" />
@@ -279,12 +299,12 @@ export function SettingsPage() {
           </CardHeader>
           <CardContent>
             {isAdmin && familyId ? (
-              <Button className="w-full" onClick={() => setLocation(`/family-management/${familyId}`)}>
+              <Button disabled={isOfflineMembership} className="w-full" onClick={() => setLocation(`/family-management/${familyId}`)}>
                 <Settings className="h-4 w-4" />
                 Familie beheren
               </Button>
             ) : (
-              <Button variant="outline" className="w-full text-destructive" onClick={() => setShowLeaveDialog(true)}>
+              <Button disabled={!family || isOfflineMembership} variant="outline" className="w-full text-destructive" onClick={() => setShowLeaveDialog(true)}>
                 <UserX className="h-4 w-4" />
                 Familie verlaten
               </Button>
@@ -305,6 +325,7 @@ export function SettingsPage() {
             <Button
               variant="ghost"
               className="w-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+              disabled={isOfflineMembership}
               onClick={() => setShowDeleteAccountDialog(true)}
             >
               <Trash2 className="h-4 w-4" />
@@ -341,7 +362,7 @@ export function SettingsPage() {
             <AlertDialogTitle>Account verwijderen?</AlertDialogTitle>
             <AlertDialogDescription>
               {adminFamilies.length > 0
-                ? `Je verwijdert ook de families die je beheert: ${adminFamilies.map((entry) => entry.familyName).join(", ")}. `
+                ? "Families waarin je het enige lid bent, worden verwijderd. Ben je de enige beheerder van een familie met andere leden? Draag het beheer eerst over. "
                 : "Je verliest toegang tot alle gedeelde boodschappenlijsten. "}
               Deze actie kan niet ongedaan worden gemaakt.
             </AlertDialogDescription>

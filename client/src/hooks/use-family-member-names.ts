@@ -6,10 +6,11 @@ interface FamilyMemberNamesResponse {
   members: Array<{
     userId: string;
     userName: string | null;
-    userEmail: string;
+    userEmail?: string;
   }>;
 }
 
+const selectMemberNames = (data: FamilyMemberNamesResponse) => buildFamilyMemberNameMap(data.members);
 const EMPTY_MEMBER_NAME_MAP = new Map<string, string>();
 
 export function familyMemberNamesQueryKey(familyId: string | null | undefined) {
@@ -27,7 +28,7 @@ export function invalidateFamilyMemberNames(
   void queryClient.invalidateQueries({ queryKey: familyMemberNamesQueryKey(familyId) });
 }
 
-export function familyMemberNamesQueryOptions(familyId: string) {
+export function familyMemberNamesQueryOptions(familyId: string | null | undefined) {
   return {
     queryKey: familyMemberNamesQueryKey(familyId),
     queryFn: async () => {
@@ -35,7 +36,7 @@ export function familyMemberNamesQueryOptions(familyId: string) {
       return (await response.json()) as FamilyMemberNamesResponse;
     },
     staleTime: 5 * 60 * 1000,
-    select: (data: FamilyMemberNamesResponse) => buildFamilyMemberNameMap(data.members),
+    select: selectMemberNames,
   };
 }
 
@@ -47,14 +48,8 @@ export function prefetchFamilyMemberNames(queryClient: QueryClient, familyId: st
 
 export function useFamilyMemberNames(familyId: string | null | undefined) {
   const query = useQuery({
-    queryKey: familyMemberNamesQueryKey(familyId),
-    queryFn: async () => {
-      const response = await apiRequest("GET", `/api/family/${familyId}/member-names`);
-      return (await response.json()) as FamilyMemberNamesResponse;
-    },
+    ...familyMemberNamesQueryOptions(familyId),
     enabled: !!familyId,
-    staleTime: 5 * 60 * 1000,
-    select: (data: FamilyMemberNamesResponse) => buildFamilyMemberNameMap(data.members),
   });
 
   return {

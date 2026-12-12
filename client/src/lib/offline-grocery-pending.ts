@@ -4,8 +4,9 @@ import { getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
 export function applyQueuedGroceryMutations(
   familyId: string,
   items: GroceryItem[],
+  userId: string,
 ): GroceryItem[] {
-  return getQueuedGroceryMutations(familyId).reduce<GroceryItem[]>(
+  return getQueuedGroceryMutations(familyId, userId).reduce<GroceryItem[]>(
     (currentItems, mutation) => {
       if (mutation.type === "add") {
         if (currentItems.some((item) => item.id === mutation.payload.tempId)) {

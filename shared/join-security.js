@@ -1,10 +1,8 @@
+import { sql } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 
 const FAMILY_CODE_PATTERN = /^\d{6}$/;
-const JOIN_RATE_WINDOW_MS = 15 * 60 * 1000;
 const JOIN_RATE_MAX_ATTEMPTS = 20;
-
-const joinRateLimitState = new Map();
 
 export function generateFamilyCode() {
   return randomInt(100000, 1_000_000).toString();
@@ -23,24 +21,20 @@ export function normalizeFamilyCode(code) {
   return FAMILY_CODE_PATTERN.test(trimmed) ? trimmed : null;
 }
 
-export function checkJoinRateLimit(userId, now = Date.now()) {
-  let entry = joinRateLimitState.get(userId);
-
-  if (!entry || now - entry.startedAt > JOIN_RATE_WINDOW_MS) {
-    entry = { count: 0, startedAt: now };
-  }
-
-  entry.count += 1;
-  joinRateLimitState.set(userId, entry);
-
-  if (entry.count > JOIN_RATE_MAX_ATTEMPTS) {
-    const retryAfterMs = JOIN_RATE_WINDOW_MS - (now - entry.startedAt);
-    return { allowed: false, retryAfterMs: Math.max(retryAfterMs, 0) };
+// One atomic, autocommitted counter shared by all API instances. Failed joins
+// still consume attempts because this write precedes the membership transaction.
+export async function checkJoinRateLimit(database, userId) {
+  const { rows: [entry] } = await database.execute(sql`
+    INSERT INTO shopping_private.join_attempts AS prior (user_id, attempts, resets_at)
+    VALUES (${userId}, 1, now() + interval '15 minutes')
+    ON CONFLICT (user_id) DO UPDATE SET
+      attempts = CASE WHEN prior.resets_at <= now() THEN 1 ELSE prior.attempts + 1 END,
+      resets_at = CASE WHEN prior.resets_at <= now() THEN excluded.resets_at ELSE prior.resets_at END
+    RETURNING attempts, ceil(extract(epoch FROM resets_at - now()) * 1000) AS retry_ms
+  `);
+  if (entry.attempts > JOIN_RATE_MAX_ATTEMPTS) {
+    return { allowed: false, retryAfterMs: Number(entry.retry_ms) };
   }
 
   return { allowed: true };
-}
-
-export function resetJoinRateLimitState() {
-  joinRateLimitState.clear();
 }

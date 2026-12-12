@@ -1,5 +1,9 @@
 # Database Setup Quick Reference
 
+After creating the public tables, follow the [1.12 database upgrade](DEPLOYMENT.md#upgrade-to-1120)
+to apply the private operational tables, browser grants, row policies and Realtime publication.
+The Drizzle schema push alone does not configure these.
+
 ## 🎯 Goal
 Set up separate development and production databases so you can:
 - Safely test changes without affecting live users

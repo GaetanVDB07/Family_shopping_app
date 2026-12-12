@@ -184,8 +184,9 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
       return this;
     },
     limit() {
-      return Promise.resolve(this.rows);
+      return this;
     },
+    for() { return this; },
     then(resolve: any, reject: any) {
       return Promise.resolve(this.rows).then(resolve, reject);
     },
@@ -194,6 +195,8 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
 
 function createFakeDb() {
   return {
+    transaction: vi.fn(async (callback) => callback(fakeDb)),
+    execute: vi.fn(),
     insertedValues: null as any,
     lastUpdates: null as any,
     updateWhereParams: [] as unknown[],
@@ -451,6 +454,39 @@ describe('grocery item family scoping', () => {
     expect(fakeDb.insertedValues.notes).toBe('Halfvolle melk');
   });
 
+  it('acknowledges a retried offline create without duplicating an already completed item', async () => {
+    const input = {
+      name: 'Milk', familyId: 'family-2', completed: true, clientMutationId: 'queue-id',
+    };
+    fakeDb.execute.mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 1 })
+      .mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rows: [{ item_id: 10 }] });
+    const first = await request('POST', '/api/grocery-items', input);
+    const retry = await request('POST', '/api/grocery-items', input);
+    expect(first.body).toMatchObject({ id: 10, completed: true, completedAt: expect.any(Date) });
+    expect(retry.body).toMatchObject({ id: 10, completed: true, familyId: 'family-2' });
+    expect(fakeDb.insert).toHaveBeenCalledOnce();
+    expect(fakeDb.transaction).toHaveBeenCalledTimes(2);
+    fakeDbConfig.memberFamilyIds = ['family-1'];
+    const denied = await request('POST', '/api/grocery-items', input);
+    expect(denied.statusCode).toBe(403);
+    expect(fakeDb.execute).toHaveBeenCalledTimes(4);
+  });
+
+  it('clears explicit nulls without overwriting omitted fields', async () => {
+    const response = await request('PATCH', '/api/grocery-items/10', {
+      notes: null, unit: null, quantity: null, familyId: 'family-2',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(fakeDb.lastUpdates).toEqual({ notes: null, unit: null, quantity: null });
+  });
+
+  it('skips member lookup when the active list contains display-name snapshots', async () => {
+    fakeDbConfig.groceryItems['family-2'][0].addedByName = 'Snapshot';
+    const response = await request('GET', '/api/grocery-items/family-2');
+    expect(response.body[0].addedBy).toBe('Snapshot');
+    expect(fakeDb.select).toHaveBeenCalledTimes(2);
+  });
+
   it('stores optional quantity and unit when creating an item', async () => {
     const res = await request('POST', '/api/grocery-items', {
       name: 'Melk',
@@ -598,6 +634,7 @@ describe('grocery item family scoping', () => {
 
     expect(poolInstance.query).toHaveBeenCalledTimes(1);
     expect(String(poolInstance.query.mock.calls[0][0])).toContain('unnest');
+    expect(String(poolInstance.query.mock.calls[0][0])).toContain('IS DISTINCT FROM');
     expect(fakeDb.update).not.toHaveBeenCalled();
   });
 

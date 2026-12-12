@@ -1,10 +1,10 @@
-import { Switch, Route, useLocation } from "wouter";
-import { queryClient } from "./lib/queryClient";
+import { Switch, Route, Redirect } from "wouter";
+import { createQueryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
-import { useFamilyStatus } from "@/hooks/use-family-status";
-import { useEffect, lazy, Suspense, type ReactNode } from "react";
-import { captureInviteCodeFromUrl } from "@/lib/family-invite";
+import { useFamilyStatus, userFamiliesQueryKey } from "@/hooks/use-family-status";
+import { useEffect, useState, lazy, Suspense, type ReactNode } from "react";
+import { captureInviteCodeFromUrl, resolveInitialJoinCode } from "@/lib/family-invite";
 import { ThemeProvider } from "@/components/theme-provider";
 import { PageLoading } from "@/components/page-loading";
 import { SpeedInsights } from "@vercel/speed-insights/react";
@@ -25,25 +25,15 @@ function LazyPage({ children }: { children: ReactNode }) {
 }
 
 function DefaultRedirect() {
-  const [, setLocation] = useLocation();
-  const { hasFamilies, familiesLoading, familyDataReady } = useFamilyStatus();
-
-  useEffect(() => {
-    if (familiesLoading || !familyDataReady) {
-      return;
-    }
-
-    if (hasFamilies) {
-      setLocation("/families");
-      return;
-    }
-
-    if (!hasFamilies && !familiesLoading) {
-      setLocation("/family-setup");
-    }
-  }, [familyDataReady, hasFamilies, familiesLoading, setLocation]);
-
-  return <PageLoading />;
+  const { user } = useAuth();
+  const { allFamilies } = useFamilyStatus();
+  const preferred = localStorage.getItem(`currentFamilyId:${user?.id}`);
+  const selected = allFamilies.length === 1
+    ? allFamilies[0]
+    : allFamilies.find(f => f.familyId === preferred);
+  return <Redirect replace to={selected && !resolveInitialJoinCode()
+    ? `/grocery-list/${selected.familyId}`
+    : "/families"} />;
 }
 
 function FamilyStatusError({ onRetry }: { onRetry: () => void }) {
@@ -70,6 +60,8 @@ function AuthenticatedApp() {
   const { user, loading: authLoading, isPasswordRecovery } = useAuth();
   const {
     hasFamilies,
+    allFamilies,
+    isOfflineMembership,
     familiesLoading,
     familyDataReady,
     familyError,
@@ -116,8 +108,14 @@ function AuthenticatedApp() {
     );
   }
 
+  const belongsTo = (id: string) => allFamilies.some(f => f.familyId === id);
   return (
     <div className="min-h-screen bg-background">
+      {isOfflineMembership && (
+        <div role="status" className="bg-muted px-4 py-2 text-center text-sm">
+          Opgeslagen families. <button className="underline" onClick={() => void refetchFamilies()}>Verbinding controleren</button>
+        </div>
+      )}
       <Switch>
         <Route path="/families">
           <LazyPage>
@@ -130,26 +128,55 @@ function AuthenticatedApp() {
           </LazyPage>
         </Route>
         <Route path="/family-management/:familyId">
-          <LazyPage>
-            <FamilyManagement />
-          </LazyPage>
+          {({ familyId }) => belongsTo(familyId) && !isOfflineMembership
+            ? <LazyPage><FamilyManagement key={familyId} /></LazyPage>
+            : <Redirect replace to="/families" />}
         </Route>
         <Route path="/grocery-list/:familyId">
-          <LazyPage>
-            <GroceryList />
-          </LazyPage>
+          {({ familyId }) => belongsTo(familyId)
+            ? <LazyPage><GroceryList key={familyId} /></LazyPage>
+            : <Redirect replace to="/families" />}
         </Route>
         <Route path="/settings/:familyId">
-          <LazyPage>
-            <SettingsPage />
-          </LazyPage>
+          {({ familyId }) => belongsTo(familyId)
+            ? <LazyPage><SettingsPage key={familyId} /></LazyPage>
+            : <Redirect replace to="/families" />}
         </Route>
         <Route path="/grocery-list" component={DefaultRedirect} />
         <Route path="/" component={DefaultRedirect} />
-        <Route path="*" component={DefaultRedirect} />
+        <Route path="*"><Redirect replace to="/families" /></Route>
       </Switch>
     </div>
   );
+}
+
+function AccountQueries({ userId }: { userId: string | null }) {
+  const [client] = useState(createQueryClient);
+  useEffect(() => {
+    const markOffline = () => {
+      // On reconnect, wait for the membership refetch before replaying local edits.
+      if (!client.getQueryData(userFamiliesQueryKey(userId))) return;
+      void client.cancelQueries({ queryKey: userFamiliesQueryKey(userId), fetchStatus: "fetching" });
+      client.setQueryData(userFamiliesQueryKey(userId), (data: object | undefined) =>
+        data && { ...data, offline: true });
+    };
+    window.addEventListener("offline", markOffline);
+    return () => {
+      window.removeEventListener("offline", markOffline);
+      client.clear();
+    };
+  }, [client, userId]);
+  return (
+    <QueryClientProvider client={client}>
+      <AuthenticatedApp />
+      <DeferredAppEnhancements />
+    </QueryClientProvider>
+  );
+}
+
+function SessionApp() {
+  const { user } = useAuth();
+  return <AccountQueries key={user?.id ?? "anonymous"} userId={user?.id ?? null} />;
 }
 
 function App() {
@@ -159,15 +186,10 @@ function App() {
 
   return (
     <ThemeProvider>
-      <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <div className="min-h-screen bg-background">
-            <AuthenticatedApp />
-            <DeferredAppEnhancements />
-            <SpeedInsights />
-          </div>
-        </AuthProvider>
-      </QueryClientProvider>
+      <AuthProvider>
+        <SessionApp />
+        {!["localhost", "127.0.0.1"].includes(window.location.hostname) && <SpeedInsights />}
+      </AuthProvider>
     </ThemeProvider>
   );
 }

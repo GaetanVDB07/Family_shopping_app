@@ -62,6 +62,29 @@ describe('AddItemForm', () => {
     expect(screen.getByPlaceholderText('Notitie (optioneel), bijv. halfvolle melk')).toBeInTheDocument();
   });
 
+  it('preserves collapsed detail values until a history selection resets the draft', () => {
+    render(
+      <AddItemForm
+        onAddItem={vi.fn()}
+        onReactivateItem={vi.fn()}
+        isLoading={false}
+        existingItems={[baseItem({ name: 'Melk', completed: true })]}
+      />,
+    );
+    const name = screen.getByPlaceholderText('Voeg een item toe...');
+    fireEvent.change(name, { target: { value: 'mel' } });
+    fireEvent.click(screen.getByText('Meer details'));
+    fireEvent.change(screen.getByLabelText('Aantal (optioneel)'), { target: { value: '2' } });
+    fireEvent.click(screen.getByText('Minder details'));
+    expect(screen.queryByLabelText('Aantal (optioneel)')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Meer details'));
+    expect(screen.getByLabelText('Aantal (optioneel)')).toHaveValue('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Melk' }));
+    fireEvent.change(name, { target: { value: 'Brood' } });
+    fireEvent.click(screen.getByText('Meer details'));
+    expect(screen.getByLabelText('Aantal (optioneel)')).toHaveValue('');
+  });
+
   it('reactivates a completed item when selecting a suggestion', async () => {
     const onAddItem = vi.fn().mockResolvedValue(undefined);
     const onReactivateItem = vi.fn();

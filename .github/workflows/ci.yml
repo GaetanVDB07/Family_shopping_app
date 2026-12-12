@@ -29,5 +29,13 @@ jobs:
       - name: Typecheck
         run: npm run check
 
+      - name: Check runtime schema and API syntax
+        run: |
+          node scripts/generate-runtime-schema.mjs --check
+          node --check api/index.js
+
+      - name: Build and verify production assets
+        run: npm run build
+
       - name: Run tests
         run: npm test -- --run

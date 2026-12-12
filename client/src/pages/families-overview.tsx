@@ -14,7 +14,6 @@ import { maxLengthInputProps, toastApiError } from "@/lib/api-error";
 import { Users, Plus, UserPlus, Crown, Settings } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import type { FamilyWithRole } from "@shared/schema";
 import { isValidJoinCode, normalizeJoinCodeInput } from "@/lib/family-code";
 import { clearPendingJoinCode, resolveInitialJoinCode } from "@/lib/family-invite";
 import { prefetchGroceryItems } from "@/hooks/use-grocery-items";
@@ -24,7 +23,7 @@ import { preloadGroceryListPage } from "@/lib/page-preload";
 export default function FamiliesOverview() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
-  const { allFamilies, familiesLoading } = useFamilyStatus();
+  const { allFamilies, familiesLoading, isOfflineMembership } = useFamilyStatus();
   const { updateCurrentFamily } = useCurrentFamily();
   const { toast } = useToast();
   const [joinCode, setJoinCode] = useState("");
@@ -44,15 +43,7 @@ export default function FamiliesOverview() {
     clearPendingJoinCode();
   }, []);
 
-  const families: FamilyWithRole[] = allFamilies.map((family) => ({
-    id: family.id,
-    name: family.name,
-    code: family.code,
-    role: family.role,
-    memberCount: family.memberCount,
-    createdAt: new Date(family.createdAt),
-    createdBy: family.createdBy,
-  }));
+  const families = allFamilies;
   const isLoading = familiesLoading;
 
   // Join family mutation
@@ -109,9 +100,10 @@ export default function FamiliesOverview() {
 
   const prefetchFamilyData = useCallback((familyId: string) => {
     preloadGroceryListPage();
-    void prefetchGroceryItems(queryClient, familyId);
+    if (!user || isOfflineMembership) return;
+    void prefetchGroceryItems(queryClient, familyId, user.id);
     void prefetchFamilyMemberNames(queryClient, familyId);
-  }, [queryClient]);
+  }, [queryClient, user, isOfflineMembership]);
 
   const primaryFamilyId = families[0]?.id;
 
@@ -182,7 +174,7 @@ export default function FamiliesOverview() {
 
       <div className="p-4 space-y-6">
         {/* Action Buttons */}
-        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
+        <fieldset disabled={isOfflineMembership} className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
           <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
             <DialogTrigger asChild>
               <Button className="flex items-center space-x-2">
@@ -266,7 +258,7 @@ export default function FamiliesOverview() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
-        </div>
+        </fieldset>
 
         {/* Families List */}
         {families && families.length > 0 ? (
@@ -296,7 +288,12 @@ export default function FamiliesOverview() {
                     </div>
                   </div>
                   <CardDescription>
-                    {family.memberCount} {family.memberCount === 1 ? 'lid' : 'leden'} • Code: {family.code}
+                    {family.memberCount} {family.memberCount === 1 ? 'lid' : 'leden'}
+                    {!isOfflineMembership && family.role === "admin" && family.code && (
+                      family.codeExpiresAt && Date.parse(family.codeExpiresAt) <= Date.now()
+                        ? " • Code verlopen"
+                        : ` • Code: ${family.code}`
+                    )}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="pt-0">

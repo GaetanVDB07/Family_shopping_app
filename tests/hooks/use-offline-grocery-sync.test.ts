@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroceryItem } from "@shared/schema";
 import { useOfflineGrocerySync } from "@/hooks/use-offline-grocery-sync";
-import { getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
+import { getQueuedGroceryMutations, enqueueGroceryMutation } from "@/lib/offline-grocery-queue";
 
 const setQueryData = vi.fn();
 const mockCacheItems: GroceryItem[] = [];
@@ -20,8 +20,10 @@ vi.mock("@tanstack/react-query", async () => {
 });
 
 const apiRequest = vi.fn();
+let activeUserId = "user-1";
 
 vi.mock("@/lib/queryClient", () => ({
+  getActiveUserId: () => activeUserId,
   apiRequest: (...args: unknown[]) => apiRequest(...args),
 }));
 
@@ -50,6 +52,7 @@ describe("useOfflineGrocerySync", () => {
       mockCacheItems.splice(0, mockCacheItems.length, ...(next ?? []));
       (mockCacheItems as typeof mockCacheItems & { isOfflineData?: boolean }).isOfflineData = next?.isOfflineData;
     });
+    activeUserId = "user-1";
     apiRequest.mockReset();
   });
 
@@ -72,7 +75,7 @@ describe("useOfflineGrocerySync", () => {
     expect(Array.from(mockCacheItems)).toEqual([
       expect.objectContaining({ name: "Offline melk", quantity: "2", addedBy: "Tester" }),
     ]);
-    expect(getQueuedGroceryMutations("family-1")).toEqual([
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([
       expect.objectContaining({ type: "add", payload: expect.objectContaining({ name: "Offline melk" }) }),
     ]);
   });
@@ -98,7 +101,7 @@ describe("useOfflineGrocerySync", () => {
       expect(result.current.queueToggleItem(tempItem)).toBe(true);
     });
 
-    expect(getQueuedGroceryMutations("family-1")).toEqual([
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([
       expect.objectContaining({
         type: "add",
         payload: expect.objectContaining({ tempId: tempItem.id, completed: true }),
@@ -123,7 +126,7 @@ describe("useOfflineGrocerySync", () => {
       expect(result.current.queueAddItem("Cached mode melk")).toBe(true);
     });
 
-    expect(getQueuedGroceryMutations("family-1")).toEqual([
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([
       expect.objectContaining({
         type: "add",
         payload: expect.objectContaining({ name: "Cached mode melk" }),
@@ -135,19 +138,7 @@ describe("useOfflineGrocerySync", () => {
   it("clears syncing state and refetches after replay completes", async () => {
     apiRequest.mockResolvedValue({ json: vi.fn().mockResolvedValue({ id: 12 }) });
     const refetch = vi.fn();
-    localStorage.setItem(
-      "grocery-mutation-queue:v1:family-1",
-      JSON.stringify([
-        {
-          clientMutationId: "mutation-1",
-          familyId: "family-1",
-          createdAt: "2026-06-18T10:00:00.000Z",
-          attempts: 0,
-          type: "toggle",
-          payload: { id: 7, completed: true },
-        },
-      ]),
-    );
+    enqueueGroceryMutation("family-1", { type: "toggle", payload: { id: 7, completed: true } }, "user-1");
 
     const { result } = renderHook(() =>
       useOfflineGrocerySync({
@@ -165,5 +156,50 @@ describe("useOfflineGrocerySync", () => {
       expect(result.current.queuedMutationCount).toBe(0);
       expect(refetch).toHaveBeenCalled();
     });
+  });
+
+  it("waits for membership revalidation and stops replay when the session changes", async () => {
+    const refetch = vi.fn();
+    for (const id of [1, 2]) {
+      enqueueGroceryMutation("family-1", { type: "toggle", payload: { id, completed: true } }, "user-1");
+    }
+    apiRequest.mockImplementationOnce(async () => { activeUserId = "user-2"; });
+    const { rerender } = renderHook(({ canReplay }) => useOfflineGrocerySync({
+      familyId: "family-1",
+      isOnline: true,
+      isOfflineData: false,
+      refetch,
+      canReplay,
+      userId: "user-1",
+      userLabel: "Tester",
+    }), { initialProps: { canReplay: false } });
+
+    expect(apiRequest).not.toHaveBeenCalled();
+    rerender({ canReplay: true });
+    await waitFor(() => expect(getQueuedGroceryMutations("family-1", "user-1")).toHaveLength(1));
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    expect(refetch).not.toHaveBeenCalled();
+    expect(getQueuedGroceryMutations("family-1", "user-2")).toEqual([]);
+  });
+
+  it("retries a transient failure only when explicitly requested", async () => {
+    const refetch = vi.fn();
+    enqueueGroceryMutation("family-1", { type: "toggle", payload: { id: 7, completed: true } }, "user-1");
+    apiRequest.mockRejectedValueOnce(new Error("network unavailable")).mockResolvedValueOnce({});
+    const { result } = renderHook(() => useOfflineGrocerySync({
+      familyId: "family-1",
+      isOnline: true,
+      isOfflineData: false,
+      refetch,
+      userId: "user-1",
+      userLabel: "Tester",
+    }));
+
+    await waitFor(() => expect(result.current.syncFailed).toBe(true));
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    act(() => result.current.retrySync());
+    await waitFor(() => expect(result.current.queuedMutationCount).toBe(0));
+    expect(apiRequest).toHaveBeenCalledTimes(2);
+    expect(result.current.syncFailed).toBe(false);
   });
 });

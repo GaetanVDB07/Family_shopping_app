@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import {
   createFamilyRequestSchema,
   createGroceryItemRequestSchema,
@@ -8,6 +9,16 @@ import {
 } from "../shared/api-validation.js";
 
 describe("API request schemas", () => {
+  it("keeps the production JS schema synchronized with the Drizzle source", () => {
+    execFileSync(process.execPath, ["scripts/generate-runtime-schema.mjs", "--check"]);
+  });
+
+  it("requires a family and a bounded mutation ID for retried grocery writes", () => {
+    expect(createGroceryItemRequestSchema.safeParse({ name: "Melk", clientMutationId: "id" }).success).toBe(false);
+    for (const clientMutationId of ["", "x".repeat(129)]) {
+      expect(createGroceryItemRequestSchema.safeParse({ name: "Melk", familyId: "one", clientMutationId }).success).toBe(false);
+    }
+  });
   it("rejects whitespace-only family names", () => {
     const result = createFamilyRequestSchema.safeParse({ name: "   " });
     expect(result.success).toBe(false);

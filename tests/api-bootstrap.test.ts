@@ -20,7 +20,7 @@ vi.mock('pg', () => ({
   }),
 }));
 
-const dbState = vi.hoisted(() => ({ hasFamily: false }));
+const dbState = vi.hoisted(() => ({ hasFamily: false, role: 'admin' }));
 
 function rowsFor(selectedFields?: Record<string, unknown>) {
   if (!dbState.hasFamily || !selectedFields) {
@@ -33,7 +33,8 @@ function rowsFor(selectedFields?: Record<string, unknown>) {
       familyCode: '123456',
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       createdBy: 'user-1',
-      role: 'admin',
+      role: dbState.role,
+      codeExpiresAt: new Date('2027-01-01T00:00:00.000Z'),
       joinedAt: new Date('2026-01-01T00:00:00.000Z'),
     }];
   }
@@ -111,6 +112,7 @@ describe('authenticated app bootstrap', () => {
     process.env.SUPABASE_URL = 'http://supabase.test';
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
     dbState.hasFamily = false;
+    dbState.role = 'admin';
   });
 
   it('returns a complete empty bootstrap payload for users without a family', async () => {
@@ -136,10 +138,20 @@ describe('authenticated app bootstrap', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({
       primaryFamilyId: 'family-1',
-      families: [{ familyId: 'family-1', familyName: 'Test Family', memberCount: 1 }],
+      families: [{ familyId: 'family-1', familyName: 'Test Family', memberCount: 1, code: '123456', familyCode: '123456' }],
       groceryItems: [{ id: 1, familyId: 'family-1', name: 'Melk', addedBy: 'User One' }],
     });
     expect(res.headers['Server-Timing']).toContain('primary_grocery_items_query;dur=');
     expect(res.headers['X-API-Timing']).toContain('primary_grocery_items_query;dur=');
+  });
+
+  it('does not disclose invitation fields to ordinary members', async () => {
+    dbState.hasFamily = true;
+    dbState.role = 'member';
+    const res = await requestBootstrap();
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ families: [{ code: '', familyCode: '' }] });
+    expect(JSON.stringify(res.body)).not.toContain('123456');
+    expect(JSON.stringify(res.body)).not.toContain('codeExpiresAt');
   });
 });

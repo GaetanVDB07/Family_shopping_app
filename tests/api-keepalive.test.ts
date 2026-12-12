@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const pgQuery = vi.fn(async () => undefined);
+const execute = vi.fn();
+const deleteUser = vi.fn();
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
+    auth: { admin: { deleteUser } },
     from: () => ({
       select: () => ({
         limit: vi.fn(async () => ({ count: 0, data: null, error: null })),
@@ -22,7 +25,7 @@ vi.mock('pg', () => ({
 }));
 
 vi.mock('drizzle-orm/node-postgres', () => ({
-  drizzle: () => ({}),
+  drizzle: () => ({ execute }),
 }));
 
 async function requestKeepalive(options: {
@@ -70,6 +73,8 @@ describe('/api/cron/keepalive auth (#79)', () => {
   beforeEach(() => {
     vi.resetModules();
     pgQuery.mockClear();
+    execute.mockReset();
+    deleteUser.mockReset();
     process.env = {
       ...originalEnv,
       DATABASE_URL: 'postgres://test',
@@ -77,6 +82,7 @@ describe('/api/cron/keepalive auth (#79)', () => {
       SUPABASE_ANON_KEY: 'anon-test-key',
     };
     delete process.env.CRON_SECRET;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   });
 
   afterEach(() => {
@@ -138,5 +144,24 @@ describe('/api/cron/keepalive auth (#79)', () => {
     expect(unauthorized.statusCode).toBe(401);
     expect(authorized.statusCode).toBe(200);
     expect(authorized.body).toMatchObject({ ok: true, message: 'keepalive ok' });
+  });
+
+  it('only retries queued account deletions with authenticated cron and marks completed identities', async () => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-key';
+    process.env.NODE_ENV = 'development';
+    await requestKeepalive();
+    expect(execute).not.toHaveBeenCalled();
+    process.env.CRON_SECRET = 'cron-test-secret';
+    execute.mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockResolvedValueOnce({
+      rows: [{ user_id: 'pending' }, { user_id: 'gone' }, { user_id: 'retry' }],
+    });
+    deleteUser.mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: { code: 'user_not_found' } })
+      .mockResolvedValueOnce({ error: { code: 'service_unavailable' } });
+    const result = await requestKeepalive({ authorization: 'Bearer cron-test-secret' });
+    expect(result.statusCode).toBe(200);
+    expect(deleteUser.mock.calls).toEqual([['pending'], ['gone'], ['retry']]);
+    // Two cleanups, one claim and two acknowledgements. The failed job remains pending.
+    expect(execute).toHaveBeenCalledTimes(5);
   });
 });

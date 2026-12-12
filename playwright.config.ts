@@ -19,7 +19,7 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run dev',
+    command: process.env.E2E_PRODUCTION_BUILD ? 'npm start' : 'npm run dev',
     url: 'http://127.0.0.1:5000/api/ping',
     reuseExistingServer: false,
     timeout: 120_000,

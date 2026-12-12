@@ -1,9 +1,47 @@
 # Deployment Guide
 
+## Upgrade to 1.12.0
+
+Use the same Supabase project for PostgreSQL, Auth and Realtime in each environment.
+For a new project, push the public schema first. For an existing 1.11 installation,
+the first SQL script below adds the required public column with a default.
+Run these scripts in order **before deploying the new API**, using the project's
+SQL editor or a privileged database connection.
+
+1. [Apply the backend migration](../scripts/audit-backend.sql) to add invitation expiry,
+   shared join counters, offline create receipts and pending account deletions.
+   Keep the `shopping_private` schema outside the schemas exposed by PostgREST.
+2. [Apply grants and row policies](../scripts/enable-rls.sql) to allow authenticated
+   family reads and restrict invitation codes and mutations to the server.
+3. [Enable Realtime](../scripts/enable-realtime.sql). All three scripts can be run again.
+
+Set `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET` on the server only. An authenticated
+keepalive retries incomplete Auth deletion in batches of ten. Completed deletion
+records expire after seven days. Shared history retains user IDs and replaces the
+display name with “Verwijderde gebruiker”. Keep database backups of the private
+schema alongside the public tables so pending jobs and receipts survive recovery.
+
+Existing invitations expire 30 days after migration. Admins can replace a code
+from family management. Removing a member or transferring administration
+invalidates the old invite. Only admins can see a current code in the app.
+
+Ask existing users to sync any outstanding offline edits with the old app before
+upgrading. Legacy queues have no reliable owner and stay isolated on the device.
+New changes are scoped to the signed-in user and family. Sign-out clears local
+snapshots while retaining that user's pending work. Previously verified families
+can reopen offline for up to 24 hours after the last membership check. Reconnect
+revalidates membership before replay.
+
+Run `npm run test:e2e:local` on a disposable local Supabase project. It resets
+that project's database by default, applies the schema and all three SQL scripts,
+and builds the app with local credentials. Set `LOCAL_E2E_WORKDIR` to the parent
+of a separately initialized `supabase` directory to isolate an existing local project.
+Rebuild with the target project's public Vite variables before releasing.
+
 ## Development vs Production Setup
 
 ### Development Environment
-- **Database**: Separate development database (Neon or local PostgreSQL)
+- **Database**: Development Supabase Postgres
 - **Supabase**: Development project
 - **Domain**: localhost:5000
 - **Environment**: `.env.development`
@@ -19,11 +57,11 @@
 ## Setup Steps
 
 ### 1. Create Development Database
-1. Go to [Neon](https://neon.tech) and create a new database for development
+1. Create a local or hosted Supabase development project
 2. Copy the connection string to `.env.development`
 
 ### 2. Create Production Database
-1. Create another Neon database for production
+1. Create a separate Supabase project for production
 2. Copy the connection string to `.env.production`
 
 ### 3. Create Supabase Projects
@@ -120,7 +158,7 @@ Supabase free-tier projects **pause after ~7 days of inactivity**. A paused proj
 The app runs a daily keepalive that:
 
 1. Runs `SELECT 1` against Postgres (keeps the DB connection warm)
-2. Sends a lightweight Supabase REST query (keeps the Supabase project active)
+2. Retries pending Auth deletions and cleans up old join counters when the server credentials are configured
 
 Two schedulers hit the same endpoint so one failure does not leave the stack idle:
 

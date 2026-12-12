@@ -1,6 +1,6 @@
 import { useLocation } from "wouter";
 import { Home, Menu, Settings } from "lucide-react";
-import { useCurrentFamily } from "@/hooks/use-current-family";
+import type { UserFamilyMembership } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -10,9 +10,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-export function UserMenu() {
+export function UserMenu({ currentFamily }: { currentFamily: UserFamilyMembership | undefined }) {
   const [, setLocation] = useLocation();
-  const { currentFamilyId, currentFamily } = useCurrentFamily();
+  const currentFamilyId = currentFamily?.familyId;
 
   return (
     <DropdownMenu>

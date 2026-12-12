@@ -1,6 +1,8 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useFamilyStatus } from "@/hooks/use-family-status";
+import { readFamilySnapshot, saveFamilySnapshot } from "@/lib/family-snapshot";
+import type { UserFamilyMembership } from "@shared/schema";
 
 const mocks = vi.hoisted(() => ({
   useAuth: vi.fn(),
@@ -31,17 +33,58 @@ function queryResult(overrides: Record<string, unknown> = {}) {
 
 describe("useFamilyStatus readiness", () => {
   beforeEach(() => {
+    localStorage.clear();
     mocks.useAuth.mockReturnValue({
       user: { id: "user-1" },
       session: { access_token: "token" },
     });
-    mocks.useQueryClient.mockReturnValue({ setQueryData: vi.fn() });
+    mocks.useQueryClient.mockReturnValue({ setQueryData: vi.fn(), getQueryData: vi.fn() });
     mocks.useQuery.mockReturnValue(queryResult());
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  const member: UserFamilyMembership = {
+    familyId: "family-1", familyName: "Thuis", familyCode: "123456", role: "admin",
+    joinedAt: "", memberCount: 2, id: "family-1", name: "Thuis", code: "123456",
+    createdAt: "", createdBy: "user-1",
+  };
+
+  it("isolates offline membership by account, strips invitations and expires in a day", () => {
+    vi.useFakeTimers();
+    saveFamilySnapshot("user-1", [member]);
+    expect(readFamilySnapshot("user-2")).toEqual([]);
+    expect(readFamilySnapshot("user-1")[0]).toMatchObject({
+      familyName: "Thuis", role: "member", code: "", familyCode: "",
+    });
+    expect(localStorage.getItem("family-snapshot:v1:user-1")).not.toContain("123456");
+    vi.advanceTimersByTime(86_400_000);
+    expect(readFamilySnapshot("user-1")).toEqual([]);
+  });
+
+  it("loads a saved picker without network, then revalidates membership without another list payload", async () => {
+    saveFamilySnapshot("user-1", [member]);
+    const request = vi.fn().mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", request);
+    const client = { getQueryData: vi.fn(), removeQueries: vi.fn() };
+    mocks.useQueryClient.mockReturnValue(client);
+    renderHook(() => useFamilyStatus());
+    const { queryFn, networkMode } = mocks.useQuery.mock.calls[0][0];
+    expect(networkMode).toBe("always");
+    const signal = new AbortController().signal;
+    const saved = await queryFn({ signal });
+    expect(saved.offline).toBe(true);
+    client.getQueryData.mockReturnValue(saved);
+    expect((await queryFn({ signal })).families).toEqual([]);
+    expect(request.mock.calls[1][0]).toBe("/api/user/families");
+    expect(client.removeQueries).toHaveBeenCalledWith({ queryKey: ["/api/grocery-items", "family-1"] });
+    expect(readFamilySnapshot("user-1")).toEqual([]);
+    expect(mocks.seedBootstrapGroceryItems).not.toHaveBeenCalled();
   });
 
   it("keeps family data pending while an authenticated user is waiting for a session", () => {
@@ -80,7 +123,7 @@ describe("useFamilyStatus readiness", () => {
   });
 
   it("rejects an unauthorized family response instead of returning an empty list", async () => {
-    let queryOptions: { queryFn: () => Promise<unknown> } | undefined;
+    let queryOptions: { queryFn: (context: { signal: AbortSignal }) => Promise<unknown> } | undefined;
     mocks.useQuery.mockImplementation((options) => {
       queryOptions = options;
       return queryResult();
@@ -89,13 +132,13 @@ describe("useFamilyStatus readiness", () => {
 
     renderHook(() => useFamilyStatus());
 
-    await expect(queryOptions?.queryFn()).rejects.toThrow(
+    await expect(queryOptions?.queryFn({ signal: new AbortController().signal })).rejects.toThrow(
       "Je sessie kon niet worden gecontroleerd",
     );
   });
 
   it("loads bootstrap data and seeds the primary grocery-list query", async () => {
-    let queryOptions: { queryFn: () => Promise<unknown> } | undefined;
+    let queryOptions: { queryFn: (context: { signal: AbortSignal }) => Promise<unknown> } | undefined;
     mocks.useQuery.mockImplementation((options) => {
       queryOptions = options;
       return queryResult();
@@ -111,7 +154,7 @@ describe("useFamilyStatus readiness", () => {
     }));
 
     renderHook(() => useFamilyStatus());
-    await expect(queryOptions?.queryFn()).resolves.toMatchObject(bootstrapData);
+    await expect(queryOptions?.queryFn({ signal: new AbortController().signal })).resolves.toMatchObject(bootstrapData);
 
     expect(fetch).toHaveBeenCalledWith(
       "/api/bootstrap",
@@ -123,6 +166,7 @@ describe("useFamilyStatus readiness", () => {
       expect.anything(),
       "family-1",
       bootstrapData.groceryItems,
+      "user-1",
     );
   });
 });

@@ -6,6 +6,14 @@ ALTER TABLE family_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE families ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grocery_items ENABLE ROW LEVEL SECURITY;
 
+-- Supabase defaults depend on the project creation date. Browser clients only
+-- read through RLS. All writes go through the authenticated application API.
+REVOKE ALL ON family_members, families, grocery_items FROM anon, authenticated;
+GRANT SELECT ON family_members, grocery_items TO authenticated;
+GRANT SELECT (id, name, created_at, created_by) ON families TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON family_members, families, grocery_items TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE grocery_items_id_seq TO service_role;
+
 DROP POLICY IF EXISTS "family_members_select_own" ON family_members;
 CREATE POLICY "family_members_select_own"
   ON family_members

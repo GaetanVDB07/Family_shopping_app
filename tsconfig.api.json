@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["api/index.js"],
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "target": "ES2022",
+    "noImplicitAny": false,
+    "useUnknownInCatchVariables": false,
+    "tsBuildInfoFile": "./node_modules/typescript/tsbuildinfo-api"
+  }
+}

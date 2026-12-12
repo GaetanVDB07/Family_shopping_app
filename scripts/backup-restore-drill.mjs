@@ -76,7 +76,7 @@ async function restoreAndVerify(dumpPath) {
 
     let ready = false;
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      const result = run('docker', ['exec', containerName, 'pg_isready', '-U', 'postgres'], {
+      const result = run('docker', ['exec', containerName, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'restore_drill'], {
         capture: true,
         allowFailure: true,
       });
@@ -92,6 +92,7 @@ async function restoreAndVerify(dumpPath) {
       'exec', containerName,
       'psql', '--username=postgres', '--dbname=restore_drill', '--set=ON_ERROR_STOP=1',
       '--command', `create role authenticated nologin;
+        create schema shopping_private;
         create schema auth;
         create function auth.uid() returns uuid language sql stable as 'select null::uuid';`,
     ], { capture: true });
@@ -110,12 +111,19 @@ async function restoreAndVerify(dumpPath) {
         'families', (select count(*) from public.families),
         'family_members', (select count(*) from public.family_members),
         'grocery_items', (select count(*) from public.grocery_items),
+        'requires_receipts', exists (select 1 from information_schema.columns
+          where table_schema = 'public' and table_name = 'families' and column_name = 'code_expires_at'),
+        'operational_tables', (select count(*) from information_schema.tables
+          where table_schema = 'shopping_private' and table_name in ('create_receipts', 'account_deletions')),
         'foreign_keys', (select count(*) from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace)
       );`,
     ], { capture: true });
 
     const report = JSON.parse(result.stdout.trim());
     if (report.foreign_keys < 2) throw new Error('Restore drill did not preserve expected foreign keys.');
+    if (report.requires_receipts && report.operational_tables !== 2) {
+      throw new Error('Restore drill did not preserve offline receipts and account deletion jobs.');
+    }
     return report;
   } finally {
     if (containerStarted) {
@@ -132,7 +140,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
   const sslMode = source.searchParams.get('sslmode')
     || (/^(127\.0\.0\.1|localhost)$/.test(source.hostname) ? 'disable' : 'require');
   const libpqEnvironment = [
-    `PGHOST=${source.hostname}`,
+    `PGHOST=${/^(127\.0\.0\.1|localhost)$/.test(source.hostname) ? 'host.docker.internal' : source.hostname}`,
     `PGPORT=${source.port || '5432'}`,
     `PGUSER=${decodeURIComponent(source.username)}`,
     `PGPASSWORD=${decodeURIComponent(source.password)}`,
@@ -146,6 +154,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     IMAGE,
     'pg_dump', '--format=custom', '--no-owner', '--no-privileges',
     '--table=public.families', '--table=public.family_members', '--table=public.grocery_items',
+    '--table=shopping_private.create_receipts', '--table=shopping_private.account_deletions',
     '--file=/backup/application.dump',
   ], { capture: true });
   return dumpPath;

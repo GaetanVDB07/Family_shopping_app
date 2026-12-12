@@ -13,6 +13,9 @@ const SENSITIVE_BODY_KEYS = new Set([
   'secret',
   'authorization',
   'code',
+  'familycode',
+  'useremail',
+  'email',
 ]);
 
 export function sanitizeHeadersForLog(headers = {}) {

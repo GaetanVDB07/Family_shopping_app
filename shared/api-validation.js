@@ -15,7 +15,7 @@ function optionalTrimmedString(maxLength) {
     .union([z.string(), z.null(), z.undefined()])
     .transform((value) => {
       if (value === null || value === undefined) {
-        return undefined;
+        return value;
       }
 
       const trimmed = String(value).trim();
@@ -49,11 +49,15 @@ export const familyIdRequestSchema = z.object({
 });
 
 export const createGroceryItemRequestSchema = z.object({
+  clientMutationId: z.string().trim().min(1).max(128).optional(),
+  completed: z.boolean().optional(),
   name: requiredTrimmedString(200, "Itemnaam is verplicht"),
   quantity: optionalTrimmedString(20).optional(),
   unit: optionalTrimmedString(20).optional(),
   notes: optionalTrimmedString(200).optional(),
   familyId: FAMILY_ID.optional(),
+}).refine((data) => !data.clientMutationId || data.familyId, {
+  message: "Familie-ID is verplicht bij synchronisatie",
 });
 
 export const reorderGroceryItemsRequestSchema = z.object({

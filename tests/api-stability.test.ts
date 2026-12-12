@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetJoinRateLimitState } from '../shared/join-security.js';
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -133,6 +132,7 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
     orderBy() {
       return this;
     },
+    for() { return this; },
     limit() {
       return Promise.resolve(this.rows);
     },
@@ -143,7 +143,13 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
 }
 
 function createFakeDb() {
+  let attempts = 0;
   return {
+    execute: vi.fn(async () => ({ rows: [] as unknown[] })),
+    transaction: vi.fn(async (callback) => callback(fakeDb)),
+    chargeAttempt() {
+      fakeDb.execute.mockResolvedValueOnce({ rows: [{ attempts: ++attempts, retry_ms: '1000' }] });
+    },
     deletedItemIds: [] as number[],
     select: vi.fn((fields?: Record<string, unknown>) => createSelectBuilder(fields)),
     insert: vi.fn(() => ({
@@ -214,7 +220,6 @@ async function request(method: string, url: string, body?: unknown) {
 describe('API stability hardening', () => {
   beforeEach(() => {
     vi.resetModules();
-    resetJoinRateLimitState();
     process.env.NODE_ENV = 'development';
     process.env.DATABASE_URL = 'postgres://test';
     process.env.SUPABASE_URL = 'http://supabase.test';
@@ -275,10 +280,13 @@ describe('API stability hardening', () => {
 
   it('rate limits repeated join attempts (#75)', async () => {
     for (let attempt = 0; attempt < 20; attempt += 1) {
+      fakeDb.chargeAttempt();
       const res = await request('POST', '/api/families/join', { code: '123456' });
-      expect(res.statusCode).not.toBe(429);
+      expect(res.statusCode).toBe(404);
     }
 
+    vi.resetModules();
+    fakeDb.chargeAttempt();
     const blocked = await request('POST', '/api/families/join', { code: '123456' });
     expect(blocked.statusCode).toBe(429);
     expect(blocked.body).toMatchObject({
