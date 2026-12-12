@@ -30,6 +30,7 @@ The dev server reads **`.env.development`** (not `.env`). That file is gitignore
 4. Push schema, enable RLS, and enable realtime:
    ```bash
    cp .env.development .env && npm run db:push
+   sudo docker exec -i supabase_db_workspace psql -v ON_ERROR_STOP=1 -U postgres -d postgres < scripts/audit-backend.sql
    sudo docker exec -i supabase_db_workspace psql -U postgres -d postgres < scripts/enable-rls.sql
    sudo docker exec -i supabase_db_workspace psql -U postgres -d postgres < scripts/enable-realtime.sql
    ```
@@ -37,14 +38,14 @@ The dev server reads **`.env.development`** (not `.env`). That file is gitignore
 
 **Option B — Hosted Supabase**
 
-Copy `.env.example` to `.env.development`, fill in your dev project credentials, then `npm run db:push:dev` and run `scripts/enable-rls.sql` and `scripts/enable-realtime.sql` in the Supabase SQL editor.
+Copy `.env.example` to `.env.development`, fill in your dev project credentials, then `npm run db:push:dev` and run `scripts/audit-backend.sql`, `scripts/enable-rls.sql` and `scripts/enable-realtime.sql` in that order in the Supabase SQL editor.
 
 ### Verify without external services
 
 These do not require Supabase or Docker:
 
 - `npm run check` — TypeScript
-- `npm test -- --run` — Vitest (72 tests; API tests use mocks)
+- `npm test -- --run` — Vitest (API tests use mocks)
 
 ### Run / lint / test commands
 

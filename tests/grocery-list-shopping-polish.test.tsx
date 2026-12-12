@@ -13,6 +13,7 @@ let mockFamilies = [{ familyId: "family-1", familyName: "Test Family" }];
 const refetchGroceryItems = vi.fn();
 const setLocation = vi.fn();
 const updateCurrentFamily = vi.fn();
+const toast = vi.fn();
 const memberNames = new Map([["22222222-2222-2222-2222-222222222222", "Lisa"]]);
 const setQueryData = vi.fn((queryKey, updater) => {
   const next =
@@ -109,7 +110,7 @@ vi.mock("@/hooks/use-current-family", () => ({
 }));
 
 vi.mock("@/hooks/use-toast", () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast }),
 }));
 
 vi.mock("@/components/user-menu", () => ({
@@ -247,6 +248,49 @@ describe("GroceryList shopping-friendly polish", () => {
 
     expect(search).toHaveValue("");
     expect(screen.getByText("Brood")).toBeInTheDocument();
+  });
+
+  it("returns keyboard focus to the search button on Escape", async () => {
+    const user = userEvent.setup();
+    render(<GroceryList />);
+    const trigger = screen.getByRole("button", { name: "Zoeken" });
+    await user.click(trigger);
+    await user.keyboard("melk{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps the previous row and preserves drafts when offline storage is full", async () => {
+    mockIsOnline = false;
+    mockItems = [groceryItem({ name: "Melk" })];
+    render(<GroceryList />);
+    const storage = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Melk afvinken" }));
+      expect(mockItems[0].completed).toBe(false);
+      expect(toast).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("button", { name: "Melk bewerken" }));
+      const edit = screen.getByLabelText("Itemnaam");
+      fireEvent.change(edit, { target: { value: "Sojamelk" } });
+      fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+      await waitFor(() => expect(edit).toBeEnabled());
+      expect(edit).toHaveValue("Sojamelk");
+      expect(toast).toHaveBeenCalledTimes(2);
+      const add = screen.getByLabelText("Voeg een item toe");
+      fireEvent.change(add, { target: { value: "Appels" } });
+      fireEvent.submit(add.closest("form")!);
+      await waitFor(() => expect(add).toBeEnabled());
+      expect(add).toHaveValue("Appels");
+      expect(toast).toHaveBeenCalledTimes(3);
+      for (const [message] of toast.mock.calls) {
+        expect(message).toMatchObject({ variant: "destructive", description: expect.stringContaining("niet opgeslagen") });
+      }
+      expect(setQueryData).not.toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
   });
 
   it("offers to clear the search when nothing matches", async () => {

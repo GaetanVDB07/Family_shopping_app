@@ -168,12 +168,20 @@ describe("GroceryList swipe-delete warning", () => {
     expect(deleteMutate).not.toHaveBeenCalled();
   });
 
-  it("cancels a staged deletion on family or account unmount", () => {
+  it("cancels a staged deletion on account unmount", () => {
     const { unmount } = render(<GroceryList />);
     fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
     unmount();
     vi.advanceTimersByTime(7000);
     expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("commits once on browser history navigation during Undo", () => {
+    render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    fireEvent(window, new PopStateEvent("popstate"));
+    act(() => { vi.advanceTimersByTime(7000); });
+    expect(deleteMutate).toHaveBeenCalledExactlyOnceWith(1);
   });
 
   it("queues a delete when connectivity drops during Undo", () => {
@@ -186,6 +194,23 @@ describe("GroceryList swipe-delete warning", () => {
       { type: "delete", payload: { id: 1 } },
     ]);
     expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("restores the row if offline storage rejects a delete", () => {
+    online = false;
+    render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    const storage = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    try {
+      act(() => { vi.advanceTimersByTime(6000); });
+      expect(screen.getByText("Melk")).toBeVisible();
+      expect(getQueuedGroceryMutations("family-1", "user-1")).toHaveLength(0);
+      expect(deleteMutate).not.toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
   });
 
   it("does not delete when the warning is cancelled", () => {

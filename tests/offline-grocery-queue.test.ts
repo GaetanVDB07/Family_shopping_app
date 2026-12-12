@@ -3,9 +3,11 @@ import {
   enqueueGroceryMutation,
   getQueuedGroceryMutations,
   replayGroceryMutationQueue,
-  removeQueuedAddMutation,
-  updateQueuedAddMutation,
+  recoverLegacyGroceryQueue,
+  purgeQueuedGroceryMutations,
 } from "@/lib/offline-grocery-queue";
+import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
+import type { GroceryItem } from "@shared/schema";
 
 const family = "family-1";
 const owner = "user-1";
@@ -17,11 +19,44 @@ const toggle = { type: "toggle", payload: { id: 12, completed: true } } as const
 const remove = { type: "delete", payload: { id: 13 } } as const;
 const pending = () => getQueuedGroceryMutations(family, owner);
 const response = { json: async () => ({ id: 99 }) };
+const legacyKey = "grocery-mutation-queue:v1:family-1";
+const legacyAdd = {
+  ...add, familyId: family, clientMutationId: "old-add", createdAt: "2026-03-20T13:00:00Z", attempts: 0,
+};
 
 describe("offline grocery queue", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("recovers only never-attempted v1 adds belonging to this user and family", () => {
+    const anotherOwner = { ...legacyAdd, clientMutationId: "foreign", payload: { ...add.payload, addedBy: "user-2" } };
+    const retained = [
+      anotherOwner,
+      { ...legacyAdd, attempts: 1, clientMutationId: "attempted" },
+      { ...legacyAdd, ...toggle, clientMutationId: "unowned" },
+      { ...legacyAdd, familyId: "other-family" },
+      { ...legacyAdd, clientMutationId: "malformed", payload: { ...add.payload, name: null } },
+    ];
+    localStorage.setItem(legacyKey, JSON.stringify([legacyAdd, ...retained]));
+    expect(recoverLegacyGroceryQueue(family, owner)).toEqual({ recovered: true, needsReview: true });
+    expect(pending()).toEqual([{ ...legacyAdd, userId: owner }]);
+    expect(JSON.parse(localStorage.getItem(legacyKey)!)).toEqual(retained);
+    expect(recoverLegacyGroceryQueue(family, owner).recovered).toBe(false);
+    expect(pending()).toHaveLength(1);
+    purgeQueuedGroceryMutations(null, owner);
+    expect(JSON.parse(localStorage.getItem(legacyKey)!)).toEqual([anotherOwner, retained[2]]);
+    expect(pending()).toEqual([]);
+  });
+
+  it("retains v1 data if the destination write fails", () => {
+    localStorage.setItem(legacyKey, JSON.stringify([legacyAdd]));
+    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new Error("storage full"); });
+    expect(recoverLegacyGroceryQueue(family, owner)).toEqual({ recovered: false, needsReview: true });
+    expect(pending()).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem(legacyKey)!)).toEqual([legacyAdd]);
   });
 
   it("isolates users, families and legacy operations without a known owner", async () => {
@@ -78,7 +113,6 @@ describe("offline grocery queue", () => {
     const apiRequest = vi.fn().mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(response);
     await replayGroceryMutationQueue(family, apiRequest, owner);
     expect(pending()[0].attempts).toEqual(1);
-    expect(updateQueuedAddMutation(family, -1, { completed: true }, owner)).toBe(false);
     enqueueGroceryMutation(family, { type: "toggle", payload: { id: -1, completed: true } }, owner);
     await replayGroceryMutationQueue(family, apiRequest, owner);
     expect(apiRequest.mock.calls[0]).toEqual(apiRequest.mock.calls[1]);
@@ -120,9 +154,14 @@ describe("offline grocery queue", () => {
     }
   });
 
-  it("edits a pending add and submits it completed in one request", async () => {
+  it("folds independent pending edits into a single POST while holding the replay lock", async () => {
+    vi.stubGlobal("navigator", { locks: { request: (_key: string, run: () => Promise<unknown>) => run() } });
     enqueueGroceryMutation(family, add, owner);
-    expect(updateQueuedAddMutation(family, -1, { name: "Halfvolle melk", completed: true }, owner)).toBe(true);
+    enqueueGroceryMutation(family, { type: "edit", payload: {
+      id: -1, updates: { name: "Halfvolle melk", quantity: null, unit: null, notes: null },
+    } }, owner);
+    enqueueGroceryMutation(family, { type: "toggle", payload: { id: -1, completed: true } }, owner);
+    expect(pending()[0].payload).toEqual(add.payload);
     const apiRequest = vi.fn().mockResolvedValue(response);
     await replayGroceryMutationQueue(family, apiRequest, owner);
     expect(apiRequest).toHaveBeenCalledTimes(1);
@@ -131,10 +170,34 @@ describe("offline grocery queue", () => {
     }));
   });
 
-  it("removes a queued add when deleted before sync", () => {
+  it("cancels a queued add deleted before sync under the replay lock", async () => {
+    vi.stubGlobal("navigator", { locks: { request: (_key: string, run: () => Promise<unknown>) => run() } });
     enqueueGroceryMutation(family, add, owner);
-    expect(removeQueuedAddMutation(family, -1, "user-2")).toBe(false);
-    expect(removeQueuedAddMutation(family, -1, owner)).toBe(true);
+    enqueueGroceryMutation(family, { type: "delete", payload: { id: -1 } }, owner);
+    const apiRequest = vi.fn();
+    await replayGroceryMutationQueue(family, apiRequest, owner);
+    enqueueGroceryMutation(family, { type: "toggle", payload: { id: -1, completed: true } }, owner);
+    await replayGroceryMutationQueue(family, apiRequest, owner);
+    expect(apiRequest).not.toHaveBeenCalled();
+    expect(pending()).toEqual([]);
+  });
+
+  it("overlays dependent changes made in another tab during POST on the confirmed ID", async () => {
+    enqueueGroceryMutation(family, add, owner);
+    const apiRequest = vi.fn(async () => {
+      enqueueGroceryMutation(family, { type: "toggle", payload: { id: -1, completed: true } }, owner);
+      enqueueGroceryMutation(family, { type: "edit", payload: {
+        id: -1, updates: { name: "Halfvolle melk", quantity: null, unit: null, notes: null },
+      } }, owner);
+      return response;
+    });
+    await replayGroceryMutationQueue(family, apiRequest, owner);
+    const confirmed = [{ id: 99, completed: false, name: "Melk" }] as GroceryItem[];
+    expect(applyQueuedGroceryMutations(family, confirmed, owner)).toMatchObject([
+      { id: 99, completed: true, name: "Halfvolle melk" },
+    ]);
+    expect(applyQueuedGroceryMutations(family, confirmed, "user-2")).toEqual(confirmed);
+    await replayGroceryMutationQueue(family, vi.fn(), owner);
     expect(pending()).toEqual([]);
   });
 });

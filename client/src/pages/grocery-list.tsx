@@ -47,6 +47,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 type GroceryChange = GroceryItem | number;
 
+const offlineWriteError = "Wijziging niet opgeslagen. Controleer of er ruimte is op je apparaat en probeer het opnieuw.";
+
 function mergeChanges(items: GroceryItem[], changes: GroceryChange[], familyId: string) {
   const byId = new Map(items.map((item) => [item.id, item]));
   for (const change of changes) {
@@ -70,13 +72,14 @@ export default function GroceryList() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
-  const { allFamilies, isOfflineMembership } = useFamilyStatus();
+  const { allFamilies, isOfflineMembership, refetchFamilies } = useFamilyStatus();
   const { currentFamilyId, updateCurrentFamily } = useCurrentFamily();
   const currentFamily = allFamilies.find((family) => family.familyId === params.familyId);
   const familyId = currentFamily?.familyId;
   const isConnected = useOnlineStatus();
   const isOnline = isConnected && !isOfflineMembership;
   const [searchOpen, setSearchOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
   const [showCompleted, setShowCompleted] = useState(true);
   const [pendingDeletes, setPendingDeletes] = useState<GroceryItem[]>([]);
 
@@ -127,6 +130,7 @@ export default function GroceryList() {
   }, [isOnline, isOfflineData, resume]);
 
   const {
+    legacyQueueNotice,
     queuedMutationCount,
     isSyncingQueuedChanges,
     syncFailed,
@@ -384,13 +388,20 @@ export default function GroceryList() {
   const { mutateAsync: edit } = editItemMutation;
   const { mutate: remove } = deleteItemMutation;
 
+  const notifyOfflineWriteError = useCallback(() => {
+    toast({ title: "Offline opslaan mislukt", description: offlineWriteError, variant: "destructive" });
+  }, [toast]);
+
   const handleAddItem = useCallback(async (
     name: string,
     addedBy: string,
     options?: { notes?: string; quantity?: string; unit?: string },
   ) => {
-    if (queueAddItem(name, options)) {
-      return;
+    try {
+      if (queueAddItem(name, options)) return;
+    } catch {
+      // The form shows the message and retains the user's draft.
+      throw new Error(offlineWriteError);
     }
 
     await addItemMutation.mutateAsync({ 
@@ -411,60 +422,74 @@ export default function GroceryList() {
       return;
     }
 
-    if (activeItem && queueToggleItem(activeItem)) {
-      return;
+    try {
+      if (activeItem && queueToggleItem(activeItem)) return;
+    } catch (error) {
+      notifyOfflineWriteError();
+      throw error;
     }
 
     await reactivate({ id, completed: false });
-  }, [queueToggleItem, reactivate]);
+  }, [queueToggleItem, reactivate, notifyOfflineWriteError]);
 
   const handleToggleItem = useCallback((id: number) => {
     const item = itemsRef.current.find((entry) => entry.id === id);
     if (item) {
-      if (queueToggleItem(item)) {
-        if (!item.completed) {
-          playCheckoffFeedback();
-        }
+      let queued;
+      try {
+        queued = queueToggleItem(item);
+      } catch {
+        notifyOfflineWriteError();
         return;
       }
 
       if (!item.completed) {
         playCheckoffFeedback();
       }
-      toggle({ id, completed: !item.completed });
+      if (!queued) toggle({ id, completed: !item.completed });
     }
-  }, [queueToggleItem, toggle]);
+  }, [queueToggleItem, toggle, notifyOfflineWriteError]);
 
   const handleUpdateItem = useCallback(async (id: number, updates: GroceryItemEditValues) => {
-    if (queueUpdateItem(id, updates)) {
-      return;
+    try {
+      if (queueUpdateItem(id, updates)) return;
+    } catch (error) {
+      notifyOfflineWriteError();
+      throw error;
     }
 
     await edit({ id, updates });
-  }, [edit, queueUpdateItem]);
+  }, [edit, queueUpdateItem, notifyOfflineWriteError]);
 
   // Hide pending rows locally. Undo never needs to recreate a deleted server row.
-  // Leaving the list cancels the grace period, including on an account change.
+  // Explicit navigation commits for this family. Account changes and loss of
+  // access only unmount the list, so they never initiate writes.
   const performDeleteItem = useCallback((item: GroceryItem) => {
     setPendingDeletes((previous) => [...previous, item]);
   }, []);
   const commitDeletes = useRef(() => {});
   commitDeletes.current = () => {
+    if (readFailed || !pendingDeletes.length) return;
     try {
       for (const item of pendingDeletes) {
         if (item.familyId !== familyId || !sourceItems.some((row) => row.id === item.id)) continue;
         if (!queueDeleteItem(item) && item.id > 0) remove(item.id);
       }
-    } catch (error) {
-      toastApiError(toast, error, "Kon de verwijdering niet opslaan. Probeer het opnieuw.");
+    } catch {
+      notifyOfflineWriteError();
     }
     setPendingDeletes([]);
   };
+  const finishDeletes = useCallback(() => commitDeletes.current(), []);
   useEffect(() => {
     if (!pendingDeletes.length || readFailed) return;
-    const timer = window.setTimeout(() => commitDeletes.current(), 6_000);
-    return () => window.clearTimeout(timer);
-  }, [pendingDeletes, readFailed]);
+    const timer = window.setTimeout(finishDeletes, 6_000);
+    window.addEventListener("popstate", finishDeletes, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("popstate", finishDeletes, true);
+    };
+  }, [pendingDeletes, readFailed, finishDeletes]);
 
   const handleDeleteItem = useCallback((item: GroceryItem, source: GroceryItemDeleteSource) => {
     // Swipe deletes are easy to trigger by accident: warn once per 60 minutes.
@@ -510,9 +535,10 @@ export default function GroceryList() {
       return;
     }
 
+    finishDeletes();
     updateCurrentFamily(newFamilyId);
     setLocation(`/grocery-list/${newFamilyId}`);
-  }, [familyId, updateCurrentFamily, setLocation]);
+  }, [familyId, finishDeletes, updateCurrentFamily, setLocation]);
 
   const focusAddItemInput = useCallback(() => {
     document.getElementById(ADD_ITEM_INPUT_ID)?.focus();
@@ -591,8 +617,8 @@ export default function GroceryList() {
               : "De boodschappenlijst kon niet worden geladen."}
         </p>
         <div className="flex flex-wrap justify-center gap-2">
-          {!isAccessDenied && isOnline && (
-            <Button className="min-h-11" onClick={() => void resume()}>Opnieuw proberen</Button>
+          {!isAccessDenied && (
+            <Button className="min-h-11" onClick={() => void (isOnline ? resume() : refetchFamilies())}>Opnieuw proberen</Button>
           )}
           <Button className="min-h-11" variant="outline" onClick={() => setLocation("/families")}>
             Alle families
@@ -628,7 +654,7 @@ export default function GroceryList() {
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             <ShoppingCart className="h-6 w-6 shrink-0" />
             <div className="min-w-0">
-              <h1 className="break-words text-lg font-semibold leading-tight sm:text-xl">
+              <h1 className="line-clamp-2 break-words text-lg font-semibold leading-tight sm:text-xl">
                 {currentFamily?.familyName || 'Familie Boodschappenlijst'}
               </h1>
               <FamilySwitcher
@@ -640,6 +666,7 @@ export default function GroceryList() {
           </div>
           <div className="flex shrink-0">
             <Button
+              ref={searchButton}
               variant="ghost"
               size="icon"
               className="h-11 w-11 hover:bg-white/20 hover:text-white"
@@ -652,7 +679,7 @@ export default function GroceryList() {
             >
               {searchOpen ? <X /> : <Search />}
             </Button>
-            <UserMenu currentFamily={currentFamily} />
+            <UserMenu currentFamily={currentFamily} isOfflineMembership={isOfflineMembership} beforeNavigate={finishDeletes} />
           </div>
         </div>
         {searchOpen && (
@@ -668,6 +695,7 @@ export default function GroceryList() {
                 if (e.key === "Escape") {
                   setSearchQuery("");
                   setSearchOpen(false);
+                  searchButton.current?.focus();
                 }
               }}
               className="h-11 rounded-xl bg-background pr-12 text-base"
@@ -697,11 +725,14 @@ export default function GroceryList() {
         )}
       </header>
 
+      {legacyQueueNotice && (
+        <p role="status" className="border-b bg-muted px-4 py-3 text-sm sm:px-6">{legacyQueueNotice}</p>
+      )}
       {(!isOnline || isOfflineData || queuedMutationCount > 0 || isSyncingQueuedChanges || syncFailed) ? (
-        <div className="px-4 py-3 border-b border-amber-500/30 bg-amber-500/10 text-sm text-amber-800 dark:text-amber-200 sm:px-6">
+        <div role={syncFailed ? "alert" : "status"} className="px-4 py-3 border-b border-amber-500/30 bg-amber-500/10 text-sm text-amber-800 dark:text-amber-200 sm:px-6">
           {isSyncingQueuedChanges ? "Wij synchroniseren je wijzigingen..." : null}
           {!isSyncingQueuedChanges && syncFailed && (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span>Sommige wijzigingen konden nog niet worden gesynchroniseerd.</span>
               <Button variant="outline" className="min-h-11" onClick={retrySync}>Opnieuw proberen</Button>
             </div>
@@ -715,6 +746,11 @@ export default function GroceryList() {
           {!isSyncingQueuedChanges && !syncFailed && isOnline && !isOfflineData && queuedMutationCount > 0
             ? "Er staan wijzigingen klaar om te synchroniseren."
             : null}
+          {isOfflineMembership && (
+            <button type="button" className="block min-h-11 font-medium underline" onClick={() => void refetchFamilies()}>
+              Verbinding controleren
+            </button>
+          )}
         </div>
       ) : null}
 
@@ -882,7 +918,7 @@ export default function GroceryList() {
               <div className="p-8 text-center text-muted-foreground sm:p-12">
                 <Search className="w-20 h-20 mx-auto mb-6 text-muted-foreground/60" />
                 <h3 className="text-xl font-medium mb-3">Geen resultaten</h3>
-                <p className="text-base mb-6">Geen items gevonden voor "{searchQuery}"</p>
+                <p role="status" className="break-words text-base mb-6">Geen items gevonden voor "{searchQuery}"</p>
                 <Button variant="outline" onClick={() => setSearchQuery("")}>
                   <X className="w-4 h-4 mr-2" />
                   Wis zoekopdracht

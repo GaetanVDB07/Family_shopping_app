@@ -3,6 +3,7 @@ import { useAuth } from './use-auth';
 import { seedBootstrapGroceryItems } from '@/lib/bootstrap-cache';
 import { clearFamilySnapshot, readFamilySnapshot, saveFamilySnapshot } from '@/lib/family-snapshot';
 import { purgeGrocerySnapshots, purgeOfflineGroceryFamily } from '@/lib/offline-grocery-cache';
+import { queuedGroceryFamilies } from '@/lib/offline-grocery-queue';
 import type { AppBootstrapData } from '@shared/schema';
 
 type FamilyStatus = AppBootstrapData & { offline?: boolean };
@@ -64,9 +65,15 @@ export function useFamilyStatus() {
       const data: AppBootstrapData = previous
         ? { families: body, primaryFamilyId: null, groceryItems: [] }
         : body;
-      if (!Array.isArray(data.families)) throw new Error('Ongeldige familiegegevens');
+      if (!Array.isArray(data.families) || data.families.some(f => typeof f?.familyId !== 'string' || !f.familyId)) {
+        throw new Error('Ongeldige familiegegevens');
+      }
       const ids = new Set(data.families.map(f => f.familyId));
-      for (const { familyId } of previous?.families ?? readFamilySnapshot(user.id)) {
+      // Signing out or expiring a snapshot doesn't erase unsent operations.
+      // A fresh successful membership response can confirm revocations later.
+      const knownFamilies = queuedGroceryFamilies(user.id);
+      for (const family of previous?.families ?? readFamilySnapshot(user.id)) knownFamilies.add(family.familyId);
+      for (const familyId of Array.from(knownFamilies)) {
         if (ids.has(familyId)) continue;
         purgeOfflineGroceryFamily(familyId, user.id);
         for (const resource of ['/api/grocery-items', '/api/family', '/api/family/details']) {

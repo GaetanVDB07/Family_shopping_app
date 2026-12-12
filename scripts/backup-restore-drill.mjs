@@ -162,6 +162,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     'pg_dump', '--format=custom', '--no-owner', '--no-privileges',
     '--table=public.families', '--table=public.family_members', '--table=public.grocery_items',
     '--table=shopping_private.create_receipts', '--table=shopping_private.account_deletions',
+    '--table=shopping_private.join_attempts',
     '--file=/backup/application.dump',
   ], { capture: true });
   return dumpPath;

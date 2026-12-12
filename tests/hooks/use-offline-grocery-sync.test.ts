@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroceryItem } from "@shared/schema";
 import { useOfflineGrocerySync } from "@/hooks/use-offline-grocery-sync";
 import { getQueuedGroceryMutations, enqueueGroceryMutation } from "@/lib/offline-grocery-queue";
+import { setCachedGroceryItems } from "@/lib/offline-grocery-cache";
 
 const setQueryData = vi.fn();
 const mockCacheItems: GroceryItem[] = [];
@@ -80,7 +81,7 @@ describe("useOfflineGrocerySync", () => {
     ]);
   });
 
-  it("updates a queued temporary add when toggled offline", () => {
+  it("appends an independent operation for a temporary item toggled offline", () => {
     const { result } = renderHook(() =>
       useOfflineGrocerySync({
         familyId: "family-1",
@@ -104,9 +105,52 @@ describe("useOfflineGrocerySync", () => {
     expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([
       expect.objectContaining({
         type: "add",
-        payload: expect.objectContaining({ tempId: tempItem.id, completed: true }),
+        payload: expect.objectContaining({ tempId: tempItem.id, completed: false }),
       }),
+      expect.objectContaining({ type: "toggle", payload: { id: tempItem.id, completed: true } }),
     ]);
+    expect(mockCacheItems[0].completed).toBe(true);
+  });
+
+  it("rebuilds the offline view when another tab adds or removes a queued change", () => {
+    const item = groceryItem();
+    mockCacheItems.push(item);
+    setCachedGroceryItems("family-1", [item], "user-1");
+    renderHook(() => useOfflineGrocerySync({
+      familyId: "family-1", isOnline: false, isOfflineData: true,
+      refetch: vi.fn(), userId: "user-1", userLabel: "Tester",
+    }));
+    enqueueGroceryMutation("family-1", { type: "toggle", payload: { id: 1, completed: true } }, "user-1");
+    const key = localStorage.key(1)!;
+    expect(key).toContain("grocery-mutation-queue:");
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) })); });
+    expect(mockCacheItems[0].completed).toBe(true);
+    localStorage.removeItem(key);
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+    expect(mockCacheItems[0].completed).toBe(false);
+  });
+
+  it("waits for verified membership and reports ambiguous v1 entries without revealing them", async () => {
+    const refetch = vi.fn();
+    const key = "grocery-mutation-queue:v1:family-1";
+    const owned = { familyId: "family-1", clientMutationId: "m1", attempts: 0, createdAt: new Date().toISOString(),
+      type: "add", payload: { tempId: -1, addedBy: "user-1", name: "Melk", completed: false } };
+    const unowned = { type: "edit", payload: { id: 1, updates: { name: "Privé" } } };
+    localStorage.setItem(key, JSON.stringify([owned, unowned]));
+    apiRequest.mockResolvedValue({ json: async () => ({ id: 14 }) });
+    const { result, rerender } = renderHook(({ canReplay }) => useOfflineGrocerySync({
+      familyId: "family-1", isOnline: true, isOfflineData: false, canReplay,
+      refetch, userId: "user-1", userLabel: "Tester",
+    }), { initialProps: { canReplay: false } });
+    expect(apiRequest).not.toHaveBeenCalled();
+    expect(result.current.legacyQueueNotice).toBeNull();
+    rerender({ canReplay: true });
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    expect(result.current.legacyQueueNotice).toContain("oudere wijzigingen");
+    expect(result.current.legacyQueueNotice).not.toContain("Privé");
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    expect(apiRequest).toHaveBeenCalledWith("POST", "/api/grocery-items", expect.objectContaining({clientMutationId: "m1"}));
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual([unowned]);
   });
 
   it("queues when cached data is visible even if navigator reports online", () => {

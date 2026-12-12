@@ -33,6 +33,7 @@ export default function FamiliesOverview() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    if (isOfflineMembership) return;
     const code = resolveInitialJoinCode();
     if (!code) {
       return;
@@ -41,7 +42,7 @@ export default function FamiliesOverview() {
     setJoinCode(code);
     setShowJoinDialog(true);
     clearPendingJoinCode();
-  }, []);
+  }, [isOfflineMembership]);
 
   const families = allFamilies;
   const isLoading = familiesLoading;
@@ -81,13 +82,13 @@ export default function FamiliesOverview() {
   });
 
   const handleJoinFamily = () => {
-    if (isValidJoinCode(joinCode)) {
+    if (!isOfflineMembership && isValidJoinCode(joinCode)) {
       joinFamilyMutation.mutate(joinCode);
     }
   };
 
   const handleCreateFamily = () => {
-    if (newFamilyName.trim()) {
+    if (!isOfflineMembership && newFamilyName.trim()) {
       createFamilyMutation.mutate(newFamilyName.trim());
     }
   };
@@ -207,7 +208,7 @@ export default function FamiliesOverview() {
                 </Button>
                 <Button 
                   onClick={handleCreateFamily}
-                  disabled={!newFamilyName.trim() || createFamilyMutation.isPending}
+                  disabled={isOfflineMembership || !newFamilyName.trim() || createFamilyMutation.isPending}
                 >
                   {createFamilyMutation.isPending ? "Aanmaken..." : "Familie Aanmaken"}
                 </Button>
@@ -251,7 +252,7 @@ export default function FamiliesOverview() {
                 </Button>
                 <Button 
                   onClick={handleJoinFamily}
-                  disabled={!isValidJoinCode(joinCode) || joinFamilyMutation.isPending}
+                  disabled={isOfflineMembership || !isValidJoinCode(joinCode) || joinFamilyMutation.isPending}
                 >
                   {joinFamilyMutation.isPending ? "Joinen..." : "Familie Joinen"}
                 </Button>
@@ -277,15 +278,15 @@ export default function FamiliesOverview() {
                       <Users className="w-5 h-5" />
                       <span className="min-w-0 break-words">{family.name}</span>
                     </CardTitle>
-                    <div className="flex shrink-0 items-center space-x-2">
-                      <Badge variant={family.role === "admin" ? "default" : "secondary"}>
+                    {!isOfflineMembership && (
+                      <Badge className="shrink-0" variant={family.role === "admin" ? "default" : "secondary"}>
                         {family.role === "admin" ? (
                           <><Crown className="w-3 h-3 mr-1" />Admin</>
                         ) : (
                           "Lid"
                         )}
                       </Badge>
-                    </div>
+                    )}
                   </div>
                   <CardDescription>
                     {family.memberCount} {family.memberCount === 1 ? 'lid' : 'leden'}
@@ -307,7 +308,7 @@ export default function FamiliesOverview() {
                     >
                       Boodschappenlijst
                     </Button>
-                    {family.role === "admin" && (
+                    {!isOfflineMembership && family.role === "admin" && (
                       <Button 
                         variant="outline" 
                         size="icon"

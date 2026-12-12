@@ -70,7 +70,27 @@ test.describe.serial('mobile release flow', () => {
 
     if (process.env.E2E_PRODUCTION_BUILD) {
       await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+      const familyId = new URL(page.url()).pathname.split('/').pop()!;
+      // Simulate an upgrade in a shared browser. Only an unattempted add
+      // explicitly owned by this account may be replayed automatically.
+      await page.evaluate(({ familyId, userId }) => {
+        const entry = {
+          type: 'add', familyId, attempts: 0, createdAt: new Date().toISOString(),
+          clientMutationId: crypto.randomUUID(),
+          payload: { name: 'Oude peren', tempId: -101, addedBy: userId, completed: false },
+        };
+        localStorage.setItem('grocery-mutation-queue:v1:' + familyId, JSON.stringify([
+          entry, { ...entry, clientMutationId: crypto.randomUUID(),
+            payload: { ...entry.payload, tempId: -102, name: 'Andere gebruiker', addedBy: crypto.randomUUID() } },
+        ]));
+      }, { familyId, userId });
       await page.reload();
+      await expect(page.getByText('Oude peren', { exact: true })).toBeVisible();
+      await expect.poll(async () => {
+        const { data } = await admin.from('grocery_items').select('name')
+          .eq('family_id', familyId).in('name', ['Oude peren', 'Andere gebruiker']);
+        return data;
+      }).toEqual([{ name: 'Oude peren' }]);
       await expect(page.getByText(itemName, { exact: true })).toBeVisible();
       await page.context().setOffline(true);
       await page.reload();

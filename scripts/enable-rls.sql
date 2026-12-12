@@ -1,6 +1,7 @@
 -- Enable Row Level Security (defense-in-depth for Supabase anon/authenticated clients).
 -- The Express API uses DATABASE_URL (postgres role) and bypasses RLS.
 -- Realtime subscriptions respect these policies.
+BEGIN;
 
 ALTER TABLE family_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE families ENABLE ROW LEVEL SECURITY;
@@ -34,6 +35,7 @@ CREATE POLICY "families_select_member"
     )
   );
 
+
 DROP POLICY IF EXISTS "grocery_items_select_member" ON grocery_items;
 CREATE POLICY "grocery_items_select_member"
   ON grocery_items
@@ -46,3 +48,4 @@ CREATE POLICY "grocery_items_select_member"
       WHERE user_id = auth.uid()
     )
   );
+COMMIT;

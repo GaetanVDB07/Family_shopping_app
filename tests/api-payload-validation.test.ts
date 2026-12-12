@@ -99,6 +99,26 @@ describe('API payload validation (#84)', () => {
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
   });
 
+  it.each(['11other', '0', '-1', '1.2', '2147483648'])('rejects invalid item ID %s before accessing data', async (id) => {
+    for (const method of ['PATCH', 'DELETE']) {
+      const res = await request(method, '/api/grocery-items/' + id, { completed: true });
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toEqual({ message: 'Invalid grocery item ID' });
+    }
+  });
+
+  it.each([
+    ['DELETE', '/api/family/details/family-1/extra'],
+    ['DELETE', '/api/family/members/member-1/extra'],
+    ['DELETE', '/api/grocery-items/delete-all/family-1/extra'],
+    ['DELETE', '/api/grocery-items/10/extra'],
+    ['PATCH', '/api/grocery-items/mark-all-completed/family-1/extra'],
+    ['PATCH', '/api/grocery-items/10/extra'],
+    ['POST', '/api/cron/keepalive'],
+  ])('does not dispatch malformed %s %s', async (method, url) => {
+    expect((await request(method, url)).statusCode).toBe(404);
+  });
+
   it('rejects whitespace-only family names on create', async () => {
     const res = await request('POST', '/api/families', { name: '   ' });
 

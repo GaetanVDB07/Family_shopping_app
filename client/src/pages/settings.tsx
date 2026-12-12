@@ -180,7 +180,7 @@ export function SettingsPage() {
         </Button>
         <div className="min-w-0">
           <h1 className="text-xl font-semibold">Instellingen</h1>
-          <p className="truncate text-sm text-white/75">
+          <p className="truncate text-sm text-white">
             {family?.familyName || "Boodschappen"}
           </p>
         </div>
@@ -293,23 +293,25 @@ export function SettingsPage() {
               <Users className="h-5 w-5 text-primary" />
               Familie
             </CardTitle>
-            <CardDescription>
-              Je bent {isAdmin ? "admin" : "lid"} van {family?.familyName || "deze familie"}.
+            <CardDescription className="break-words">
+              {isOfflineMembership
+                ? "Je rol en familiebeheer zijn beschikbaar zodra je weer online bent."
+                : `Je bent ${isAdmin ? "admin" : "lid"} van ${family?.familyName || "deze familie"}.`}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          {!isOfflineMembership && <CardContent>
             {isAdmin && familyId ? (
-              <Button disabled={isOfflineMembership} className="w-full" onClick={() => setLocation(`/family-management/${familyId}`)}>
+              <Button className="w-full" onClick={() => setLocation(`/family-management/${familyId}`)}>
                 <Settings className="h-4 w-4" />
                 Familie beheren
               </Button>
             ) : (
-              <Button disabled={!family || isOfflineMembership} variant="outline" className="w-full text-destructive" onClick={() => setShowLeaveDialog(true)}>
+              <Button disabled={!family} variant="outline" className="w-full text-destructive" onClick={() => setShowLeaveDialog(true)}>
                 <UserX className="h-4 w-4" />
                 Familie verlaten
               </Button>
             )}
-          </CardContent>
+          </CardContent>}
         </Card>
 
         <Card className="border-destructive/20">
@@ -335,7 +337,7 @@ export function SettingsPage() {
         </Card>
       </main>
 
-      <AlertDialog open={showLeaveDialog} onOpenChange={setShowLeaveDialog}>
+      <AlertDialog open={showLeaveDialog && !isOfflineMembership} onOpenChange={setShowLeaveDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Familie verlaten?</AlertDialogTitle>
@@ -356,7 +358,7 @@ export function SettingsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={showDeleteAccountDialog} onOpenChange={setShowDeleteAccountDialog}>
+      <AlertDialog open={showDeleteAccountDialog && !isOfflineMembership} onOpenChange={setShowDeleteAccountDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Account verwijderen?</AlertDialogTitle>

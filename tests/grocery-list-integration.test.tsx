@@ -16,9 +16,10 @@ const families = [
   { familyId: "b", familyName: "Familie B", role: "member" },
 ];
 let socket: Parameters<typeof useWebSocket>[0];
+let offlineMembership = false;
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { id: "shopper" } }) }));
 vi.mock("@/hooks/use-family-status", () => ({
-  useFamilyStatus: () => ({ allFamilies: families, familiesLoading: false }),
+  useFamilyStatus: () => ({ allFamilies: families, familiesLoading: false, isOfflineMembership: offlineMembership }),
 }));
 vi.mock("@/hooks/use-websocket", () => ({
   useWebSocket: (handlers: typeof socket) => { socket = handlers; },
@@ -37,7 +38,7 @@ function mountList() {
   const result = render(
     <QueryClientProvider client={client}>
       <Router hook={route.hook}>
-        <Route path="/grocery-list/:familyId"><GroceryList /></Route>
+        <Route path="/grocery-list/:familyId">{({ familyId }) => <GroceryList key={familyId} />}</Route>
       </Router>
     </QueryClientProvider>,
   );
@@ -46,6 +47,7 @@ function mountList() {
 
 describe("Grocery list with real React Query hooks", () => {
   beforeEach(() => {
+    offlineMembership = false;
     localStorage.clear();
     localStorage.setItem("currentFamilyId:shopper", "a");
     setAuthTokenGetter(() => "local", "shopper");
@@ -115,6 +117,44 @@ describe("Grocery list with real React Query hooks", () => {
     await user.click(screen.getByRole("button", { name: "Menu openen" }));
     await user.click(screen.getByRole("menuitem", { name: "Instellingen" }));
     expect(route.history.at(-1)).toBe("/settings/b");
+  });
+
+  it.each([
+    ["Menu openen", "Instellingen", "/settings/a"],
+    ["Menu openen", "Alle families", "/families"],
+    ["Wissel van familie", "Familie B", "/grocery-list/b"],
+  ])("commits pending deletes for the original family before navigating via %s to %s", async (trigger, action, destination) => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+    const user = userEvent.setup();
+    const { route } = mountList();
+    await user.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    expect(fetch).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: trigger }));
+    await user.click(screen.getByRole("menuitem", { name: action }));
+    expect(route.history.at(-1)).toBe(destination);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/grocery-items/1?familyId=a", expect.objectContaining({ method: "DELETE" }));
+    expect(client.getQueryData(key)).toHaveLength(0);
+    expect(client.getQueryData(["/api/grocery-items", "b"])).toHaveLength(1);
+  });
+
+  it("announces offline mode and does not claim a cached admin role", async () => {
+    offlineMembership = true;
+    mountList();
+    expect(screen.getByRole("status")).toHaveTextContent("Je bent offline");
+    await userEvent.click(screen.getByRole("button", { name: "Menu openen" }));
+    expect(screen.getByText("Offline")).toBeVisible();
+    expect(screen.queryByText(/^(Admin|Lid)$/)).not.toBeInTheDocument();
+  });
+
+  it("announces legacy edits requiring review without exposing their contents", () => {
+    localStorage.setItem("grocery-mutation-queue:v1:a", JSON.stringify([
+      { type: "edit", payload: { name: "Private item" } },
+    ]));
+    mountList();
+    expect(screen.getByRole("status")).toHaveTextContent(/oudere wijzigingen/);
+    expect(screen.queryByText(/Private item/)).not.toBeInTheDocument();
   });
 
   it("shows a retry instead of an empty-list prompt on a failed cold read", async () => {

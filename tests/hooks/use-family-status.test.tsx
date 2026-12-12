@@ -2,6 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useFamilyStatus } from "@/hooks/use-family-status";
 import { readFamilySnapshot, saveFamilySnapshot } from "@/lib/family-snapshot";
+import { enqueueGroceryMutation, getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
 import type { UserFamilyMembership } from "@shared/schema";
 
 const mocks = vi.hoisted(() => ({
@@ -95,6 +96,26 @@ describe("useFamilyStatus readiness", () => {
     expect(result.current.familiesLoading).toBe(true);
     expect(result.current.familyDataReady).toBe(false);
     expect(result.current.hasFamilies).toBe(false);
+  });
+
+  it("purges revoked queues after signout cleared membership, only after a valid membership response", async () => {
+    const toggle = { type: "toggle", payload: { id: 1, completed: true } } as const;
+    enqueueGroceryMutation("revoked", toggle, "user-1");
+    enqueueGroceryMutation("revoked", toggle, "user-2");
+    enqueueGroceryMutation("family-1", toggle, "user-1");
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ families: [{}] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ families: [member] }) }));
+    mocks.useQueryClient.mockReturnValue({ getQueryData: vi.fn(), removeQueries: vi.fn() });
+    renderHook(() => useFamilyStatus());
+    const { queryFn } = mocks.useQuery.mock.calls[0][0];
+    const signal = new AbortController().signal;
+    await expect(queryFn({ signal })).rejects.toThrow("Ongeldige familiegegevens");
+    expect(getQueuedGroceryMutations("revoked", "user-1")).toHaveLength(1);
+    await queryFn({ signal });
+    expect(getQueuedGroceryMutations("revoked", "user-1")).toEqual([]);
+    expect(getQueuedGroceryMutations("revoked", "user-2")).toHaveLength(1);
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toHaveLength(1);
   });
 
   it("distinguishes a successful empty family list from data that is not ready", () => {

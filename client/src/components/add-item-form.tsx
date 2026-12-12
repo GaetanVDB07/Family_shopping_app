@@ -340,7 +340,7 @@ export function AddItemForm({
                       event.preventDefault();
                     }}
                     onClick={() => handleSelectExisting(match)}
-                    className="min-h-11 px-3 py-2 text-sm bg-muted hover:bg-primary/10 rounded-full border border-border transition-colors"
+                    className="min-h-11 max-w-full [overflow-wrap:anywhere] px-3 py-2 text-sm bg-muted hover:bg-primary/10 rounded-2xl border border-border transition-colors"
                   >
                     {match.displayName}
                   </button>
@@ -350,7 +350,7 @@ export function AddItemForm({
           ) : null}
 
           {activeDuplicateItem ? (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+            <div role="status" className="break-words rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
               {activeDuplicateItem.name.trim()} staat al op de lijst
             </div>
           ) : null}

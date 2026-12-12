@@ -116,12 +116,24 @@ describe('/api/cron/keepalive auth (#79)', () => {
   it('returns 200 in production with a valid Bearer token', async () => {
     process.env.NODE_ENV = 'production';
     process.env.CRON_SECRET = 'cron-test-secret';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-key';
+    execute.mockResolvedValue({ rows: [] });
 
     const res = await requestKeepalive({ authorization: 'Bearer cron-test-secret' });
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ ok: true, message: 'keepalive ok' });
     expect(pgQuery).toHaveBeenCalledWith('select 1');
+  });
+
+  it('still clears expired join attempts and flags a missing production deletion client', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.CRON_SECRET = 'cron-test-secret';
+    const res = await requestKeepalive({ authorization: 'Bearer cron-test-secret' });
+    expect(res.statusCode).toBe(503);
+    expect(res.body).toEqual({ ok: false, message: 'Deletion retries not configured' });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(deleteUser).not.toHaveBeenCalled();
   });
 
   it('allows unauthenticated access in development when CRON_SECRET is unset', async () => {
@@ -159,7 +171,8 @@ describe('/api/cron/keepalive auth (#79)', () => {
       .mockResolvedValueOnce({ error: { code: 'user_not_found' } })
       .mockResolvedValueOnce({ error: { code: 'service_unavailable' } });
     const result = await requestKeepalive({ authorization: 'Bearer cron-test-secret' });
-    expect(result.statusCode).toBe(200);
+    expect(result.statusCode).toBe(503);
+    expect(result.body).toMatchObject({ ok: false });
     expect(deleteUser.mock.calls).toEqual([['pending'], ['gone'], ['retry']]);
     // Two cleanups, one claim and two acknowledgements. The failed job remains pending.
     expect(execute).toHaveBeenCalledTimes(5);

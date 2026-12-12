@@ -26,7 +26,9 @@ from family management. Removing a member or transferring administration
 invalidates the old invite. Only admins can see a current code in the app.
 
 Ask existing users to sync any outstanding offline edits with the old app before
-upgrading. Legacy queues have no reliable owner and stay isolated on the device.
+upgrading. Unattempted legacy additions with a matching author migrate on first
+use. Previously attempted additions and changes without a verifiable owner
+stay isolated on the device. Review the list manually if a warning appears.
 New changes are scoped to the signed-in user and family. Sign-out clears local
 snapshots while retaining that user's pending work. Previously verified families
 can reopen offline for up to 24 hours after the last membership check. Reconnect

@@ -312,7 +312,10 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
             </div>
           </div>
           
-          <div className="flex flex-shrink-0 items-center gap-0.5 sm:gap-1">
+          <div className={cn(
+            "flex flex-shrink-0 items-center gap-0.5 sm:gap-1",
+            dragHandleProps && !item.completed && "max-[379px]:flex-col",
+          )}>
             {onUpdate ? (
               <Button
                 variant="ghost"

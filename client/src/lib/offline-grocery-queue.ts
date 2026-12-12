@@ -33,6 +33,7 @@ export interface ReplayResult {
 }
 
 type ApiRequestFn = (method: string, url: string, data?: unknown) => Promise<unknown>;
+const legacyPrefix = "grocery-mutation-queue:v1:";
 
 // Each operation has its own key. An acknowledgement can never clear another
 // operation that arrived during a request. Unowned v1 queues stay isolated.
@@ -55,7 +56,8 @@ function readMutation(key: string, familyId: string, userId: string): OfflineGro
     const mutation = JSON.parse(raw) as OfflineGroceryMutation;
     if (mutation?.familyId !== familyId || mutation.userId !== userId ||
         typeof mutation.clientMutationId !== "string" || mutationKey(mutation) !== key ||
-        !Number.isFinite(Date.parse(mutation.createdAt)) || typeof mutation.attempts !== "number" ||
+        typeof mutation.createdAt !== "string" || !Number.isFinite(Date.parse(mutation.createdAt)) ||
+        !Number.isSafeInteger(mutation.attempts) || mutation.attempts < 0 ||
         !["add", "toggle", "edit", "delete"].includes(mutation.type) || !mutation.payload) {
       return null;
     }
@@ -80,7 +82,77 @@ function keysWithPrefix(prefix: string): string[] {
   return keys;
 }
 
+// Only v1 adds retained their author's account ID. An attempted v1 POST
+// may already have succeeded without a receipt, so never retry it blindly.
+function processLegacyQueue(familyId: string, userId: string, purge: boolean) {
+  const key = legacyPrefix + familyId;
+  let recovered = false;
+  let needsReview = false;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return { recovered, needsReview };
+    const entries = JSON.parse(raw);
+    if (!Array.isArray(entries)) return { recovered, needsReview: true };
+    const remaining = entries.filter((entry) => {
+      if (entry?.type !== "add" || !entry.payload?.addedBy) {
+        needsReview = true;
+        return true;
+      }
+      if (entry.payload.addedBy !== userId || (entry.userId && entry.userId !== userId)) return true;
+      if (purge) return false;
+      const { tempId, name, completed, quantity, unit, notes } = entry.payload;
+      if (entry.familyId !== familyId || entry.attempts !== 0 ||
+          typeof entry.clientMutationId !== "string" || !/^[\w-]{1,128}$/.test(entry.clientMutationId) ||
+          typeof entry.createdAt !== "string" || !Number.isFinite(Date.parse(entry.createdAt)) ||
+          !Number.isSafeInteger(tempId) || tempId >= 0 ||
+          typeof name !== "string" || !name.trim() || name.length > 200 || typeof completed !== "boolean" ||
+          [quantity, unit].some(value => value != null && (typeof value !== "string" || value.length > 20)) ||
+          (notes != null && (typeof notes !== "string" || notes.length > 200))) {
+        needsReview = true;
+        return true;
+      }
+      const owned: OfflineGroceryMutation = { ...entry, userId };
+      const destination = mutationKey(owned);
+      // Copy before removing, and never reset a previously claimed retry.
+      if (!localStorage.getItem(destination)) localStorage.setItem(destination, JSON.stringify(owned));
+      recovered = true;
+      return false;
+    });
+    if (remaining.length !== entries.length && localStorage.getItem(key) === raw) {
+      if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining));
+      else localStorage.removeItem(key);
+    }
+  } catch {
+    // Keep the original data if storage is full or the old queue is invalid.
+    needsReview = true;
+  }
+  return { recovered, needsReview };
+}
+
+export function recoverLegacyGroceryQueue(familyId: string, userId: string) {
+  return processLegacyQueue(familyId, userId, false);
+}
+
+export function queuedGroceryFamilies(userId: string): Set<string> {
+  const prefix = ownerPrefix(userId);
+  const families = new Set<string>();
+  for (const key of keysWithPrefix(prefix)) {
+    try {
+      families.add(decodeURIComponent(key.slice(prefix.length).split(":")[0]));
+    } catch {
+      // An invalid key must not interfere with membership revalidation.
+    }
+  }
+  for (const key of keysWithPrefix(legacyPrefix)) families.add(key.slice(legacyPrefix.length));
+  return families;
+}
+
 export function purgeQueuedGroceryMutations(familyId: string | null, userId: string) {
+  if (familyId === null) {
+    for (const key of keysWithPrefix(legacyPrefix)) processLegacyQueue(key.slice(legacyPrefix.length), userId, true);
+  } else {
+    processLegacyQueue(familyId, userId, true);
+  }
   const prefix = familyId === null ? ownerPrefix(userId) : queuePrefix(familyId, userId);
   for (const key of keysWithPrefix(prefix)) {
     try {
@@ -100,7 +172,8 @@ export function getQueuedGroceryMutations(familyId: string, userId: string): Off
     const mutation = readMutation(key, familyId, userId);
     if (mutation) queue.push(mutation);
   }
-  return queue.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return queue.sort((a, b) => a.createdAt.localeCompare(b.createdAt) ||
+    a.clientMutationId.localeCompare(b.clientMutationId));
 }
 
 // A delayed action (e.g. after the Undo period) can still refer to a temporary
@@ -109,7 +182,7 @@ function aliasKey(familyId: string, userId: string, tempId: number) {
   return queuePrefix(familyId, userId) + "alias:" + tempId;
 }
 
-function resolveItemId(familyId: string, userId: string, id: number): number {
+export function resolveItemId(familyId: string, userId: string, id: number): number {
   if (id > 0) return id;
   const alias = localStorage.getItem(aliasKey(familyId, userId, id));
   const remoteId = Number(alias?.split(":")[0]);
@@ -153,29 +226,29 @@ export function enqueueGroceryMutation(
   return mutation;
 }
 
-// Once a POST has been attempted, its payload must stay stable across retries.
-// Further edits are independent operations, resolved to the real ID on replay.
-function pendingAdd(familyId: string, tempId: number, userId: string) {
-  return getQueuedGroceryMutations(familyId, userId).find(
-    (entry) => entry.type === "add" && entry.payload.tempId === tempId && entry.attempts === 0,
-  );
-}
-
-export function updateQueuedAddMutation(
-  familyId: string, tempId: number, updates: Partial<QueuedAdd>, userId: string,
+// Writers always append. Only the replay lock holder may fold edits into an
+// unsent add, and only from this batch. New writes keep their own keys.
+function compactUnsentAdd(
+  add: Extract<OfflineGroceryMutation, { type: "add" }>, queue: OfflineGroceryMutation[],
 ): boolean {
-  const entry = pendingAdd(familyId, tempId, userId);
-  if (!entry || entry.type !== "add") return false;
-  entry.payload = { ...entry.payload, ...updates };
-  localStorage.setItem(mutationKey(entry), JSON.stringify(entry));
-  return true;
-}
-
-export function removeQueuedAddMutation(familyId: string, tempId: number, userId: string): boolean {
-  const entry = pendingAdd(familyId, tempId, userId);
-  if (!entry) return false;
-  localStorage.removeItem(mutationKey(entry));
-  return true;
+  const changes = queue.filter(entry => entry.type !== "add" && entry.payload.id === add.payload.tempId);
+  if (!changes.length) return false;
+  const cancelled = changes.some(entry => entry.type === "delete");
+  if (!cancelled) {
+    for (const change of changes) {
+      if (change.type === "toggle") add.payload.completed = change.payload.completed;
+      if (change.type === "edit") Object.assign(add.payload, change.payload.updates);
+    }
+    // Persist the folded payload before acknowledging any of its inputs.
+    localStorage.setItem(mutationKey(add), JSON.stringify(add));
+  } else {
+    // A tab may still have the temporary row visible. Remember cancellation
+    // until delayed actions (or a crash during cleanup) have been reconciled.
+    localStorage.setItem(aliasKey(add.familyId, add.userId, add.payload.tempId), `cancelled:${Date.now() + 86_400_000}`);
+    localStorage.removeItem(mutationKey(add));
+  }
+  for (const change of changes) localStorage.removeItem(mutationKey(change));
+  return cancelled;
 }
 
 async function replayMutation(mutation: OfflineGroceryMutation, apiRequest: ApiRequestFn) {
@@ -227,6 +300,13 @@ export async function replayGroceryMutationQueue(
       const current = readMutation(key, familyId, userId);
       if (!current) continue;
       try {
+        const id = current.type === "add" ? current.payload.tempId : current.payload.id;
+        if (id < 0 && localStorage.getItem(aliasKey(familyId, userId, id))?.startsWith("cancelled:")) {
+          localStorage.removeItem(key);
+          continue;
+        }
+        if (current.type === "add" && !current.attempts && navigator.locks &&
+            compactUnsentAdd(current, queue)) continue;
         current.attempts++;
         localStorage.setItem(key, JSON.stringify(current));
         await replayMutation(current, apiRequest);

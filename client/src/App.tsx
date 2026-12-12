@@ -1,4 +1,4 @@
-import { Switch, Route, Redirect } from "wouter";
+import { Switch, Route, Redirect, useRoute } from "wouter";
 import { createQueryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
@@ -58,6 +58,7 @@ function FamilyStatusError({ onRetry }: { onRetry: () => void }) {
 
 function AuthenticatedApp() {
   const { user, loading: authLoading, isPasswordRecovery } = useAuth();
+  const [onGroceryList] = useRoute("/grocery-list/:familyId");
   const {
     hasFamilies,
     allFamilies,
@@ -111,9 +112,9 @@ function AuthenticatedApp() {
   const belongsTo = (id: string) => allFamilies.some(f => f.familyId === id);
   return (
     <div className="min-h-screen bg-background">
-      {isOfflineMembership && (
-        <div role="status" className="bg-muted px-4 py-2 text-center text-sm">
-          Opgeslagen families. <button className="underline" onClick={() => void refetchFamilies()}>Verbinding controleren</button>
+      {isOfflineMembership && !onGroceryList && (
+        <div role="status" className="bg-muted px-4 text-center text-sm">
+          Opgeslagen families. <button className="min-h-11 underline" onClick={() => void refetchFamilies()}>Verbinding controleren</button>
         </div>
       )}
       <Switch>
@@ -123,9 +124,7 @@ function AuthenticatedApp() {
           </LazyPage>
         </Route>
         <Route path="/family-setup">
-          <LazyPage>
-            <FamilySetup />
-          </LazyPage>
+          {isOfflineMembership ? <Redirect replace to="/families" /> : <LazyPage><FamilySetup /></LazyPage>}
         </Route>
         <Route path="/family-management/:familyId">
           {({ familyId }) => belongsTo(familyId) && !isOfflineMembership
