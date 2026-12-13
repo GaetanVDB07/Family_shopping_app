@@ -10,8 +10,9 @@ export interface ShoppingPreferences {
 export interface ShoppingData extends ShoppingPreferences {
   lists: { id: string; name: string }[];
   recurring: { id: string; name: string; listId: string | null; quantity: string | null;
-    unit: string | null; priceCents: number | null; lastAddedAt: string | null }[];
-  purchases: { name: string; listId: string | null; priceCents: number; purchasedAt: string }[];
+    unit: string | null; barcode?: string | null; priceCents: number | null; lastAddedAt: string | null }[];
+  purchases: { name: string; listId: string | null; priceCents: number; purchasedAt: string;
+    barcode?: string | null; quantity?: string | null; unit?: string | null }[];
 }
 export type ShoppingAction =
   | { action: "createList"; name: string }

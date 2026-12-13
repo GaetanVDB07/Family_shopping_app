@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { budgetSummary, categoryFor, isDue, suggestions } from "@/lib/shopping-insights";
+import { budgetSummary, categoryFor, familyPrices, isDue, suggestions } from "@/lib/shopping-insights";
 import type { GroceryItem } from "@shared/schema";
 
 const date = new Date(2026, 0, 5, 12);
@@ -16,6 +16,20 @@ function purchase(name: string, priceCents: number, when = date) {
 }
 
 describe("Dutch shopping insights", () => {
+  it("only compares the same barcode, list and amount even after a rename", () => {
+    const barcode = "3017620422003";
+    const old = { ...purchase("Choco", 350), barcode };
+    const latest = { ...purchase("Nutella", 375, new Date(2026, 0, 7)), barcode: "0" + barcode };
+    const rows = [old, latest, { ...old, quantity: "2", priceCents: 650 },
+      { ...old, listId: "other", priceCents: 305 }, { ...old, barcode: "11111111" }];
+    const prices = familyPrices(rows, barcode);
+    expect(prices).toHaveLength(3);
+    expect(prices[0]).toEqual({ latest, difference: 25 });
+    expect(prices[1].difference).toBeNull();
+    expect(budgetSummary([grocery("Pasta", { barcode }), grocery("Choco", { barcode, listId: "other" }),
+      grocery("Choco", { barcode, quantity: "4" }), grocery("Choco")], rows, date))
+      .toMatchObject({ estimated: 2, total: 680, unknown: 2 });
+  });
   it.each([
     ["Verse tomaten", "Groente en fruit"],
     ["  halfvolle MELK  ", "Zuivel en eieren"],

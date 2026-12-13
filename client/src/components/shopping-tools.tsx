@@ -108,8 +108,8 @@ function Tips({ items, history, listId, shopping, onAdd, onAction, online }: Sho
           </div>
           {!onList && <Button size="icon" variant={due ? "default" : "outline"} disabled={busy || !online}
             aria-label={entry.name + " deze week toevoegen"} onClick={() => void run(async () => {
-              const { name, quantity, unit, priceCents } = entry;
-              await onAdd({ name, quantity, unit, priceCents, listId });
+              const { name, quantity, unit, priceCents, barcode } = entry;
+              await onAdd({ name, quantity, unit, priceCents, barcode, listId });
               // A schedule failure must never invite a duplicate grocery write.
               await onAction({ action: "added", id: entry.id }).then(() => {
                 setFeedback("Toegevoegd aan je lijst.");
@@ -163,7 +163,7 @@ function Tips({ items, history, listId, shopping, onAdd, onAction, online }: Sho
 
 const tools = [
   { title: "Suggesties", label: "Tips", Icon: Lightbulb, description: "Gebaseerd op eerdere aankopen en je wekelijkse keuzes." },
-  { title: "Barcode scannen", label: "Scan", Icon: ScanBarcode, description: "Scan of typ een code. Je camera en productherkenning werken op dit apparaat." },
+  { title: "Barcode scannen", label: "Scan", Icon: ScanBarcode, description: "Scan of typ een barcode. Camerabeelden blijven op je toestel." },
   { title: "Budget", label: "Budget", Icon: Wallet, description: "Prijzen gelden voor de volledige hoeveelheid per product." },
 ];
 

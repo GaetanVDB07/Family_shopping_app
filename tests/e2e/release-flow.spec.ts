@@ -54,6 +54,27 @@ test.describe.serial('mobile release flow', () => {
     await expect(page).toHaveURL(/\/grocery-list\//, { timeout: 12_000 });
 
     await expect(page.getByRole('heading', { name: familyName })).toBeVisible();
+    // Keep CI independent of live offers and verify a suggested price never
+    // becomes a family purchase without explicit entry.
+    await page.route('**/api/product?barcode=3428271160068', route => route.fulfill({ json: {
+      product: { name: 'Melk', brand: 'Lactel', size: '50 cl', image: null },
+      promotions: [{ store: 'Bio-Planet', cents: 148, until: '2026-12-15', conditions: [] }],
+      observations: [], unavailable: [],
+    } }));
+    const scan = page.getByRole('button', { name: 'Scan', exact: true });
+    await scan.click();
+    await page.getByLabel('Barcode', { exact: true }).fill('3428271160068');
+    await page.getByRole('button', { name: 'Product en prijzen zoeken' }).click();
+    await expect(page.getByLabel('Productnaam')).toHaveValue('Lactel Melk 50 cl');
+    await expect(page.getByLabel(/Totaalprijs/)).toHaveValue('');
+    await page.getByLabel(/Totaalprijs/).fill('1,62');
+    await page.getByRole('dialog').getByRole('button', { name: 'Toevoegen', exact: true }).click();
+    await page.getByRole('button', { name: 'Lactel Melk 50 cl afvinken', exact: true }).click();
+    await scan.click();
+    await page.getByLabel('Barcode', { exact: true }).fill('3428271160068');
+    await expect(page.getByRole('button', { name: /Neem .*1,62 over/ })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
+
     await page.getByPlaceholder('Voeg een item toe...').fill(itemName);
     await page.getByRole('button', { name: `Voeg toe (${itemName})` }).click();
     await expect(page.getByText(itemName, { exact: true })).toBeVisible();

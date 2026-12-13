@@ -61,7 +61,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     const subscription = { action: 'subscribe', itemId: pear.id };
     await owner('POST', 'shopping/' + other.id, subscription, 404);
     const { recurring } = await write(subscription);
-    expect(recurring[0]).toMatchObject({ name: 'Peer', listId, quantity: '2', priceCents: 199 });
+    expect(recurring[0]).toMatchObject({ name: 'Peer', listId, quantity: '2', priceCents: 199, barcode: fruit.barcode });
     expect((await write(subscription)).recurring).toHaveLength(1);
     expect((await write({ action: 'added', id: recurring[0].id })).recurring[0].lastAddedAt).toBeTruthy();
     expect((await write({ action: 'unsubscribe', id: recurring[0].id })).recurring).toEqual([]);
@@ -82,7 +82,10 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect(remaining).toMatchObject([{ id: main.id, completed: false }]);
     await patch({ completed: false });
     await patch({ completed: true, priceCents: 250 });
-    expect((await read()).purchases).toMatchObject([{ priceCents: 250 }, { priceCents: 220 }]);
+    expect((await read()).purchases).toMatchObject([
+      { priceCents: 250, barcode: fruit.barcode, quantity: '2', listId },
+      { priceCents: 220, barcode: fruit.barcode, quantity: '2', listId },
+    ]);
     await owner('DELETE', 'grocery-items/' + pear.id + '?familyId=' + familyId);
     await patch({ completed: false });
     expect((await read()).purchases).toHaveLength(2);

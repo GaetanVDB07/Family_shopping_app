@@ -45,6 +45,54 @@ afterEach(() => {
 });
 
 describe("shopping tools", () => {
+  it("looks up only on request, preserves typed names, and never saves an advertised price automatically", async () => {
+    const fetch = vi.fn(async () => Response.json({
+      product: { name: "Melk", brand: "Lactel", size: "50 cl", image: null },
+      promotions: [{ store: "Bio-Planet", cents: 148, until: "2026-12-15", conditions: [] }],
+      observations: [], unavailable: [],
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const { onAdd } = setup();
+    click("Scan");
+    change("Barcode", "3428271160068");
+    expect(fetch).not.toHaveBeenCalled();
+    click("Product en prijzen zoeken");
+    change("Productnaam", "Mijn melk");
+    expect(await screen.findByText("Bio-Planet")).toBeVisible();
+    expect(screen.getByRole("link", { name: "PrijsProfeet" })).toHaveAttribute("href", "https://www.prijsprofeet.be");
+    expect(screen.getByLabelText("Productnaam")).toHaveValue("Mijn melk");
+    expect(screen.getByLabelText(/Totaalprijs/)).toHaveValue("");
+    click("Toevoegen");
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ priceCents: null })));
+  });
+
+  it("ignores an earlier search after a barcode change", async () => {
+    let finish!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+    setup();
+    click("Scan");
+    change("Barcode", "3428271160068");
+    click("Product en prijzen zoeken");
+    change("Barcode", "3017620422003");
+    await act(async () => finish(Response.json({ product: { name: "Melk", brand: "", size: "" },
+      observations: [], promotions: [], unavailable: [] })));
+    expect(screen.getByLabelText("Productnaam")).toHaveValue("");
+  });
+
+  it("lets a family reuse the previous total for the current list only", () => {
+    render(<ShoppingTools items={[]} history={[]} listId={null} onAdd={vi.fn()} onAction={vi.fn()} online
+      shopping={{ ...shopping, lists: [{ id: "other", name: "Markt" }], purchases: [
+        { ...shopping.purchases[0], barcode: item.barcode, listId: "other", priceCents: 320 },
+        { ...shopping.purchases[0], barcode: item.barcode },
+      ] }} />);
+    click("Scan");
+    change("Barcode", item.barcode!);
+    expect(screen.getByText("Markt")).toBeVisible();
+    expect(screen.getByLabelText(/Totaalprijs/)).toHaveValue("");
+    click(/Neem .* over/);
+    expect(screen.getByLabelText(/Totaalprijs/)).toHaveValue("2,20");
+  });
+
   it("adds a due product before advancing the weekly schedule", async () => {
     const { onAdd, onAction } = setup();
     click(/^Tips/);
