@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ticketLines } from "@/lib/ticket";
+import { parseTicket, ticketLines } from "@/lib/ticket";
 import { shoppingActionSchema } from "../shared/api-validation";
 import { storeReference, type StorePrice } from "../shared/store-prices";
 import { folderOffers, storeList } from "../server/api/stores";
@@ -56,5 +56,35 @@ describe("SPAR Colruyt Group", () => {
       expect(shoppingActionSchema.safeParse({ ...action, ...invalid }).success).toBe(false);
     }
     expect(shoppingActionSchema.safeParse({ action: "favoriteStores", stores: ["ALDI"], sparStore: store }).success).toBe(false);
+  });
+
+  it("recognizes store, date and split decimal digits but flags weak readings and weights", () => {
+    const result = parseTicket([
+      { text: "ALDI 31.01.25" }, { text: "Boter  €  2, 45 B" },
+      { text: "Peren 0,340 kg  1,70" }, { text: "Melk 3.10", confidence: 43 },
+      { text: "Korting -0,20" }, { text: "TOTAAL 7,05" }, { text: "Maaltijdcheque 7,05" },
+    ]);
+    expect(result).toMatchObject({
+      chain: "ALDI", day: "2025-01-31", total: 705, hasDiscount: true,
+      lines: [
+        { name: "Boter", cents: 245 },
+        { cents: 170, warning: "Controleer de prijs per stuk" },
+        { cents: 310, warning: "Moeilijk leesbaar" },
+      ],
+    });
+    expect(result.lines[0].warning).toBeUndefined();
+    expect(ticketLines("2 x Melk 3,40\nTotaal 3,40\nVISA Debit 3,40\nAndere regel 1,00").lines)
+      .toEqual([{ name: "2 x Melk", cents: 340, warning: "Controleer de prijs per stuk" }]);
+  });
+
+  it("accepts only reviewed product fields and a bounded batch", () => {
+    const line = { name: "Melk", cents: 150, barcode: null, discounted: false };
+    const batch = { action: "recordReceipt", day: "2025-01-02", store: "ALDI", lines: [line] };
+    expect(shoppingActionSchema.safeParse(batch).success).toBe(true);
+    for (const changes of [{ lines: [] }, { lines: Array(101).fill(line) }, { store: "Another" },
+      { day: "2999-10-10" }, { file: "photo" }, { lines: [{ ...line, raw: "receipt" }] },
+      { lines: [line, { ...line, cents: 0 }] }]) {
+      expect(shoppingActionSchema.safeParse({ ...batch, ...changes }).success).toBe(false);
+    }
   });
 });

@@ -23,6 +23,8 @@ export interface ShoppingData extends ShoppingPreferences {
 export type ShoppingAction =
   | { action: "favoriteStores"; stores: Retailer[]; sparStore?: string | null }
   | ({ action: "recordStorePrice" } & Omit<StorePrice, "id">)
+  | { action: "recordReceipt"; store: string; day: string;
+      lines: Pick<StorePrice, "name" | "barcode" | "cents" | "discounted">[] }
   | { action: "removeStorePrice"; id: string }
   | { action: "createList"; name: string }
   | ({ action: "preferences" } & ShoppingPreferences)

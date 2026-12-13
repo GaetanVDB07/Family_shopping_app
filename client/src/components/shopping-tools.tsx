@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { CalendarDays, Lightbulb, Plus, ScanBarcode, Store, Wallet, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { CalendarDays, Lightbulb, Plus, ReceiptText, ScanBarcode, Store, Wallet, X } from "lucide-react";
+import { ReceiptImport } from "./receipt-import";
 import { PriceTools } from "./price-tools";
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import type { ShoppingData, ShoppingAction } from "@shared/shopping";
@@ -172,14 +173,23 @@ const tools = [
 
 export function ShoppingTools(props: ShoppingToolsProps) {
   const [active, setActive] = useState<string>();
+  const picker = useRef<HTMLInputElement>(null);
+  const preferred = useRef("");
+  const [photo, setPhoto] = useState<File>();
+  const canImport = props.online && !!props.shopping.favoriteStores?.length;
+  function choose(store = "") {
+    preferred.current = store;
+    picker.current?.click();
+  }
   const due = props.shopping.recurring.some(entry =>
     entry.listId === props.listId && isDue(entry.lastAddedAt) &&
     !props.items.some(item => !item.completed && itemKey(item.name) === itemKey(entry.name)));
-  return <div role="group" aria-label="Boodschaphulp" className="grid min-w-0 grid-cols-4 gap-1 rounded-xl bg-muted/60 p-1">
+  return <div role="group" aria-label="Boodschaphulp" className={"grid min-w-0 gap-1 rounded-xl bg-muted/60 p-1 " +
+    (canImport ? "grid-cols-5" : "grid-cols-4")}>
     {tools.map(({ title, label, Icon, description }) =>
       <Dialog key={label} open={active === label} onOpenChange={open => setActive(open ? label : undefined)}>
         <DialogTrigger asChild>
-          <Button variant="ghost" className="min-w-0 gap-1 px-1 text-xs max-[360px]:flex-col sm:gap-2 sm:text-sm">
+          <Button variant="ghost" className="min-w-0 gap-1 px-0 text-xs max-sm:flex-col sm:gap-2 sm:text-sm">
             <Icon aria-hidden />{label}
             {label === "Tips" && due && <span className="size-2 rounded-full bg-primary"><span className="sr-only">Wekelijkse suggesties beschikbaar</span></span>}
           </Button>
@@ -192,9 +202,21 @@ export function ShoppingTools(props: ShoppingToolsProps) {
           {label === "Tips" && <Tips {...props} />}
           {label === "Scan" && <BarcodeScanner {...props} onSuccess={() => setActive(undefined)} />}
           {label === "Budget" && <Budget {...props} />}
-          {label === "Prijzen" && active === label && <PriceTools key={props.familyId} {...props} />}
+          {label === "Prijzen" && active === label && <PriceTools key={props.familyId} {...props} onTicket={choose} />}
         </DialogContent>
       </Dialog>)}
+    {canImport && <Button variant="ghost" aria-label="Kasticket toevoegen"
+      className="min-w-0 gap-1 px-0 text-xs max-sm:flex-col sm:gap-2 sm:text-sm" onClick={() => choose()}>
+      <ReceiptText aria-hidden />Ticket
+    </Button>}
+    <input ref={picker} type="file" accept="image/*" hidden aria-label="Ticketfoto" onChange={event => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (file) { setActive(undefined); setPhoto(file); }
+    }} />
+    {photo && <ReceiptImport key={props.familyId} file={photo} preferred={preferred.current}
+      shopping={props.shopping} onAction={props.onAction} online={props.online} onClose={() => setPhoto(undefined)}
+      onRetry={() => choose(preferred.current)} />}
   </div>;
 }
 

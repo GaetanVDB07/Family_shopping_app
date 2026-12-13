@@ -1,47 +1,61 @@
 import { brusselsDate } from "@shared/product";
+import { chainName } from "@shared/retailers";
 import { parsePriceCents } from "./euro";
 
-// Candidates only. A receipt can contain totals, deposits, weights and discounts.
-export function ticketLines(text: string) {
-  const lines: { name: string; cents: number }[] = [];
-  for (const line of text.slice(0, 20000).split(/\r?\n/)) {
-    const match = /^(.{2,100}?)\s+€?\s*(\d{1,4}[,.]\d{2})\s*(?:€|[A-F])?$/iu.exec(line.trim());
-    if (!match || !/\p{L}/u.test(match[1]) || /(?:totaal|total|betaa|bancontact|kaart|visa|cash|btw|tva|terug|wisselgeld|korting|reductie|saldo|statiegeld|leeggoed|^\d+\s*[x×]\s|-$)/i.test(match[1])) continue;
-    const cents = parsePriceCents(match[2]);
-    if (cents) lines.push({ name: match[1].trim(), cents });
-  }
-  const parts = /\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b/.exec(text);
-  const day = parts && [parts[3], parts[2].padStart(2, "0"), parts[1].padStart(2, "0")].join("-");
-  const valid = day && day <= brusselsDate() && Number.isFinite(Date.parse(day)) &&
-    new Date(day).toISOString().startsWith(day);
-  return { day: valid ? day : "", lines: lines.slice(0, 100) };
+export type TicketLine = { name: string; cents: number; warning?: string };
+export type TicketRow = { text: string; confidence?: number };
+
+function saleDate(text: string) {
+  const local = /\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2}|\d{2})\b/.exec(text);
+  const iso = /\b(20\d{2})-(\d{2})-(\d{2})\b/.exec(text);
+  const day = iso?.[0] ?? (local && [local[3].padStart(4, "20"), local[2].padStart(2, "0"), local[1].padStart(2, "0")].join("-"));
+  return day && day <= brusselsDate() && Number.isFinite(Date.parse(day)) &&
+    new Date(day).toISOString().startsWith(day) ? day : "";
 }
 
-export async function readTicket(file: File) {
-  if (file.size > 12 * 1024 * 1024 || !/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error("Invalid photo");
-  const bitmap = await createImageBitmap(file);
-  const canvas = document.createElement("canvas");
-  try {
-    const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    const context = canvas.getContext("2d")!;
-    context.fillStyle = "white";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  } finally {
-    bitmap.close();
+const payment = /(?:totaal|total|betaa|bancontact|kaart|visa|maestro|mastercard|payconiq|cash|btw|tva|terug|wisselgeld|korting|reductie|remise|saldo|statiegeld|leeggoed|spaargeld|bespaar|voordeel|afronding|waarborg|kassaticket|klantnr|cadeaubon|maaltijdcheque|tegoed|contactloos|transactie|terminal|contant|betaling|montant|espèces|rendu|paiement|coupon|deposit|xtra|\b(?:eur|pin|tax|kaartnr|gsm|tel|iban|kassa)\b)/i;
+const multiple = /(?:\d+\s*[x×*]\s*|\d+[,.]\d{2,3}\s*(?:kg|g)\b|\/\s*kg|\b\d+\s*stuks?\b)/i;
+const amount = /^(.{2,105}?)\s+(?:€|EUR)?\s*(\d{1,4})\s*([.,])\s*(\d{2})\s*(?:€|EUR)?\s*(?:[A-F])?$/iu;
+
+// Only suggestions leave the recognizer. Never treat a total, weight or saving as a unit price.
+export function parseTicket(rows: TicketRow[]) {
+  const lines: TicketLine[] = [];
+  const header = rows.slice(0, 10).map(row => row.text.trim().replace(/^[^\p{L}]+/u, ""));
+  const chain = header.filter(text => !amount.test(text)).map(chainName).find(Boolean);
+  let total: number | undefined;
+  let hasDiscount = false;
+  let quantityLine = false;
+  let truncated = false;
+  for (const row of rows) {
+    const text = row.text.trim().replace(/\s+/g, " ");
+    if (/(?:korting|remise|reductie|promo|voordeel|[-−]\s*\d+[.,]\d\d)/i.test(text)) hasDiscount = true;
+    const match = amount.exec(text);
+    if (!match) {
+      quantityLine = multiple.test(text);
+      continue;
+    }
+    const cents = parsePriceCents(match[2] + "." + match[4]);
+    const name = match[1].trim();
+    if (!cents) continue;
+    if (/^(?:totaal|total|te betalen|à payer)\b/i.test(name)) total = cents;
+    if (total || payment.test(name) || !/\p{L}{2}/u.test(name) || /[-−]\s*$|@|https?:/i.test(name)) {
+      quantityLine = false;
+      continue;
+    }
+    const warning = quantityLine || multiple.test(name) || /\d+[.,]\d{2}\b|^[2-9]\s+\p{L}/u.test(name) ? "Controleer de prijs per stuk" :
+      /\b(?:promo|actie|gratis)\b|%/i.test(name) ? "Mogelijke korting" :
+      (row.confidence ?? 100) < 70 || /[^\p{L}\d\s.,'’%&()+:/-]/u.test(name) ? "Moeilijk leesbaar" : "";
+    quantityLine = false;
+    if (lines.length === 100) { truncated = true; break; }
+    lines.push({ name: name.slice(0, 100), cents, ...(warning && { warning }) });
   }
-  const { createWorker, OEM } = await import("tesseract.js");
-  const base = location.origin + "/ocr";
-  const worker = await createWorker("nld", OEM.LSTM_ONLY, {
-    workerPath: base + "/worker.min.js", workerBlobURL: false,
-    corePath: base + "/tesseract-core-lstm.wasm.js", langPath: base,
-    errorHandler: () => { /* The caller handles recognition failures. */ },
-  });
-  try {
-    return ticketLines((await worker.recognize(canvas)).data.text);
-  } finally {
-    await worker.terminate();
-  }
+  const day = saleDate(rows.map(row => row.text).join("\n").slice(0, 20000));
+  return { day, chain, lines, total, hasDiscount, truncated };
 }
+
+export function ticketLines(text: string) {
+  const { day, lines } = parseTicket(text.slice(0, 20000).split(/\r?\n/).map(text => ({ text })));
+  return { day, lines };
+}
+
+export type Ticket = ReturnType<typeof parseTicket>;

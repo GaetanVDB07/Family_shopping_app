@@ -68,6 +68,20 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect((await write({ action: 'removeStorePrice', id: prices[0].id })).storePrices).toEqual([]);
     await member('POST', shopping, { ...price, store: 'Lidl' }, 409);
     await member('POST', shopping, { ...price, store: 'SPAR' }, 409);
+    const receipt = { action: 'recordReceipt', store: 'ALDI', day: price.day, lines: [
+      { name: 'Melk 1l', barcode: price.barcode, cents: 159, discounted: false },
+      { name: 'Kaas', barcode: null, cents: 253, discounted: true },
+    ] };
+    await member('POST', shopping, { ...receipt, lines: [...receipt.lines, { ...receipt.lines[0], cents: -1 }] }, 400);
+    await member('POST', shopping, { ...receipt, store: 'spar-test' }, 409);
+    expect((await read()).storePrices).toEqual([]);
+    await member('POST', shopping, receipt);
+    const batch = await write(receipt);
+    expect(batch.storePrices).toHaveLength(2);
+    expect(batch.purchases).toEqual([]);
+    expect(batch.storePrices).toContainEqual(expect.objectContaining({ name: 'Kaas', source: 'receipt', discounted: true }));
+    expect((await owner('GET', 'shopping/' + other.id)).storePrices).toEqual([]);
+    for (const line of batch.storePrices) await write({ action: 'removeStorePrice', id: line.id });
     await member('POST', shopping, { ...price, store: 'ALDI' });
     expect((await read()).storePrices).toEqual([expect.objectContaining({ store: 'ALDI' })]);
     expect((await write({ action: 'favoriteStores', stores: ['Lidl'] })).storePrices).toEqual([]);

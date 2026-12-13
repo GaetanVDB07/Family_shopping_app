@@ -10,6 +10,15 @@ const listId = listIdSchema.nullable().optional();
 const priceCents = z.int().min(0).max(999999).nullable().optional();
 const barcode = z.string().regex(barcodePattern, "Ongeldige barcode").nullable().optional();
 
+const storePriceLine = z.strictObject({
+  name: z.string().trim().min(1).max(100), barcode: z.string().regex(barcodePattern).nullable(),
+  cents: z.int().positive().max(999999), discounted: z.boolean(),
+});
+const observation = {
+  store: z.union([z.enum(retailers), z.string().regex(storePattern)]),
+  day: z.iso.date().refine(value => value >= "1900-01-01" && value <= brusselsDate()),
+};
+
 export const shoppingActionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("favoriteStores"),
@@ -17,13 +26,10 @@ export const shoppingActionSchema = z.discriminatedUnion("action", [
     stores: z.array(z.enum(retailers)).max(retailers.length)
       .refine(stores => new Set(stores).size === stores.length, "Kies elke winkel maar één keer"),
   }).refine(input => !input.sparStore || input.stores.includes("SPAR")),
-  z.strictObject({
-    action: z.literal("recordStorePrice"), store: z.union([z.enum(retailers), z.string().regex(storePattern)]),
-    name: z.string().trim().min(1).max(100), barcode: z.string().regex(barcodePattern).nullable(),
-    cents: z.int().positive().max(999999), source: z.enum(["receipt", "shelf"]),
-    day: z.iso.date().refine(value => value >= "1900-01-01" && value <= brusselsDate()),
-    discounted: z.boolean(),
+  storePriceLine.extend({
+    ...observation, action: z.literal("recordStorePrice"), source: z.enum(["receipt", "shelf"]),
   }),
+  z.strictObject({ ...observation, action: z.literal("recordReceipt"), lines: z.array(storePriceLine).min(1).max(100) }),
   z.strictObject({ action: z.literal("removeStorePrice"), id: z.uuid() }),
   z.strictObject({ action: z.literal("createList"), name: z.string().trim().min(1).max(60)
     .refine(name => name.toLowerCase() !== "boodschappen", "De standaardlijst heet al Boodschappen") }),

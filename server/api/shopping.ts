@@ -109,6 +109,7 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
               ? sql`shopping_preferences.spar_store` : sql`excluded.spar_store`}
         `);
         break;
+      case 'recordReceipt':
       case 'recordStorePrice': {
         const current = await tx.execute(sql`
           SELECT 1 FROM shopping_private.shopping_preferences
@@ -116,10 +117,13 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
             AND ${input.store} = ANY(array_replace(favorite_stores, 'SPAR', coalesce(spar_store, 'SPAR'))) FOR SHARE
         `);
         if (!current.rowCount) throw new HttpError(409, 'Controleer de gekozen winkel in de familie-instellingen.');
+        const lines = input.action === 'recordReceipt' ? input.lines : [input];
+        const source = input.action === 'recordReceipt' ? 'receipt' : input.source;
+        const rows = lines.map(line => sql`(${familyId}, ${input.store}, ${line.name}, ${line.barcode},
+          ${line.cents}, ${input.day}, ${source}, ${line.discounted})`);
         await tx.execute(sql`
           INSERT INTO shopping_private.store_prices(family_id, store, name, barcode, cents, observed_on, source, discounted)
-          VALUES (${familyId}, ${input.store}, ${input.name}, ${input.barcode}, ${input.cents},
-            ${input.day}, ${input.source}, ${input.discounted}) ON CONFLICT DO NOTHING
+          VALUES ${sql.join(rows, sql`, `)} ON CONFLICT DO NOTHING
         `);
         break;
       }

@@ -74,7 +74,7 @@ describe("shopping tools", () => {
     await waitFor(() => expect(onAction).toHaveBeenCalledWith(expect.objectContaining({
       action: "recordStorePrice", source: "shelf", store: "Lidl", cents: 123,
     })));
-    await screen.findByText(/Nog geen prijzen voor deze winkel/);
+    await screen.findByText(/Nog geen prijzen. Voeg een kasticket toe/);
   });
 
   it("keeps scanned references per favorite and hides deactivated stores", () => {
