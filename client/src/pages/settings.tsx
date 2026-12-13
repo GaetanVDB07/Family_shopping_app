@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { sparName } from "@shared/spar";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { BranchPicker } from "@/components/branch-picker";
+import { sparName } from "@shared/store-prices";
 import { useTheme } from "next-themes";
 import { useLocation, useParams } from "wouter";
 import {
@@ -70,11 +71,7 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
   const selected = draft ?? saved;
   const [branch, setBranch] = useState<string>();
   const spar = selected.includes("SPAR") ? branch ?? shopping.sparStore ?? "" : "";
-  const directory = useQuery<string[]>({
-    queryKey: ["/api/spar/stores"], enabled: admin && online && selected.includes("SPAR"),
-    queryFn: async () => (await apiRequest("GET", "/api/spar/stores")).json(),
-    staleTime: 3600000, retry: false,
-  });
+
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const changed = spar !== (shopping.sparStore ?? "") ||
@@ -103,8 +100,7 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
       <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 text-base">
         <Store className="family-ink h-5 w-5" />Favoriete winkels
       </CardTitle>
-      <CardDescription className="[overflow-wrap:anywhere]">Iedereen in {familyName} ziet bij het scannen
-        deze winkels eerst als er prijzen beschikbaar zijn.</CardDescription>
+      <CardDescription className="[overflow-wrap:anywhere]">Kies waar {familyName} winkelt. Iedereen kan voor deze winkels kastickets en rekprijzen bewaren.</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-3 p-4 pt-0">
       {!online ? <p className="text-sm">Ga online om de favoriete winkels te bekijken.</p>
@@ -126,19 +122,8 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
             }}>{store}</Button>;
         })}
       </div>
-      {selected.includes("SPAR") && <div className="grid min-w-0 gap-2 text-sm">
-        <label htmlFor="spar-store" className="font-medium">SPAR Colruyt Group · gezinswinkel</label>
-        <select id="spar-store" value={spar} disabled={busy || directory.isPending}
-          className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base"
-          onChange={event => { setBranch(event.target.value); setMessage(""); }}>
-          <option value="">{directory.isPending ? "Winkels laden…" : "Geen vestiging gekozen"}</option>
-          {spar && !directory.data?.includes(spar) && <option value={spar}>{sparName(spar)}</option>}
-          {directory.data?.map(store => <option key={store} value={store}>{sparName(store)}</option>)}
-        </select>
-        {directory.isError && <Button variant="outline" onClick={() => void directory.refetch()}>Winkelgids opnieuw laden</Button>}
-        <p className="text-muted-foreground">Kastickets en rekprijzen blijven per winkel bewaard. De folder is algemeen.</p>
-        <a href="https://www.mijnspar.be/winkels" target="_blank" rel="noreferrer" className="underline">Bekijk de officiële winkelgids</a>
-      </div>}
+      {selected.includes("SPAR") && <BranchPicker value={spar} disabled={busy}
+        onChange={store => { setBranch(store); setMessage(""); }} />}
       {message && <p role="status" className="text-sm">{message}</p>}
       {(changed || busy) && <Button disabled={busy} onClick={() => void save()}>
         {busy ? "Opslaan…" : "Favorieten opslaan"}

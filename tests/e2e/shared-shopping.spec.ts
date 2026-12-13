@@ -116,6 +116,12 @@ test('shared shopping respects membership, live updates and a cached family swit
       await page.getByRole('button', { name: 'Wissel van familie' }).tap();
       await page.getByRole('menuitem', { name }).tap();
       await expect(page.getByRole('heading', { name })).toBeVisible();
+      await page.getByRole('button', { name: 'Prijzen', exact: true }).click();
+      const prices = page.getByRole('dialog');
+      await expect(prices.getByText(name === 'Banaan' ? 'ALDI' : 'SPAR', { exact: true })).toBeVisible();
+      await expect(prices.getByText(name === 'Banaan' ? 'SPAR' : 'ALDI', { exact: true })).toHaveCount(0);
+      await expect(prices.getByRole('combobox')).toHaveCount(0);
+      await prices.getByRole('button', { name: 'Sluiten' }).click();
       await page.getByRole('button', { name: 'Scan', exact: true }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Barcode', { exact: true }).fill('3428271160068');

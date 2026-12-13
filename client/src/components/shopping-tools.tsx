@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CalendarDays, Lightbulb, Plus, ScanBarcode, Store, Wallet, X } from "lucide-react";
-import { SparTools } from "./spar-tools";
+import { PriceTools } from "./price-tools";
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import type { ShoppingData, ShoppingAction } from "@shared/shopping";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/s
 import { BarcodeScanner } from "./barcode-scanner";
 
 export interface ShoppingToolsProps {
+  familyId?: string;
   items: GroceryItem[];
   history: GroceryItem[];
   listId: string | null;
@@ -166,7 +167,7 @@ const tools = [
   { title: "Suggesties", label: "Tips", Icon: Lightbulb, description: "Gebaseerd op eerdere aankopen en je wekelijkse keuzes." },
   { title: "Barcode scannen", label: "Scan", Icon: ScanBarcode, description: "Scan of typ een barcode. Camerabeelden blijven op je toestel." },
   { title: "Budget", label: "Budget", Icon: Wallet, description: "Prijzen gelden voor de volledige hoeveelheid per product." },
-  { title: "SPAR Colruyt Group", label: "SPAR", Icon: Store, description: "Zoek in de folder of deel een winkelprijs met je familie." },
+  { title: "Winkelprijzen", label: "Prijzen", Icon: Store, description: "Bekijk prijzen van je familie of voeg een kasticket of rekprijs toe." },
 ];
 
 export function ShoppingTools(props: ShoppingToolsProps) {
@@ -191,7 +192,7 @@ export function ShoppingTools(props: ShoppingToolsProps) {
           {label === "Tips" && <Tips {...props} />}
           {label === "Scan" && <BarcodeScanner {...props} onSuccess={() => setActive(undefined)} />}
           {label === "Budget" && <Budget {...props} />}
-          {label === "SPAR" && active === label && <SparTools key={props.shopping.sparStore} {...props} />}
+          {label === "Prijzen" && active === label && <PriceTools key={props.familyId} {...props} />}
         </DialogContent>
       </Dialog>)}
   </div>;

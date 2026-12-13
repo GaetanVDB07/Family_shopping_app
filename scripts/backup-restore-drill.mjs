@@ -128,7 +128,7 @@ async function restoreAndVerify(dumpPath) {
           and table_name in ('shopping_lists', 'shopping_preferences', 'recurring_items', 'purchases')),
         'requires_spar', exists (select 1 from information_schema.columns where table_schema = 'shopping_private'
           and table_name = 'shopping_preferences' and column_name = 'spar_store'),
-        'spar_prices', to_regclass('shopping_private.spar_prices') is not null,
+        'store_prices', coalesce(to_regclass('shopping_private.store_prices'), to_regclass('shopping_private.spar_prices')) is not null,
         'foreign_keys', (select count(*) from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace)
       );`,
     ], { capture: true });
@@ -141,7 +141,7 @@ async function restoreAndVerify(dumpPath) {
     if (report.requires_shopping && report.shopping_tables !== 4) {
       throw new Error('Restore drill did not preserve all four shopping tables.');
     }
-    if (report.requires_spar && !report.spar_prices) throw new Error('Restore drill lost SPAR history.');
+    if (report.requires_spar && !report.store_prices) throw new Error('Restore drill lost store price history.');
     return report;
   } finally {
     if (containerStarted) {
@@ -176,7 +176,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     '--table=shopping_private.join_attempts',
     '--table=shopping_private.schema_migrations',
     '--table=shopping_private.shopping_lists', '--table=shopping_private.shopping_preferences',
-    '--table=shopping_private.spar_prices',
+    '--table=shopping_private.spar_prices', '--table=shopping_private.store_prices',
     '--table=shopping_private.recurring_items', '--table=shopping_private.purchases',
     '--file=/backup/application.dump',
   ], { capture: true });

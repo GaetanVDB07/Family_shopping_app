@@ -50,22 +50,28 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect((await member('GET', shopping)).favoriteStores).toEqual(favorites.stores);
     expect((await owner('GET', 'shopping/' + other.id)).favoriteStores).toEqual([]);
     const branch = { ...favorites, sparStore: 'spar-aalter' };
-    const price = { action: 'recordSparPrice', store: branch.sparStore, name: 'Melk 1l', barcode: '12345678',
+    const price = { action: 'recordStorePrice', store: branch.sparStore, name: 'Melk 1l', barcode: '12345678',
       day: '2025-01-15', cents: 159, source: 'receipt', discounted: false };
     await member('POST', shopping, branch, 403);
     await write(branch);
     await member('POST', shopping, price);
-    const prices = (await write(price)).sparPrices;
+    const prices = (await write(price)).storePrices;
     expect(prices).toHaveLength(1);
     expect(prices[0]).toMatchObject({ day: price.day, cents: price.cents, store: price.store });
     expect((await read()).purchases).toEqual([]);
     await owner('POST', 'shopping/' + other.id, branch);
-    expect((await owner('GET', 'shopping/' + other.id)).sparPrices).toEqual([]);
-    await owner('POST', 'shopping/' + other.id, { action: 'removeSparPrice', id: prices[0].id });
-    expect((await write({ ...branch, sparStore: 'spar-test' })).sparPrices).toEqual([]);
+    expect((await owner('GET', 'shopping/' + other.id)).storePrices).toEqual([]);
+    await owner('POST', 'shopping/' + other.id, { action: 'removeStorePrice', id: prices[0].id });
+    expect((await write({ ...branch, sparStore: 'spar-test' })).storePrices).toEqual([]);
     await member('POST', shopping, price, 409);
-    expect((await write(branch)).sparPrices).toEqual(prices);
-    expect((await write({ action: 'removeSparPrice', id: prices[0].id })).sparPrices).toEqual([]);
+    expect((await write(branch)).storePrices).toEqual(prices);
+    expect((await write({ action: 'removeStorePrice', id: prices[0].id })).storePrices).toEqual([]);
+    await member('POST', shopping, { ...price, store: 'Lidl' }, 409);
+    await member('POST', shopping, { ...price, store: 'SPAR' }, 409);
+    await member('POST', shopping, { ...price, store: 'ALDI' });
+    expect((await read()).storePrices).toEqual([expect.objectContaining({ store: 'ALDI' })]);
+    expect((await write({ action: 'favoriteStores', stores: ['Lidl'] })).storePrices).toEqual([]);
+    expect((await write(branch)).storePrices).toHaveLength(1);
     await member('POST', shopping, prefs, 403);
     expect(await write(prefs)).toMatchObject({ color: 'blue', icon: 'star', budgetCents: 40000, favoriteStores: favorites.stores });
     expect(await write({ ...favorites, stores: [] })).toMatchObject({

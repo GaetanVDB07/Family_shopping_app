@@ -6,7 +6,7 @@ import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
-import { recentPrice, sparName, sparReference } from "@shared/spar";
+import { recentPrice, familyStores, storeReference } from "@shared/store-prices";
 import { familyPrices, itemKey } from "@/lib/shopping-insights";
 import { apiRequest } from "@/lib/queryClient";
 import { FamilyPrices, productName, PublicPrices } from "./product-prices";
@@ -128,12 +128,17 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
   const recent = prices.find(p => p.latest.listId === listId)?.latest;
   const match = valid ? items.find(sameCode) ??
     history.find(item => (item.listId ?? null) === listId && sameCode(item)) : undefined;
-  const branch = shopping.sparStore;
-  const storePrices = valid && branch ? (shopping.sparPrices ?? []).filter(p =>
-    p.store === branch && sameBarcode(p.barcode, code)) : [];
-  const spar = branch && storePrices.length ? sparReference(storePrices, branch, code) : undefined;
-  const previous = storePrices.find(p => p.id !== spar?.id);
-  const localName = match?.name ?? recent?.name ?? spar?.name ?? previous?.name ?? history.find(sameCode)?.name ?? prices[0]?.latest.name;
+  const stores = familyStores(shopping);
+  const storePrices = valid ? (shopping.storePrices ?? []).filter(p =>
+    sameBarcode(p.barcode, code) && stores.some(store => store.id === p.store)) : [];
+  const references = stores.flatMap(store => {
+    const price = storeReference(storePrices, store.id, code);
+    return price ? [{ store, price }] : [];
+  }).sort((a, b) => b.price.day.localeCompare(a.price.day) ||
+    Number(b.price.source === "receipt") - Number(a.price.source === "receipt"));
+  const previous = storePrices.filter(p => !references.some(r => r.price.id === p.id));
+  const localName = match?.name ?? recent?.name ?? references[0]?.price.name ?? previous[0]?.name ??
+    history.find(sameCode)?.name ?? prices[0]?.latest.name;
   const details = typeof lookup === "object" ? lookup : undefined;
   const product = name ?? localName ?? productName(details?.product ?? null);
   const line = recent ?? match;
@@ -145,7 +150,7 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
     (item.barcode ? sameCode(item) : itemKey(product) === itemKey(item.name)));
   const ready = valid && !!product.trim() && !duplicate && !busy && priceCents !== undefined;
   const familyHistory = <FamilyPrices prices={prices} shopping={shopping} listId={listId}
-    onUse={busy || duplicate || !recentTotal || (spar && singlePack) ? undefined : cents => setPrice(priceInputValue(cents))} />;
+    onUse={busy || duplicate || !recentTotal || (references.length > 0 && singlePack) ? undefined : cents => setPrice(priceInputValue(cents))} />;
 
   const stopScanning = useCallback(() => setScanning(false), []);
   const changeCode = useCallback((value: string) => {
@@ -197,11 +202,15 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
     {valid && <>
       {(localName || duplicate) && <p role="status" className="text-sm">{duplicate ? "Dit product staat al op je lijst."
         : "Herkend uit je boodschappen."}</p>}
-      {spar && <section className="grid gap-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-sm">
-        <h3 className="font-semibold">Richtprijs · {sparName(spar.store)}</h3>
-        <p>{formatEuro(spar.cents)} per verpakking · {spar.source === "receipt" ? "Kasticket" : "Rekprijs"} van {spar.day.split("-").reverse().join("/")}</p>
-        {singlePack && !duplicate && <Button type="button" variant="outline" disabled={busy}
-          onClick={() => setPrice(priceInputValue(spar.cents))}>SPAR-prijs overnemen</Button>}
+      {references.length > 0 && <section className="grid gap-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-sm">
+        <h3 className="font-semibold">Richtprijs per verpakking</h3>
+        {references.map(({ store, price: p }) => <div key={store.id} className="grid gap-1">
+          <div className="flex justify-between gap-2 font-medium"><span>{store.name}</span><strong>{formatEuro(p.cents)}</strong></div>
+          <p className="text-xs">{p.source === "receipt" ? "Kasticket" : "Rekprijs"} van {p.day.split("-").reverse().join("/")}</p>
+          {singlePack && !duplicate && <Button type="button" variant="outline" disabled={busy}
+            aria-label={"Prijs overnemen van " + store.name}
+            onClick={() => setPrice(priceInputValue(p.cents))}>Prijs overnemen</Button>}
+        </div>)}
       </section>}
       {recentTotal && familyHistory}
       {online ? <>
@@ -215,10 +224,10 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
         {details && <PublicPrices code={code} result={details} favorites={shopping.favoriteStores} />}
       </> : <p className="text-sm">Offline. Je kunt zelf een product en prijs invullen.</p>}
       {!recentTotal && familyHistory}
-      {previous && <details className="text-sm text-muted-foreground">
-        <summary className="cursor-pointer">Prijsgeschiedenis · {sparName(previous.store)}</summary>
-        {storePrices.filter(p => p.id !== spar?.id).slice(0, 5).map(p => <p key={p.id} className="mt-1">
-          {p.day.split("-").reverse().join("/")} · {formatEuro(p.cents)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
+      {previous.length > 0 && <details className="text-sm text-muted-foreground">
+        <summary className="cursor-pointer">Prijsgeschiedenis</summary>
+        {previous.slice(0, 5).map(p => <p key={p.id} className="mt-1">
+          {stores.find(s => s.id === p.store)?.name} · {p.day.split("-").reverse().join("/")} · {formatEuro(p.cents)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
           {p.discounted && " · Korting"}
         </p>)}
       </details>}
