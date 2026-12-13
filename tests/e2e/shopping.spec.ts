@@ -42,8 +42,18 @@ test('lists isolate bulk operations and preserve family purchase history', async
     await member('POST', shopping, { action: 'createList', name: 'Geen toegang' }, 403);
     await member('POST', 'families/join', { code });
     const prefs = { action: 'preferences', color: 'blue', icon: 'star', budgetCents: 40000 };
+    const favorites = { action: 'favoriteStores', stores: ['SPAR', 'ALDI'] };
+    expect((await read()).favoriteStores).toEqual([]);
+    await member('POST', shopping, favorites, 403);
+    await owner('POST', shopping, { ...favorites, stores: ['Unknown'] }, 400);
+    expect((await write(favorites)).favoriteStores).toEqual(favorites.stores);
+    expect((await member('GET', shopping)).favoriteStores).toEqual(favorites.stores);
+    expect((await owner('GET', 'shopping/' + other.id)).favoriteStores).toEqual([]);
     await member('POST', shopping, prefs, 403);
-    expect(await write(prefs)).toMatchObject({ color: 'blue', icon: 'star', budgetCents: 40000 });
+    expect(await write(prefs)).toMatchObject({ color: 'blue', icon: 'star', budgetCents: 40000, favoriteStores: favorites.stores });
+    expect(await write({ ...favorites, stores: [] })).toMatchObject({
+      color: 'blue', icon: 'star', budgetCents: 40000, favoriteStores: [],
+    });
     const { lists } = await write({ action: 'createList', name: 'Markt' });
     await owner('POST', shopping, { action: 'createList', name: ' Boodschappen ' }, 400);
     const listId = lists[0].id;

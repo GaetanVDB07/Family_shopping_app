@@ -17,6 +17,7 @@ const item: GroceryItem = {
 };
 
 const shopping: ShoppingData = {
+  favoriteStores: [],
   color: "teal", icon: "home", lists: [], budgetCents: 20_000,
   purchases: [{ name: "Melk", listId: null, priceCents: 220, purchasedAt: new Date().toISOString() }],
   recurring: [{ id: "rule", name: "Peren", listId: null, quantity: null, unit: null,

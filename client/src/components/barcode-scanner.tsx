@@ -103,7 +103,6 @@ function CameraReader({ onRead, onStop }: { onRead: (code: string) => void; onSt
 }
 
 interface BarcodeScannerProps {
-  favorites?: string[];
   online: boolean;
   shopping: ShoppingData;
   items: GroceryItem[];
@@ -113,7 +112,7 @@ interface BarcodeScannerProps {
   onSuccess: () => void;
 }
 
-export function BarcodeScanner({ items, history, listId, shopping, online, favorites, onAdd, onSuccess }: BarcodeScannerProps) {
+export function BarcodeScanner({ items, history, listId, shopping, online, onAdd, onSuccess }: BarcodeScannerProps) {
   const [scanning, setScanning] = useState(false);
   const [code, setCode] = useState("");
   const [name, setName] = useState<string>();
@@ -196,7 +195,7 @@ export function BarcodeScanner({ items, history, listId, shopping, online, favor
           <p className="text-xs text-muted-foreground">We zoeken in openbare bronnen met alleen de barcode. Je locatie en winkelvoorkeuren blijven privé.</p>
         </div>}
         {lookup === "error" && <p role="status" className="text-sm">Zoeken lukt nu niet. Probeer later opnieuw of vul zelf in.</p>}
-        {details && <PublicPrices code={code} result={details} favorites={favorites} />}
+        {details && <PublicPrices code={code} result={details} favorites={shopping.favoriteStores} />}
       </> : <p className="text-sm">Offline. Je kunt zelf een product en prijs invullen.</p>}
       <FamilyPrices prices={prices} shopping={shopping} listId={listId}
         onUse={busy || duplicate ? undefined : cents => setPrice(priceInputValue(cents))} />

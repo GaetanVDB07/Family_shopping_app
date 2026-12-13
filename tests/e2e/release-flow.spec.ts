@@ -146,7 +146,7 @@ test.describe.serial('mobile release flow', () => {
       await page.getByRole('button', { name, exact: true }).click();
     }
     await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
-    await expect(page.getByText('Favorieten opgeslagen.')).toBeVisible();
+    await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveAttribute('aria-pressed', 'true');

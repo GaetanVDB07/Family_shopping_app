@@ -2,8 +2,9 @@
 
 ## Upgrade to 1.15.0
 
-Apply the versioned purchase-product migration before deploying the API.
-It adds nullable columns to private purchase and recurring-item records.
+Apply the versioned purchase-product and family favorite store migrations
+before deploying the API. The first adds nullable columns to private
+purchase and recurring-item records.
 Existing purchases that still reference their grocery item inherit its barcode,
 quantity and unit. Detached purchases keep their original totals. The app
 does not guess missing barcodes from similar names.
@@ -18,14 +19,14 @@ product images from images.openfoodfacts.org. Keep the source links visible.
 Camera frames stay on the device. Provider requests exclude family data,
 shopper credentials and list contents.
 
-Each user can select preferred chains under **Instellingen → Mijn winkels**.
-The account stores the selection in Supabase Auth user metadata under
-`favorite_stores`. It only changes the display order within each public
-price section. The preference is independent of family membership and is
-never used for authorization. No postcode or device location is required.
-Shopy shows chain labels and dates for public observations. A reported
-price can vary by branch. Family purchases still belong to their original
-list, even when two users have different favorites.
+Family admins can select preferred chains under **Instellingen → Favoriete
+winkels**. Members can view the selection. The second migration adds
+`favorite_stores` to `shopping_private.shopping_preferences`. Each family
+starts with an empty selection. The app ignores any personal favorites
+from earlier preview builds to avoid sharing a user's private preferences.
+The scanner ranks available results within each section for the active
+family. No postcode or device location is required. Public observations show
+the chain and date. Prices can vary by branch.
 
 Use a named grocery list for each shop. Scan a product, search, enter
 the total for the whole line and check it off. Repeat the scan to verify

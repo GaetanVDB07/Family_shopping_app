@@ -51,5 +51,5 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
       if (match) select(match.id);
     }
   };
-  return { shopping, listId, select, act, revoked, error: query.isError, retry: query.refetch };
+  return { shopping, listId, select, act, revoked, loading: query.isPending, error: query.isError, retry: query.refetch };
 }

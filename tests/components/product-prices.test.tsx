@@ -5,7 +5,7 @@ import { chainName, favoriteStores } from "@shared/retailers";
 
 afterEach(cleanup);
 
-it("uses the current account's order without changing results shared across shoppers", () => {
+it("uses the active family's favorites without changing public results for other families", () => {
   const stores = ["Lidl", "ALDI", "SPAR"];
   const result = {
     product: null, unavailable: [],

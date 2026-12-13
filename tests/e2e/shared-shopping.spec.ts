@@ -38,6 +38,9 @@ test('shared shopping respects membership, live updates and a cached family swit
     };
     const a = await create('Aardbei');
     const b = await create('Banaan');
+    for (const [family, store] of [[a, 'SPAR'], [b, 'ALDI']] as const) {
+      expect((await owner.api('POST', 'shopping/' + family.id, { action: 'favoriteStores', stores: [store] })).ok()).toBe(true);
+    }
     const shared = { familyId: a.id, name: 'Yoghurt', completed: true, notes: 'Vol' };
     const inserted = await owner.api('POST', 'grocery-items', shared);
     expect(inserted.ok()).toBe(true);
@@ -105,15 +108,28 @@ test('shared shopping respects membership, live updates and a cached family swit
 
     expect((await member.api('POST', 'families/join', { code: b.code })).ok()).toBe(true);
     await page.reload();
+    await page.route('**/api/product?barcode=3428271160068', route => route.fulfill({ json: {
+      product: null, unavailable: [], observations: [],
+      promotions: ['SPAR', 'ALDI'].map(store => ({ store, cents: 100, until: '2026-12-15', conditions: [] })),
+    } }));
     for (const name of ['Banaan', 'Aardbei', 'Banaan']) {
       await page.getByRole('button', { name: 'Wissel van familie' }).tap();
       await page.getByRole('menuitem', { name }).tap();
       await expect(page.getByRole('heading', { name })).toBeVisible();
+      await page.getByRole('button', { name: 'Scan', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Barcode', { exact: true }).fill('3428271160068');
+      await dialog.getByRole('button', { name: 'Product en prijzen zoeken' }).click();
+      await expect(dialog.getByText(/^(SPAR|ALDI)/).first()).toHaveText(
+        name === 'Banaan' ? /ALDI.*Favoriet/ : /SPAR.*Favoriet/);
+      await dialog.getByRole('button', { name: 'Sluiten' }).click();
     }
     await page.getByRole('button', { name: 'Menu openen' }).tap();
     await page.getByRole('menuitem', { name: 'Instellingen' }).tap();
     await expect(page).toHaveURL(new RegExp('/settings/' + b.id + '$'));
     await expect(page.getByRole('banner').getByText('Banaan')).toBeVisible();
+    await expect(page.getByText('ALDI', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveCount(0);
 
     const membership = await member.client.from('family_members').select('id').eq('family_id', a.id).single();
     if (membership.error) throw membership.error;

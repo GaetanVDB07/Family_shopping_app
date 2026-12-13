@@ -56,6 +56,7 @@ export async function updatePurchases(tx: Database, familyId: string, ids: numbe
 async function readShopping(db: Database, familyId: string, userId: string) {
   const { rows } = await db.execute<ShoppingData & Record<string, unknown>>(sql`
     SELECT coalesce(p.color, 'teal') AS color, coalesce(p.icon, 'home') AS icon, p.budget_cents AS "budgetCents",
+      coalesce(p.favorite_stores, '{}'::text[]) AS "favoriteStores",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
         FROM shopping_private.shopping_lists WHERE family_id = m.family_id), '[]') AS lists,
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'listId', list_id, 'quantity', quantity,
@@ -80,6 +81,9 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
 
   const input = parseRequestBody(shoppingActionSchema, req.body);
   const data = await withGroceryWrite(user.id, familyId, async (tx: Transaction, membership) => {
+    if ((input.action === 'preferences' || input.action === 'favoriteStores') && membership.role !== 'admin') {
+      throw new HttpError(403, 'Alleen beheerders kunnen gezinsvoorkeuren aanpassen');
+    }
     switch (input.action) {
       case 'createList': {
         const created = await tx.execute(sql`
@@ -89,8 +93,14 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         if (!created.rowCount) throw new HttpError(409, 'Er bestaat al een lijst met deze naam');
         break;
       }
+      case 'favoriteStores':
+        await tx.execute(sql`
+          INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, favorite_stores)
+          VALUES (${familyId}, 'teal', 'home', ${sql.param(input.stores)}::text[])
+          ON CONFLICT (family_id) DO UPDATE SET favorite_stores = excluded.favorite_stores
+        `);
+        break;
       case 'preferences':
-        if (membership.role !== 'admin') throw new HttpError(403, 'Alleen beheerders kunnen gezinsvoorkeuren aanpassen');
         await tx.execute(sql`
           INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, budget_cents)
           VALUES (${familyId}, ${input.color}, ${input.icon}, ${input.budgetCents})

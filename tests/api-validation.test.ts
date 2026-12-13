@@ -24,8 +24,12 @@ describe("API request schemas", () => {
   });
 
   it("validates the action-specific fields for family shopping settings", () => {
+    expect(shoppingActionSchema.parse({ action: "favoriteStores", stores: [] })).toMatchObject({ stores: [] });
     expect(shoppingActionSchema.parse({ action: "createList", name: " Markt " })).toEqual({ action: "createList", name: "Markt" });
     for (const invalid of [
+      { action: "favoriteStores", stores: ["ALDI", "ALDI"] },
+      { action: "favoriteStores", stores: ["SPAR Gent"] },
+      { action: "favoriteStores", stores: ["SPAR"], familyId: "other" },
       { action: "createList", name: "   " }, { action: "createList", name: "x".repeat(61) },
       { action: "preferences", color: "red", icon: "leaf", budgetCents: -1 },
       { action: "subscribe", itemId: -1 }, { action: "added", id: "abc" },
