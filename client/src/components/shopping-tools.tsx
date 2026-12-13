@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { CalendarDays, Lightbulb, Plus, ScanBarcode, Wallet, X } from "lucide-react";
+import { CalendarDays, Lightbulb, Plus, ScanBarcode, Store, Wallet, X } from "lucide-react";
+import { SparTools } from "./spar-tools";
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import type { ShoppingData, ShoppingAction } from "@shared/shopping";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,7 @@ import { formatEuro } from "@/lib/euro";
 import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/shopping-insights";
 import { BarcodeScanner } from "./barcode-scanner";
 
-interface ShoppingToolsProps {
+export interface ShoppingToolsProps {
   items: GroceryItem[];
   history: GroceryItem[];
   listId: string | null;
@@ -165,6 +166,7 @@ const tools = [
   { title: "Suggesties", label: "Tips", Icon: Lightbulb, description: "Gebaseerd op eerdere aankopen en je wekelijkse keuzes." },
   { title: "Barcode scannen", label: "Scan", Icon: ScanBarcode, description: "Scan of typ een barcode. Camerabeelden blijven op je toestel." },
   { title: "Budget", label: "Budget", Icon: Wallet, description: "Prijzen gelden voor de volledige hoeveelheid per product." },
+  { title: "SPAR Colruyt Group", label: "SPAR", Icon: Store, description: "Zoek in de folder of deel een winkelprijs met je familie." },
 ];
 
 export function ShoppingTools(props: ShoppingToolsProps) {
@@ -172,11 +174,11 @@ export function ShoppingTools(props: ShoppingToolsProps) {
   const due = props.shopping.recurring.some(entry =>
     entry.listId === props.listId && isDue(entry.lastAddedAt) &&
     !props.items.some(item => !item.completed && itemKey(item.name) === itemKey(entry.name)));
-  return <div role="group" aria-label="Boodschaphulp" className="grid min-w-0 grid-cols-3 gap-1 rounded-xl bg-muted/60 p-1">
+  return <div role="group" aria-label="Boodschaphulp" className="grid min-w-0 grid-cols-4 gap-1 rounded-xl bg-muted/60 p-1">
     {tools.map(({ title, label, Icon, description }) =>
       <Dialog key={label} open={active === label} onOpenChange={open => setActive(open ? label : undefined)}>
         <DialogTrigger asChild>
-          <Button variant="ghost" className="min-w-0 gap-1 px-1 text-xs sm:gap-2 sm:text-sm">
+          <Button variant="ghost" className="min-w-0 gap-1 px-1 text-xs max-[360px]:flex-col sm:gap-2 sm:text-sm">
             <Icon aria-hidden />{label}
             {label === "Tips" && due && <span className="size-2 rounded-full bg-primary"><span className="sr-only">Wekelijkse suggesties beschikbaar</span></span>}
           </Button>
@@ -189,6 +191,7 @@ export function ShoppingTools(props: ShoppingToolsProps) {
           {label === "Tips" && <Tips {...props} />}
           {label === "Scan" && <BarcodeScanner {...props} onSuccess={() => setActive(undefined)} />}
           {label === "Budget" && <Budget {...props} />}
+          {label === "SPAR" && active === label && <SparTools key={props.shopping.sparStore} {...props} />}
         </DialogContent>
       </Dialog>)}
   </div>;

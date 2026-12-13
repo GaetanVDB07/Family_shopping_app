@@ -3,6 +3,7 @@ import { recordClientError } from '../server/client-errors.js';
 import { authenticateUser } from '../server/api/auth.js';
 import { handleShopping } from '../server/api/shopping.js';
 import { handleProductLookup } from '../server/api/product-lookup.js';
+import { handleSpar } from '../server/api/spar.js';
 import {
   HttpError, applyCorsHeaders, bodyFamilyId, getRequestId, instrumentApiResponse, requireItemId,
   safeErrorCode, type ApiRequest, type ApiResponse,
@@ -65,6 +66,7 @@ const routes: Route[] = [
   ['DELETE', /^\/user\/account$/, handleDeleteAccount],
   ['GET', /^\/bootstrap$/, handleBootstrap],
   ['GET', /^\/product$/, handleProductLookup],
+  ['GET', /^\/spar\/(stores|promotions)$/, handleSpar],
   ['GET', /^\/shopping\/([^/]+)$/, handleShopping],
   ['POST', /^\/shopping\/([^/]+)$/, handleShopping],
   ['POST', /^\/families$/, handleCreateFamily],

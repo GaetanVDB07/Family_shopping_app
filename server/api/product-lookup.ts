@@ -8,9 +8,9 @@ const label = (value: unknown) => typeof value === "string" ? value.trim().repla
 const day = z.iso.date();
 const money = z.number().positive().max(9999.99).transform(value => Math.round(value * 100)).pipe(z.number().positive());
 
-async function read(url: string, allowMissingProduct = false) {
+export async function read(url: string, allowMissingProduct = false) {
   const response = await fetch(url, {
-    headers: { "User-Agent": "Shopy/1.15 (https://github.com/GaetanVDB07/Family_shopping_app)", Accept: "application/json" },
+    headers: { "User-Agent": "Shopy/1.16 (https://github.com/GaetanVDB07/Family_shopping_app)", Accept: "application/json" },
     redirect: "error", signal: AbortSignal.timeout(4000),
   });
   if (allowMissingProduct && response.status === 404) return { status: 0 };
@@ -31,7 +31,7 @@ async function product(code: string): Promise<ProductLookup["product"]> {
     image: /^https:\/\/images\.openfoodfacts\.org\/images\/products\/[\w./-]+\.jpg$/.test(image) ? image : null };
 }
 
-const dealSchema = z.object({
+export const dealSchema = z.object({
   ean: z.string(), retailer: z.string().trim().min(1).max(60), currency: z.literal("EUR"), price: money,
   is_promotional: z.literal(true), promotion_status: z.literal("active"), valid_from: day, valid_until: day,
   multi_buy_quantity: z.number().int().positive().nullish(), multi_buy_price: money.nullish(),
@@ -40,6 +40,23 @@ const dealSchema = z.object({
   max_per_customer: z.number().nullish(), valid_until_estimated: z.boolean().nullish(),
 });
 
+export function formatDeal(d: Omit<z.output<typeof dealSchema>, "ean">) {
+  const conditions: string[] = [];
+  if (d.multi_buy_quantity && d.multi_buy_price) conditions.push("voor " + d.multi_buy_quantity + " stuks");
+  else if (d.multi_buy_quantity) conditions.push("per stuk vanaf " + d.multi_buy_quantity + " stuks");
+  else if (d.promotion_type === "one_plus_one") conditions.push("1 + 1");
+  else if (d.promotion_type === "multi_buy" || d.multi_buy_price) conditions.push("bij meerdere stuks");
+  if (d.loyalty_benefit === "card_credit") conditions.push("spaartegoed op de kaart");
+  if (d.loyalty_program || d.loyalty_price != null || d.loyalty_benefit)
+    conditions.push(label(d.loyalty_program) || "klantenkaart");
+  if (d.in_store_only) conditions.push("alleen in de winkel");
+  if (d.online_only) conditions.push("alleen online");
+  if (d.max_per_customer) conditions.push("max. " + d.max_per_customer + " per klant");
+  if (d.valid_until_estimated) conditions.push("einddatum geschat");
+  return { store: chainName(d.retailer) ?? "Andere winkel", until: d.valid_until,
+    cents: d.multi_buy_quantity && d.multi_buy_price ? d.multi_buy_price : d.price, conditions };
+}
+
 async function promotions(code: string, today: string): Promise<ProductLookup["promotions"]> {
   const data = z.object({ results: z.array(z.unknown()) })
     .parse(await read("https://www.prijsprofeet.be/api/v1/search?q=" + code));
@@ -47,20 +64,7 @@ async function promotions(code: string, today: string): Promise<ProductLookup["p
   for (const row of data.results) {
     const d = dealSchema.safeParse(row).data;
     if (!d || !sameBarcode(d.ean, code) || d.valid_from > today || d.valid_until < today) continue;
-    const conditions: string[] = [];
-    if (d.multi_buy_quantity && d.multi_buy_price) conditions.push("voor " + d.multi_buy_quantity + " stuks");
-    else if (d.multi_buy_quantity) conditions.push("per stuk vanaf " + d.multi_buy_quantity + " stuks");
-    else if (d.promotion_type === "one_plus_one") conditions.push("1 + 1");
-    else if (d.promotion_type === "multi_buy" || d.multi_buy_price) conditions.push("bij meerdere stuks");
-    if (d.loyalty_benefit === "card_credit") conditions.push("spaartegoed op de kaart");
-    if (d.loyalty_program || d.loyalty_price != null || d.loyalty_benefit)
-      conditions.push(label(d.loyalty_program) || "klantenkaart");
-    if (d.in_store_only) conditions.push("alleen in de winkel");
-    if (d.online_only) conditions.push("alleen online");
-    if (d.max_per_customer) conditions.push("max. " + d.max_per_customer + " per klant");
-    if (d.valid_until_estimated) conditions.push("einddatum geschat");
-    const deal = { store: chainName(d.retailer) ?? "Andere winkel", until: d.valid_until,
-      cents: d.multi_buy_quantity && d.multi_buy_price ? d.multi_buy_price : d.price, conditions };
+    const deal = formatDeal(d);
     deals.set(JSON.stringify(deal), deal);
   }
   return [...deals.values()];

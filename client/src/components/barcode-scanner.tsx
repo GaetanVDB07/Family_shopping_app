@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, Plus, Search } from "lucide-react";
-import { barcodePattern, sameBarcode, type ProductLookup } from "@shared/product";
+import { barcodePattern, brusselsDate, sameBarcode, type ProductLookup } from "@shared/product";
 import type { ShoppingData } from "@shared/shopping";
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { parsePriceCents, priceInputValue } from "@/lib/euro";
+import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
+import { recentPrice, sparName, sparReference } from "@shared/spar";
 import { familyPrices, itemKey } from "@/lib/shopping-insights";
 import { apiRequest } from "@/lib/queryClient";
 import { FamilyPrices, productName, PublicPrices } from "./product-prices";
@@ -34,7 +35,7 @@ async function nativeDetector() {
   }
 }
 
-function CameraReader({ onRead, onStop }: { onRead: (code: string) => void; onStop: () => void }) {
+export function CameraReader({ onRead, onStop }: { onRead: (code: string) => void; onStop: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
@@ -127,15 +128,24 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
   const recent = prices.find(p => p.latest.listId === listId)?.latest;
   const match = valid ? items.find(sameCode) ??
     history.find(item => (item.listId ?? null) === listId && sameCode(item)) : undefined;
-  const localName = match?.name ?? recent?.name ?? history.find(sameCode)?.name ?? prices[0]?.latest.name;
+  const branch = shopping.sparStore;
+  const storePrices = valid && branch ? (shopping.sparPrices ?? []).filter(p =>
+    p.store === branch && sameBarcode(p.barcode, code)) : [];
+  const spar = branch && storePrices.length ? sparReference(storePrices, branch, code) : undefined;
+  const previous = storePrices.find(p => p.id !== spar?.id);
+  const localName = match?.name ?? recent?.name ?? spar?.name ?? previous?.name ?? history.find(sameCode)?.name ?? prices[0]?.latest.name;
   const details = typeof lookup === "object" ? lookup : undefined;
   const product = name ?? localName ?? productName(details?.product ?? null);
   const line = recent ?? match;
+  const singlePack = !line?.unit && (!line?.quantity || line.quantity === "1");
+  const recentTotal = recent && recentPrice(brusselsDate(new Date(recent.purchasedAt)));
   const amount = price ?? "";
   const priceCents = parsePriceCents(amount);
   const duplicate = valid && items.some(item => !item.completed &&
     (item.barcode ? sameCode(item) : itemKey(product) === itemKey(item.name)));
   const ready = valid && !!product.trim() && !duplicate && !busy && priceCents !== undefined;
+  const familyHistory = <FamilyPrices prices={prices} shopping={shopping} listId={listId}
+    onUse={busy || duplicate || !recentTotal || (spar && singlePack) ? undefined : cents => setPrice(priceInputValue(cents))} />;
 
   const stopScanning = useCallback(() => setScanning(false), []);
   const changeCode = useCallback((value: string) => {
@@ -187,6 +197,13 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
     {valid && <>
       {(localName || duplicate) && <p role="status" className="text-sm">{duplicate ? "Dit product staat al op je lijst."
         : "Herkend uit je boodschappen."}</p>}
+      {spar && <section className="grid gap-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-sm">
+        <h3 className="font-semibold">Richtprijs · {sparName(spar.store)}</h3>
+        <p>{formatEuro(spar.cents)} per verpakking · {spar.source === "receipt" ? "Kasticket" : "Rekprijs"} van {spar.day.split("-").reverse().join("/")}</p>
+        {singlePack && !duplicate && <Button type="button" variant="outline" disabled={busy}
+          onClick={() => setPrice(priceInputValue(spar.cents))}>SPAR-prijs overnemen</Button>}
+      </section>}
+      {recentTotal && familyHistory}
       {online ? <>
         {(!details || details.unavailable.length > 0) && <div className="grid gap-1">
           <Button type="button" variant="outline" disabled={busy || lookup === "loading"} onClick={() => void search()}>
@@ -197,8 +214,14 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
         {lookup === "error" && <p role="status" className="text-sm">Zoeken lukt nu niet. Probeer later opnieuw of vul zelf in.</p>}
         {details && <PublicPrices code={code} result={details} favorites={shopping.favoriteStores} />}
       </> : <p className="text-sm">Offline. Je kunt zelf een product en prijs invullen.</p>}
-      <FamilyPrices prices={prices} shopping={shopping} listId={listId}
-        onUse={busy || duplicate ? undefined : cents => setPrice(priceInputValue(cents))} />
+      {!recentTotal && familyHistory}
+      {previous && <details className="text-sm text-muted-foreground">
+        <summary className="cursor-pointer">Prijsgeschiedenis · {sparName(previous.store)}</summary>
+        {storePrices.filter(p => p.id !== spar?.id).slice(0, 5).map(p => <p key={p.id} className="mt-1">
+          {p.day.split("-").reverse().join("/")} · {formatEuro(p.cents)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
+          {p.discounted && " · Korting"}
+        </p>)}
+      </details>}
       <label className="grid gap-1 text-sm font-medium">
         Productnaam
         <Input disabled={busy} required maxLength={200} value={product} onChange={event => setName(event.target.value)} />

@@ -142,15 +142,55 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Instellingen' }).click();
     await expect(page.getByRole('heading', { name: 'Instellingen' })).toBeVisible();
+    await page.route('**/api/spar/stores', route => route.fulfill({ json: ['spar-aalter'] }));
+    await page.route('**/api/spar/promotions', route => route.fulfill({ json: [
+      { name: 'Koffie', store: 'SPAR', brand: '', size: '250 g', cents: 399, until: '2099-12-31', conditions: [] },
+    ] }));
     for (const name of ['SPAR', 'ALDI']) {
       await page.getByRole('button', { name, exact: true }).click();
     }
+    await page.getByLabel(/gezinswinkel/).selectOption('spar-aalter');
     await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
     await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'Lidl', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByLabel(/gezinswinkel/)).toHaveValue('spar-aalter');
+    await page.getByRole('button', { name: 'Terug naar boodschappenlijst' }).click();
+    await page.getByRole('button', { name: 'SPAR', exact: true }).click();
+    await page.getByLabel('Zoek in de SPAR-folder').fill('koffie');
+    await expect(page.getByText('Koffie 250 g')).toBeVisible();
+    await page.getByRole('button', { name: 'Invoeren' }).click();
+    const photo = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 800; canvas.height = 180;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = 'black'; ctx.font = '44px Arial';
+      ctx.fillText('Melk  1,59', 60, 70);
+      ctx.fillText('Totaal  1,59', 60, 140);
+      return canvas.toDataURL().split(',')[1];
+    });
+    await page.getByLabel(/Ticketfoto/).setInputFiles({
+      name: 'ticket.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64'),
+    });
+    await page.getByRole('button', { name: /Melk.*1,59/ }).click({ timeout: 20000 });
+    await expect(page.getByLabel(/Prijs voor één/)).toHaveValue('1,59');
+    await page.getByLabel('Aankoopdatum').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }));
+    await page.getByLabel('Barcode (optioneel)').fill('3428271160068');
+    await page.getByRole('button', { name: 'Prijs bevestigen' }).click();
+    await expect(page.getByText(/bewaard. Kies eventueel/)).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
+    await scan.click();
+    await page.getByLabel('Barcode', { exact: true }).fill('3428271160068');
+    await expect(page.getByText(/Richtprijs · SPAR Aalter/)).toBeVisible();
+    await expect(page.getByLabel(/Totaalprijs/)).toHaveValue('');
+    await page.getByRole('button', { name: 'SPAR-prijs overnemen' }).click();
+    await expect(page.getByLabel(/Totaalprijs/)).toHaveValue('1,59');
+    await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
+    await page.getByRole('button', { name: 'Menu openen' }).click();
+    await page.getByRole('menuitem', { name: 'Instellingen' }).click();
     await page.getByRole('button', { name: 'Uitloggen' }).click();
     await expect(page.getByRole('button', { name: 'Inloggen' })).toBeVisible();
     expect(await page.evaluate(() => Object.keys(localStorage)
