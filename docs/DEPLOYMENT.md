@@ -18,6 +18,15 @@ product images from images.openfoodfacts.org. Keep the source links visible.
 Camera frames stay on the device. Provider requests exclude family data,
 shopper credentials and list contents.
 
+Each user can select preferred chains under **Instellingen → Mijn winkels**.
+The account stores the selection in Supabase Auth user metadata under
+`favorite_stores`. It only changes the display order within each public
+price section. The preference is independent of family membership and is
+never used for authorization. No postcode or device location is required.
+Shopy shows chain labels and dates for public observations. A reported
+price can vary by branch. Family purchases still belong to their original
+list, even when two users have different favorites.
+
 Use a named grocery list for each shop. Scan a product, search, enter
 the total for the whole line and check it off. Repeat the scan to verify
 the saved total for that list. Check the same barcode on a second list

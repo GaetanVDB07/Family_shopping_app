@@ -35,7 +35,8 @@ describe("free product lookup", () => {
       valid_from: "2026-12-13", valid_until: "2026-12-13", is_promotional: true, promotion_status: "active",
       multi_buy_quantity: 2, multi_buy_price: 2.95, loyalty_program: "Kaart" };
     const obs = { product_code: code, type: "PRODUCT", date: "2026-12-12", price: 2.05, currency: "EUR",
-      location_id: 1, price_is_discounted: false, location: { osm_address_country_code: "BE", osm_name: "Markt" } };
+      location_id: 1, price_is_discounted: false, location: { osm_address_country_code: "BE",
+        osm_name: "SPAR Centrum Gent", osm_address_city: "Gent", osm_brand: "SPAR" } };
     const fetch = vi.fn(async (url: string, _init: RequestInit) => {
       if (url.includes("prijsprofeet")) return Response.json({ results: [
         promo, promo, { ...promo, retailer: "expired", valid_until: "2026-12-12" }, { ...promo, ean: "12345678", retailer: "other" },
@@ -43,6 +44,8 @@ describe("free product lookup", () => {
       ] });
       if (url.includes("prices.")) return Response.json({ items: [obs, { ...obs, date: "2026-02-01", price: 1 },
         { ...obs, location_id: 2, location: { osm_address_country_code: "FR", osm_name: "Test" } },
+        { ...obs, location_id: 5, date: "2026-12-10", location: { osm_address_country_code: "BE", osm_name: "SPAR Antwerpen" } },
+        { ...obs, location_id: 6, date: "2026-12-11", location: { osm_address_country_code: "BE", osm_name: "ALDI Leuven" } },
         { ...obs, product_code: "12345678", location_id: 3 }, { ...obs, duplicate_of: 1, location_id: 4 }] });
       return Response.json({ status: 1, product: { code, product_name_nl: "Melk", product_name: "Lait",
         image_front_small_url: "https://example.com/image.jpg" } });
@@ -54,9 +57,10 @@ describe("free product lookup", () => {
     expect(JSON.stringify(fetch.mock.calls)).not.toContain("private");
     expect(result).toMatchObject({
       product: { name: "Melk", image: null }, unavailable: [],
-      observations: [{ store: "Markt", cents: 205, date: "2026-12-12" }],
+      observations: [{ store: "SPAR", cents: 205, date: "2026-12-12" }, { store: "ALDI", date: "2026-12-11" }],
       promotions: [{ store: "Bio-Planet", cents: 295, conditions: ["voor 2 stuks", "Kaart"] }],
     });
+    expect(JSON.stringify(result)).not.toMatch(/Gent|Antwerpen|Leuven/);
     vi.setSystemTime(new Date("2026-12-13T23:01:00Z"));
     expect(await lookup(code)).toMatchObject({ promotions: [] });
   });

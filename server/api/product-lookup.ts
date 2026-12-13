@@ -1,15 +1,12 @@
 import { z } from "zod";
 import { barcodePattern, brusselsDate, sameBarcode, type ProductLookup } from "../../shared/product.js";
+import { chainName } from "../../shared/retailers.js";
 import { authenticateUser } from "./auth.js";
 import { HttpError, type ApiRequest, type ApiResponse } from "./http.js";
 
 const label = (value: unknown) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 100) : "";
 const day = z.iso.date();
 const money = z.number().positive().max(9999.99).transform(value => Math.round(value * 100)).pipe(z.number().positive());
-const storeNames = new Map(Object.entries({
-  bioplanet: "Bio-Planet", spar_be: "Spar", ah_be: "Albert Heijn", intermarche: "Intermarché",
-  colruyt: "Colruyt", delhaize: "Delhaize", okay: "Okay", carrefour: "Carrefour",
-}));
 
 async function read(url: string, allowMissingProduct = false) {
   const response = await fetch(url, {
@@ -62,35 +59,33 @@ async function promotions(code: string, today: string): Promise<ProductLookup["p
     if (d.online_only) conditions.push("alleen online");
     if (d.max_per_customer) conditions.push("max. " + d.max_per_customer + " per klant");
     if (d.valid_until_estimated) conditions.push("einddatum geschat");
-    const deal = { store: storeNames.get(d.retailer) ?? d.retailer, until: d.valid_until,
+    const deal = { store: chainName(d.retailer) ?? "Andere winkel", until: d.valid_until,
       cents: d.multi_buy_quantity && d.multi_buy_price ? d.multi_buy_price : d.price, conditions };
     deals.set(JSON.stringify(deal), deal);
   }
-  return [...deals.values()].slice(0, 8);
+  return [...deals.values()];
 }
 
 const observationSchema = z.object({
   type: z.literal("PRODUCT"), product_code: z.string(), date: day, currency: z.literal("EUR"),
   price: money, price_is_discounted: z.boolean(), duplicate_of: z.null().optional(),
-  location_id: z.number(), location: z.object({ osm_address_country_code: z.literal("BE"),
-    osm_name: z.string().nullish(), osm_brand: z.string().nullish(), osm_address_city: z.string().nullish() }),
+  location: z.object({ osm_address_country_code: z.literal("BE"),
+    osm_name: z.string().nullish(), osm_brand: z.string().nullish() }),
 });
 
 async function observations(code: string, today: string): Promise<ProductLookup["observations"]> {
   const data = z.object({ items: z.array(z.unknown()) }).parse(await read(
     "https://prices.openfoodfacts.org/api/v1/prices?product_code=" + code +
     "&location__osm_address_country_code=BE&order_by=-date&size=20"));
-  const locations = new Map<number, ProductLookup["observations"][number]>();
+  const latest = new Map<string, ProductLookup["observations"][number]>();
   for (const row of data.items) {
     const p = observationSchema.safeParse(row).data;
-    if (!p || !sameBarcode(p.product_code, code) || p.date > today ||
-        (locations.get(p.location_id)?.date ?? "") >= p.date) continue;
-    const name = label(p.location.osm_name) || label(p.location.osm_brand);
-    if (!name) continue;
-    const store = [name, label(p.location.osm_address_city)].filter(Boolean).join(" · ");
-    locations.set(p.location_id, { store, cents: p.price, date: p.date, discounted: p.price_is_discounted });
+    if (!p || !sameBarcode(p.product_code, code) || p.date > today) continue;
+    const store = chainName(p.location.osm_brand) ?? chainName(p.location.osm_name) ?? "Andere winkel";
+    if ((latest.get(store)?.date ?? "") >= p.date) continue;
+    latest.set(store, { store, cents: p.price, date: p.date, discounted: p.price_is_discounted });
   }
-  return [...locations.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  return [...latest.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
 
 async function lookup(code: string, today: string): Promise<ProductLookup> {

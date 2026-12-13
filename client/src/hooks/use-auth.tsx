@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useMemo, useCallback, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
+import type { Retailer } from '@shared/retailers';
 import supabase from '@/lib/supabase';
 import { setAuthTokenGetter } from '@/lib/queryClient';
 import { clearFamilySnapshot } from '@/lib/family-snapshot';
@@ -15,6 +16,7 @@ interface AuthContextType {
   signOut: () => Promise<any>;
   resetPasswordForEmail: (email: string) => Promise<any>;
   updatePassword: (password: string) => Promise<any>;
+  saveFavoriteStores: (stores: Retailer[]) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -116,6 +118,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { data, error };
   }, []);
 
+  const saveFavoriteStores = useCallback(async (stores: Retailer[]) => {
+    const { error } = await supabase.auth.updateUser({ data: { favorite_stores: stores } });
+    if (error) throw error;
+  }, []);
+
   const value = useMemo(
     () => ({
       user,
@@ -127,8 +134,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOut,
       resetPasswordForEmail,
       updatePassword,
+      saveFavoriteStores,
     }),
-    [user, session, loading, isPasswordRecovery, signUp, signIn, signOut, resetPasswordForEmail, updatePassword],
+    [user, session, loading, isPasswordRecovery, signUp, signIn, signOut, resetPasswordForEmail, updatePassword, saveFavoriteStores],
   );
 
   return (

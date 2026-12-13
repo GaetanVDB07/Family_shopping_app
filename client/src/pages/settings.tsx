@@ -10,6 +10,7 @@ import {
   Monitor,
   Moon,
   Settings,
+  Store,
   Sun,
   Trash2,
   UserX,
@@ -23,6 +24,7 @@ import { readLists } from "@/lib/shopping-lists";
 import { purgeAllOfflineData, purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
 import { toastApiError } from "@/lib/api-error";
 import { useAuth } from "@/hooks/use-auth";
+import { favoriteStores, retailers, type Retailer } from "@shared/retailers";
 import { useCurrentFamily } from "@/hooks/use-current-family";
 import { useFamilyStatus, userFamiliesQueryKey } from "@/hooks/use-family-status";
 import { useGroceryItems } from "@/hooks/use-grocery-items";
@@ -56,6 +58,57 @@ const THEME_OPTIONS = [
   { value: "dark", label: "Donker", icon: Moon },
   { value: "system", label: "Systeem", icon: Monitor },
 ] as const;
+
+function FavoriteStores() {
+  const { user, saveFavoriteStores } = useAuth();
+  const saved = favoriteStores(user?.user_metadata?.favorite_stores);
+  const [draft, setDraft] = useState<Retailer[]>();
+  const selected = draft ?? saved;
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const changed = retailers.some(store => saved.includes(store) !== selected.includes(store));
+
+  async function save() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await saveFavoriteStores(selected);
+      setDraft(undefined);
+      setMessage("Favorieten opgeslagen.");
+    } catch {
+      setMessage("Opslaan mislukt. Controleer je verbinding en probeer opnieuw.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Card>
+    <CardHeader className="p-4 pb-3">
+      <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 text-base">
+        <Store className="family-ink h-5 w-5" />Mijn winkels
+      </CardTitle>
+      <CardDescription>Bij het scannen zie je jouw favorieten eerst als er prijzen beschikbaar zijn.
+        Deze keuze geldt alleen voor jouw account, in al je families.</CardDescription>
+    </CardHeader>
+    <CardContent className="grid gap-3 p-4 pt-0">
+      <div role="group" aria-label="Favoriete winkels" className="flex flex-wrap gap-2">
+        {retailers.map(store => {
+          const active = selected.includes(store);
+          return <Button key={store} type="button" aria-pressed={active} disabled={busy}
+            className="rounded-full px-3" variant={active ? "default" : "outline"}
+            onClick={() => {
+              setMessage("");
+              setDraft(active ? selected.filter(value => value !== store) : [...selected, store]);
+            }}>{store}</Button>;
+        })}
+      </div>
+      {message && <p role="status" className="text-sm">{message}</p>}
+      {(changed || busy) && <Button disabled={busy} onClick={() => void save()}>
+        {busy ? "Opslaan…" : "Favorieten opslaan"}
+      </Button>}
+    </CardContent>
+  </Card>;
+}
 
 export function SettingsPage() {
   const [, setLocation] = useLocation();
@@ -221,6 +274,8 @@ export function SettingsPage() {
             </div>
           </CardContent>
         </Card>
+
+        {user && <FavoriteStores key={user.id} />}
 
         <Card>
           <CardHeader className="p-4 pb-3">

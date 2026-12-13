@@ -45,8 +45,15 @@ export function productName(p: ProductLookup["product"]) {
     p.size && !lower.includes(p.size.toLocaleLowerCase("nl-BE")) && p.size].filter(Boolean).join(" ").slice(0, 200);
 }
 
-export function PublicPrices({ result, code }: { result: ProductLookup; code: string }) {
+export function PublicPrices({ result, code, favorites = [] }: {
+  result: ProductLookup; code: string; favorites?: string[];
+}) {
   const { product, promotions, observations, unavailable } = result;
+  const first = (a: { store: string }, b: { store: string }) =>
+    Number(favorites.includes(b.store)) - Number(favorites.includes(a.store));
+  const storeLabel = (store: string) => <span>{store}
+    {favorites.includes(store) && <span className="ml-1 text-xs text-muted-foreground">· Favoriet</span>}
+  </span>;
   return <div className="grid min-w-0 gap-3 text-sm [overflow-wrap:anywhere]" aria-live="polite">
     {product && <div className="flex items-center gap-3 rounded-xl bg-muted p-3">
       {product.image && <img className="size-14 rounded-lg bg-white object-contain" src={product.image}
@@ -58,21 +65,22 @@ export function PublicPrices({ result, code }: { result: ProductLookup; code: st
       </div>
     </div>}
     {promotions.length > 0 && <section className="grid gap-2 rounded-xl border border-primary/30 bg-primary/5 p-3">
-      <h3 className="font-semibold">Promoties via <a href="https://www.prijsprofeet.be" target="_blank"
-        rel="noreferrer" className="underline">PrijsProfeet</a></h3>
-      {promotions.map((promo, index) => <div key={index}>
-        <p className="flex justify-between gap-2"><span>{promo.store}</span><strong>{formatEuro(promo.cents)}</strong></p>
+      <h3 className="font-semibold">Lopende promoties</h3>
+      {[...promotions].sort(first).map((promo, index) => <div key={index}>
+        <p className="flex justify-between gap-2">{storeLabel(promo.store)}<strong>{formatEuro(promo.cents)}</strong></p>
         <p className="text-xs">{[...promo.conditions, "t/m " + date(promo.until)].join(" · ")}</p>
       </div>)}
-      <p className="text-xs text-muted-foreground">Controleer de actievoorwaarden in je winkel.</p>
+      <p className="text-xs text-muted-foreground">Promoties via <a href="https://www.prijsprofeet.be" target="_blank"
+        rel="noreferrer" className="underline">PrijsProfeet</a>. Controleer de voorwaarden in je winkel.</p>
     </section>}
     {observations.length > 0 && <section className="grid gap-2 rounded-xl border p-3">
-      <h3 className="font-semibold">Eerder gemeld via <a className="underline" target="_blank" rel="noreferrer"
-        href={"https://prices.openfoodfacts.org/products/" + code}>Open Prices</a></h3>
-      {observations.map((observation, index) => <div key={index}>
-        <p className="flex justify-between gap-2"><span>{observation.store}</span><strong>{formatEuro(observation.cents)}</strong></p>
+      <h3 className="font-semibold">Eerder gemelde prijzen</h3>
+      {[...observations].sort(first).map(observation => <div key={observation.store}>
+        <p className="flex justify-between gap-2">{storeLabel(observation.store)}<strong>{formatEuro(observation.cents)}</strong></p>
         <p className="text-xs text-muted-foreground">{date(observation.date)}{observation.discounted && " · met korting"}</p>
       </div>)}
+      <p className="text-xs text-muted-foreground">Laatste meldingen via <a className="underline" target="_blank" rel="noreferrer"
+        href={"https://prices.openfoodfacts.org/products/" + code}>Open Prices</a>. Prijzen kunnen per winkel verschillen.</p>
     </section>}
     {!product && !unavailable.includes("Open Food Facts") && <p>Geen productnaam gevonden. Vul de naam zelf in.</p>}
     {!promotions.length && !observations.length && unavailable.length === 0 &&

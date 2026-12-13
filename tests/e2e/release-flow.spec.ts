@@ -142,6 +142,15 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Instellingen' }).click();
     await expect(page.getByRole('heading', { name: 'Instellingen' })).toBeVisible();
+    for (const name of ['SPAR', 'ALDI']) {
+      await page.getByRole('button', { name, exact: true }).click();
+    }
+    await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
+    await expect(page.getByText('Favorieten opgeslagen.')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Lidl', exact: true })).toHaveAttribute('aria-pressed', 'false');
     await page.getByRole('button', { name: 'Uitloggen' }).click();
     await expect(page.getByRole('button', { name: 'Inloggen' })).toBeVisible();
     expect(await page.evaluate(() => Object.keys(localStorage)

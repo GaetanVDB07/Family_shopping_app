@@ -18,6 +18,7 @@ import { ShoppingModeControls, useShoppingMode } from "@/components/shopping-mod
 import { useShopping } from "@/hooks/use-shopping";
 import { usePresence } from "@/hooks/use-presence";
 import { categoryFor } from "@/lib/shopping-insights";
+import { favoriteStores } from "@shared/retailers";
 const ShoppingTools = lazy(() => import("@/components/shopping-tools"));
 const SortableGroceryList = lazy(() =>
   import("@/components/sortable-grocery-list").then((module) => ({
@@ -818,6 +819,7 @@ export default function GroceryList() {
         {!mode.shoppingMode && <div onClickCapture={() => setToolsUsed(true)}>
           <Suspense fallback={<Skeleton className="h-12 w-full rounded-xl" />}>
             <ShoppingTools key={listId ?? "default"} items={items} history={historyItems} listId={listId} shopping={shopping}
+              favorites={favoriteStores(user?.user_metadata?.favorite_stores)}
               onAdd={input => handleAddItem(input.name, "Familie", {
                 quantity: input.quantity ?? undefined, unit: input.unit ?? undefined, notes: input.notes ?? undefined,
                 priceCents: input.priceCents, barcode: input.barcode,

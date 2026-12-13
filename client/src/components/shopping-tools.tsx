@@ -11,6 +11,7 @@ import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/s
 import { BarcodeScanner } from "./barcode-scanner";
 
 interface ShoppingToolsProps {
+  favorites?: string[];
   items: GroceryItem[];
   history: GroceryItem[];
   listId: string | null;
