@@ -57,6 +57,13 @@ async function readShopping(db: Database, familyId: string, userId: string) {
   const { rows } = await db.execute<ShoppingData & Record<string, unknown>>(sql`
     SELECT coalesce(p.color, 'teal') AS color, coalesce(p.icon, 'home') AS icon, p.budget_cents AS "budgetCents",
       coalesce(p.favorite_stores, '{}'::text[]) AS "favoriteStores",
+      p.spar_store AS "sparStore",
+      coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
+        'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
+        ORDER BY observed_on DESC, created_at DESC)
+        FROM (SELECT * FROM shopping_private.spar_prices
+          WHERE family_id = m.family_id AND store = p.spar_store
+          ORDER BY observed_on DESC, created_at DESC LIMIT 300) recent), '[]') AS "sparPrices",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
         FROM shopping_private.shopping_lists WHERE family_id = m.family_id), '[]') AS lists,
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'listId', list_id, 'quantity', quantity,
@@ -95,10 +102,28 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
       }
       case 'favoriteStores':
         await tx.execute(sql`
-          INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, favorite_stores)
-          VALUES (${familyId}, 'teal', 'home', ${sql.param(input.stores)}::text[])
-          ON CONFLICT (family_id) DO UPDATE SET favorite_stores = excluded.favorite_stores
+          INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, favorite_stores, spar_store)
+          VALUES (${familyId}, 'teal', 'home', ${sql.param(input.stores)}::text[], ${input.sparStore ?? null})
+          ON CONFLICT (family_id) DO UPDATE SET favorite_stores = excluded.favorite_stores,
+            spar_store = ${input.stores.includes("SPAR") && input.sparStore === undefined
+              ? sql`shopping_preferences.spar_store` : sql`excluded.spar_store`}
         `);
+        break;
+      case 'recordSparPrice': {
+        const current = await tx.execute(sql`
+          SELECT 1 FROM shopping_private.shopping_preferences
+          WHERE family_id = ${familyId} AND spar_store = ${input.store} FOR SHARE
+        `);
+        if (!current.rowCount) throw new HttpError(409, 'Controleer de gekozen SPAR-winkel.');
+        await tx.execute(sql`
+          INSERT INTO shopping_private.spar_prices(family_id, store, name, barcode, cents, observed_on, source, discounted)
+          VALUES (${familyId}, ${input.store}, ${input.name}, ${input.barcode}, ${input.cents},
+            ${input.day}, ${input.source}, ${input.discounted}) ON CONFLICT DO NOTHING
+        `);
+        break;
+      }
+      case 'removeSparPrice':
+        await tx.execute(sql`DELETE FROM shopping_private.spar_prices WHERE family_id = ${familyId} AND id = ${input.id}`);
         break;
       case 'preferences':
         await tx.execute(sql`

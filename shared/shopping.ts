@@ -1,4 +1,5 @@
 import type { Retailer } from "./retailers.js";
+import type { SparPrice } from "./spar.js";
 
 export const colors = ["teal", "blue", "violet", "rose", "amber"] as const;
 export const icons = ["home", "basket", "heart", "leaf", "star"] as const;
@@ -11,6 +12,8 @@ export interface ShoppingPreferences {
 }
 export interface ShoppingData extends ShoppingPreferences {
   favoriteStores: Retailer[];
+  sparStore?: string | null;
+  sparPrices?: SparPrice[];
   lists: { id: string; name: string }[];
   recurring: { id: string; name: string; listId: string | null; quantity: string | null;
     unit: string | null; barcode?: string | null; priceCents: number | null; lastAddedAt: string | null }[];
@@ -18,7 +21,9 @@ export interface ShoppingData extends ShoppingPreferences {
     barcode?: string | null; quantity?: string | null; unit?: string | null }[];
 }
 export type ShoppingAction =
-  | { action: "favoriteStores"; stores: Retailer[] }
+  | { action: "favoriteStores"; stores: Retailer[]; sparStore?: string | null }
+  | ({ action: "recordSparPrice" } & Omit<SparPrice, "id">)
+  | { action: "removeSparPrice"; id: string }
   | { action: "createList"; name: string }
   | ({ action: "preferences" } & ShoppingPreferences)
   | { action: "subscribe"; itemId: number }

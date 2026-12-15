@@ -4,6 +4,7 @@ import type { GroceryItem } from "@shared/schema";
 import type { ShoppingData } from "@shared/shopping";
 import { ShoppingTools } from "@/components/shopping-tools";
 import { formatEuro } from "@/lib/euro";
+import { brusselsDate } from "@shared/product";
 
 vi.mock("@/lib/barcode-decoder", () => ({
   decodeBarcodes: vi.fn(),
@@ -46,6 +47,36 @@ afterEach(() => {
 });
 
 describe("shopping tools", () => {
+  it("keeps a ticket for one pack separate from a previous total for two litres", () => {
+    const store = "spar-aalter";
+    render(<ShoppingTools items={[]} history={[item]} listId={null} onAdd={vi.fn()} onAction={vi.fn()} online
+      shopping={{ ...shopping, sparStore: store, sparPrices: [
+        { id: "p", store, name: "Melk", source: "receipt", cents: 109, day: brusselsDate(),
+          barcode: item.barcode ?? null, discounted: false },
+      ] }} />);
+    click("Scan");
+    change("Barcode", item.barcode!);
+    expect(screen.getByText(/Richtprijs · SPAR Aalter/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "SPAR-prijs overnemen" })).toBeNull();
+    expect(screen.getByLabelText(/Totaalprijs/)).toHaveValue("");
+  });
+
+  it("keeps old and discounted amounts in history without suggesting them", () => {
+    const store = "spar-aalter";
+    render(<ShoppingTools items={[]} history={[]} listId={null} onAdd={vi.fn()} onAction={vi.fn()} online
+      shopping={{ ...shopping, sparStore: store, purchases: [
+        { ...shopping.purchases[0], purchasedAt: "2020-01-01", barcode: item.barcode },
+      ], sparPrices: [
+        { id: "p", store, name: "Melk", source: "receipt", cents: 109, day: brusselsDate(),
+          barcode: item.barcode ?? null, discounted: true },
+      ] }} />);
+    click("Scan");
+    change("Barcode", item.barcode!);
+    expect(screen.getByText(/Prijsgeschiedenis · SPAR Aalter/)).toBeVisible();
+    expect(screen.queryByText(/Richtprijs/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Neem .* over/ })).toBeNull();
+  });
+
   it("looks up only on request, preserves typed names, and never saves an advertised price automatically", async () => {
     const fetch = vi.fn(async () => Response.json({
       product: { name: "Melk", brand: "Lactel", size: "50 cl", image: null },

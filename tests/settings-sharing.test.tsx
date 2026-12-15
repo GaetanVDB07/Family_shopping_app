@@ -22,7 +22,7 @@ vi.mock("@/hooks/use-grocery-items", () => ({
     hasData: true,
   }),
 }));
-vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}), useMutation: () => ({}) }));
+vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({}), useQueryClient: () => ({}), useMutation: () => ({}) }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "light" }) }));
 vi.mock("wouter", () => ({ useLocation: () => ["/settings/home", vi.fn()], useParams: () => ({}) }));
 

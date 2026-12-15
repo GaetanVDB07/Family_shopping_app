@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { sparName } from "@shared/spar";
 import { useTheme } from "next-themes";
 import { useLocation, useParams } from "wouter";
 import {
@@ -67,15 +68,24 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
   const saved = favoriteStores(shopping.favoriteStores);
   const [draft, setDraft] = useState<Retailer[]>();
   const selected = draft ?? saved;
+  const [branch, setBranch] = useState<string>();
+  const spar = selected.includes("SPAR") ? branch ?? shopping.sparStore ?? "" : "";
+  const directory = useQuery<string[]>({
+    queryKey: ["/api/spar/stores"], enabled: admin && online && selected.includes("SPAR"),
+    queryFn: async () => (await apiRequest("GET", "/api/spar/stores")).json(),
+    staleTime: 3600000, retry: false,
+  });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const changed = retailers.some(store => saved.includes(store) !== selected.includes(store));
+  const changed = spar !== (shopping.sparStore ?? "") ||
+    retailers.some(store => saved.includes(store) !== selected.includes(store));
 
   async function save() {
     setBusy(true);
     setMessage("");
     try {
-      await act({ action: "favoriteStores", stores: selected });
+      await act({ action: "favoriteStores", stores: selected, sparStore: spar || null });
+      setBranch(undefined);
       setDraft(undefined);
       setMessage("Favorieten opgeslagen voor de hele familie.");
     } catch (reason) {
@@ -102,6 +112,7 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
         : loading ? <p role="status" className="text-sm">Winkels laden…</p>
         : !admin ? <>
           <p className="text-sm font-medium">{saved.length ? saved.join(" · ") : "Nog geen favoriete winkels gekozen."}</p>
+          {spar && <p className="text-sm">{sparName(spar)}</p>}
           <p className="text-sm text-muted-foreground">De familiebeheerder kan de winkels wijzigen.</p>
         </> : <>
       <div role="group" aria-label="Favoriete winkels" className="flex flex-wrap gap-2">
@@ -115,6 +126,19 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
             }}>{store}</Button>;
         })}
       </div>
+      {selected.includes("SPAR") && <div className="grid min-w-0 gap-2 text-sm">
+        <label htmlFor="spar-store" className="font-medium">SPAR Colruyt Group · gezinswinkel</label>
+        <select id="spar-store" value={spar} disabled={busy || directory.isPending}
+          className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base"
+          onChange={event => { setBranch(event.target.value); setMessage(""); }}>
+          <option value="">{directory.isPending ? "Winkels laden…" : "Geen vestiging gekozen"}</option>
+          {spar && !directory.data?.includes(spar) && <option value={spar}>{sparName(spar)}</option>}
+          {directory.data?.map(store => <option key={store} value={store}>{sparName(store)}</option>)}
+        </select>
+        {directory.isError && <Button variant="outline" onClick={() => void directory.refetch()}>Winkelgids opnieuw laden</Button>}
+        <p className="text-muted-foreground">Kastickets en rekprijzen blijven per winkel bewaard. De folder is algemeen.</p>
+        <a href="https://www.mijnspar.be/winkels" target="_blank" rel="noreferrer" className="underline">Bekijk de officiële winkelgids</a>
+      </div>}
       {message && <p role="status" className="text-sm">{message}</p>}
       {(changed || busy) && <Button disabled={busy} onClick={() => void save()}>
         {busy ? "Opslaan…" : "Favorieten opslaan"}
