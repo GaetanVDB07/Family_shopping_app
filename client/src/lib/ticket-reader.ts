@@ -17,7 +17,9 @@ function rows(page: Page): TicketRow[] {
   }
   return grouped.map(row => {
     row.sort((a, b) => a.bbox.x0 - b.bbox.x0);
-    const amounts = row.filter(w => /\d[.,]\d/.test(w.text));
+    // The decimal separator and cents are sometimes separate words.
+    const amounts = row.filter((w, index) => /\d[.,]\d/.test(w.text) ||
+      (index >= row.length - 4 && /\d/.test(w.text)));
     return {
       text: row.map(w => w.text).join(" "),
       confidence: Math.min(row.reduce((n, w) => n + w.confidence, 0) / row.length,
@@ -26,17 +28,47 @@ function rows(page: Page): TicketRow[] {
   });
 }
 
-function score(ticket: Ticket) {
-  const sum = ticket.lines.reduce((n, l) => n + l.cents, 0);
-  return ticket.lines.reduce((n, l) => n + (l.warning ? 1 : 3), 0) +
-    Number(!!ticket.day) + Number(!!ticket.chain) + (sum === ticket.total ? 8 : 0);
+export function parseOcrRows(input: TicketRow[]): Ticket {
+  // The card reader can print its own "Totaal" below the grocery receipt.
+  // A split payment is only part of the purchase. Never use the slip as a
+  // fallback when a faint or missing checkout total couldn't be read.
+  const slip = input.findIndex(row =>
+    /^\s*(?:klantticket\b|ticket client\b|(?:poi|terminal|merchant|kaartserienummer|autorisatiecode)\s*[:#])/i.test(row.text));
+  const receipt = slip > 0 && input.slice(0, slip).some(row => /\d[.,]\d{2}\b/.test(row.text))
+    ? input.slice(0, slip) : input;
+  return parseTicket(receipt);
+}
+
+function balanced(ticket: Ticket) {
+  return !ticket.truncated && ticket.lines.length > 0 &&
+    ticket.lines.reduce((sum, line) => sum + line.cents * (line.quantity ?? 1), 0) === ticket.total;
+}
+
+export function needsSecondRead(ticket: Ticket) {
+  return !balanced(ticket) || !ticket.day || !ticket.chain || ticket.lines.some(line => line.warning);
+}
+
+export function betterRead(first: Ticket, next: Ticket): Ticket {
+  // A longer list with phantom products must never beat a reconciled total.
+  const score = (ticket: Ticket) => ticket.lines.reduce((n, line) => n + (line.warning ? 1 : 3), 0) +
+    Number(!!ticket.day) + Number(!!ticket.chain) + Number(!!ticket.total);
+  const rank = (ticket: Ticket) => !ticket.lines.length ? 0 : !balanced(ticket) ? 1 :
+    needsSecondRead(ticket) ? 2 : 3;
+  const best = (rank(next) - rank(first) || score(next) - score(first)) > 0 ? next : first;
+  const disagree = (first.total && next.total && first.total !== next.total) ||
+    (first.chain && next.chain && first.chain !== next.chain) ||
+    (first.day && next.day && first.day !== next.day);
+  return {
+    ...best, hasDiscount: first.hasDiscount || next.hasDiscount,
+    ...((disagree || first.conflictingReads || next.conflictingReads) && { conflictingReads: true }),
+  };
 }
 
 export async function readTicket(file: File, turn: number, signal: AbortSignal, status: (text: string) => void) {
   let worker: Worker | undefined;
-  const stop = () => { void worker?.terminate(); worker = undefined; };
-  signal.addEventListener("abort", stop, { once: true });
+  let cancel: () => void = () => {};
   try {
+    signal.throwIfAborted();
     status("Foto rechtzetten en belichting verbeteren…");
     const prepare = await ticketImage(file, turn);
     signal.throwIfAborted();
@@ -50,32 +82,40 @@ export async function readTicket(file: File, turn: number, signal: AbortSignal, 
       errorHandler: () => { /* Display a local retry option on failure. */ },
     });
     signal.throwIfAborted();
+    // Terminating a busy OCR worker alone leaves its pending promises unresolved.
+    const aborted = new Promise<never>((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
     const recognise = async (original: boolean, flip: boolean) => {
       signal.throwIfAborted();
       const image = prepare(original, flip);
       try {
-        const { data } = await worker!.recognize(image, {}, { blocks: true, text: true });
-        return parseTicket(rows(data));
+        const { data } = await Promise.race([worker!.recognize(image, {}, { blocks: true, text: true }), aborted]);
+        return parseOcrRows(rows(data));
       } finally {
         image.width = image.height = 1;
       }
     };
     status("Producten en prijzen lezen…");
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
-    let best = await recognise(false, false);
-    const sum = best.lines.reduce((n, line) => n + line.cents, 0);
-    if (!best.lines.length || best.lines.some(l => l.warning) || (best.total && sum !== best.total) || !best.day) {
+    await Promise.race([worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK }), aborted]);
+    let best: Ticket = await recognise(false, false);
+    if (needsSecondRead(best)) {
       status("Nogmaals lezen met een andere belichting…");
-      const alternate = await recognise(true, false);
-      if (score(alternate) > score(best)) best = alternate;
+      // When the block layout lost prices, let OCR locate the columns
+      // independently. rows() joins them again using their vertical position.
+      if (best.lines.length && !balanced(best)) {
+        await Promise.race([worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT }), aborted]);
+      }
+      best = betterRead(best, await recognise(true, false));
     }
     if (!best.lines.length && !best.day) {
       status("De andere leesrichting proberen…");
-      best = await recognise(false, true);
+      best = betterRead(best, await recognise(false, true));
     }
     return best;
   } finally {
-    signal.removeEventListener("abort", stop);
-    stop();
+    signal.removeEventListener("abort", cancel);
+    void worker?.terminate();
   }
 }

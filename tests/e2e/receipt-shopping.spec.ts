@@ -37,7 +37,7 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await page.route('**/receipt-scan', route => {
       count++;
       return route.fulfill({ json: { day, chain: 'SPAR', total: 145, truncated: false, hasDiscount: false,
-        lines: [{ name: 'Melk', cents: 145, quantity: 1 }] } });
+        lines: [{ name: count === 3 ? 'MELK 1L' : 'Melk', cents: 145, quantity: 1 }] } });
     });
     await page.goto('/');
     await page.getByLabel('Email').fill(credentials.email);
@@ -78,6 +78,23 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await suggestion.tap();
     await expect(button('Melk afvinken')).toBeVisible();
     expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(1);
+    // A changed OCR label can't book a second purchase automatically.
+    const another = page.waitForEvent('filechooser');
+    await button('Kasticket toevoegen').tap();
+    await (await another).setFiles({ name: 'second.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });
+    await button('Met OpenAI Terra scannen').tap();
+    await button('Kasticket bewaren').tap();
+    await expect(page.getByRole('heading', { name: 'Mogelijk dubbel kasticket' })).toBeVisible();
+    await button('Dit is een andere aankoop').tap();
+    await expect(page.getByLabel('Product 1')).toHaveValue('MELK 1L');
+    expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(1);
+    await button('Als aparte aankoop bewaren').tap();
+    await button('Klaar').tap();
+    expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(2);
+    await expect(button('Melk afvinken')).toBeVisible();
+    await button('Menu openen').tap();
+    await page.getByRole('menuitem', { name: 'Budget' }).tap();
+    await expect(page.getByText('Deze maand met het gezin').locator('..')).toContainText('2,90');
   } finally {
     await admin.from('families').delete().eq('created_by', uid);
     await admin.auth.admin.deleteUser(uid);

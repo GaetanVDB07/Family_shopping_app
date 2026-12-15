@@ -31,9 +31,16 @@ export const shoppingActionSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({ ...observation, action: z.literal("recordReceipt"), listId,
     totalCents: z.int().positive().max(99_999_999).optional(),
+    confirmedReceiptCount: z.int().positive().optional(),
     lines: z.array(storePriceLine.extend({
       quantity: z.int().min(1).max(999).optional(), matchId: z.int().positive().max(2147483647).nullish(),
-    })).min(1).max(100) }),
+      expectedItem: z.strictObject({
+        name: z.string().min(1).max(200), quantity: z.string().max(20).nullable(),
+        unit: z.string().max(20).nullable(), barcode: z.string().regex(barcodePattern).nullable(),
+      }).optional(),
+      skipMatch: z.boolean().optional(),
+    }).refine(line => (!line.expectedItem || !!line.matchId) && !(line.skipMatch && line.matchId))).min(1).max(100),
+  }).refine(input => !input.confirmedReceiptCount || !!input.totalCents),
   z.strictObject({ action: z.literal("removeStorePrice"), id: z.uuid() }),
   z.strictObject({ action: z.literal("createList"), name: z.string().trim().min(1).max(60)
     .refine(name => name.toLowerCase() !== "boodschappen", "De standaardlijst heet al Boodschappen") }),

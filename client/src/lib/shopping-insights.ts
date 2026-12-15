@@ -1,6 +1,7 @@
 import type { GroceryItem } from "@shared/schema";
 import type { ShoppingData } from "@shared/shopping";
 import { brusselsDate, sameBarcode } from "@shared/product";
+import { recentPrice } from "@shared/store-prices";
 
 type Purchases = ShoppingData["purchases"];
 
@@ -63,12 +64,18 @@ export function suggestions(items: GroceryItem[], history: GroceryItem[], purcha
   return Array.from(byName.values()).sort((a, b) => b.frequency - a.frequency || b.time - a.time);
 }
 
+// No amount, "1" and "1 stuk" are one piece. Packs stay separate from pieces.
+function amountKey({ quantity, unit }: { quantity?: string | null; unit?: string | null }) {
+  const measure = itemKey(unit ?? "").replace(/^(?:stuks?|st\.?)$/, "");
+  return [itemKey(quantity ?? "").replace(",", ".") || (measure ? "" : "1"), measure];
+}
+
 // Prices describe the whole line. A different amount, list or barcode is a
 // different comparison even when two products share the same display name.
 function priceKey(item: Pick<Purchases[number], "name" | "barcode" | "quantity" | "unit"> & { listId?: string | null }) {
   return JSON.stringify([item.listId ?? null,
     item.barcode ? "code/" + item.barcode.padStart(14, "0") : "name/" + itemKey(item.name),
-    itemKey(item.quantity ?? ""), itemKey(item.unit ?? "")]);
+    ...amountKey(item)]);
 }
 
 export function familyPrices(purchases: Purchases, barcode: string) {
@@ -87,7 +94,8 @@ export function familyPrices(purchases: Purchases, barcode: string) {
 
 export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = new Date(),
   receipts: ShoppingData["receipts"] = [], estimate?: (item: GroceryItem) => number | undefined) {
-  const [year, monthNumber] = brusselsDate(now).split("-").map(Number);
+  const today = brusselsDate(now);
+  const [year, monthNumber] = today.split("-").map(Number);
   const months = [-2, -1, 0].map(offset => ({
     date: new Date(year, monthNumber - 1 + offset, 1),
     cents: 0,
@@ -100,7 +108,10 @@ export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = 
   const prices = new Map<string, { cents: number; at: number }>();
   for (const purchase of purchases) {
     const date = new Date(purchase.purchasedAt);
-    addSpending(brusselsDate(date), purchase.priceCents);
+    const day = brusselsDate(date);
+    addSpending(day, purchase.priceCents);
+    // Keep spending in its calendar month even when it is too old for an estimate.
+    if (!recentPrice(day, today)) continue;
     const key = priceKey(purchase);
     if ((prices.get(key)?.at ?? 0) < date.getTime()) {
       prices.set(key, { cents: purchase.priceCents, at: date.getTime() });

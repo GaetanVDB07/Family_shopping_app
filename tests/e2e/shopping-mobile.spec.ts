@@ -33,6 +33,8 @@ test("store lists, weekly reminders, scan entry, budget and offline recovery", a
     await page.getByLabel(/Maandbudget/).fill("250");
     await button("Voorkeuren opslaan").tap();
     await expect(page.locator('[data-family-color=violet] > header')).toBeVisible();
+    // Let the closing list dialog unmount before interacting with its next instance.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await button("Boodschappen").tap();
     await page.getByLabel("Nieuwe lijst").fill("Markt");
     await button("Lijst aanmaken").tap();

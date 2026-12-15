@@ -1,4 +1,4 @@
-# Winkelprijzen in Shopy 1.20
+# Winkelprijzen in Shopy 1.21
 
 ## Winkels van je familie
 
@@ -20,13 +20,19 @@ Zonder vestiging bewaart de app prijzen per keten. Bij een andere vestiging of e
 
 Open **Menu → Budget** voor de uitgaven per maand en de laatste kastickets. Een gekoppeld product telt via het kasticket mee. Andere afgevinkte producten met een ingevulde prijs blijven apart meetellen. Controleer de koppelingen als de winkel een andere naam gebruikt. Alleen de gekozen lijst komt in aanmerking.
 
-Shopy herkent hetzelfde ticket aan winkel, datum, totaal en de combinatie van productnamen, aantallen en prijzen. De volgorde maakt niet uit. Twee identieke aankopen kunnen daardoor samenvallen. Een anders gelezen productnaam kan een dubbele bon doen lijken op een nieuwe aankoop. Oude prijswaarnemingen uit eerdere versies worden niet achteraf als uitgaven geboekt. Een prijs verwijderen wijzigt het betaalde totaal niet.
+Staat er al een ticket van dezelfde winkel op dezelfde dag met hetzelfde totaal? Shopy toont **Al verwerkt** bij dezelfde producten, aantallen en prijzen, ongeacht de volgorde. Bij afwijkende regels zie je **Mogelijk dubbel kasticket**. Er verandert dan niets aan de lijst, prijzen of uitgaven. Tik op **Klaar** als het om dezelfde aankoop gaat.
 
-De app probeert lokale schaduwen te verminderen, tekst recht te zetten en zo nodig de foto nogmaals uit te lezen. Kies **Foto bekijken** om de bedragen te controleren. Bij een omgekeerde leesrichting kun je **180° draaien** proberen. Bij een afgesneden of erg onscherpe bon helpt een nieuwe foto. Zorg dat ook de rechterrand met de prijzen zichtbaar is.
+Heb je echt twee keer hetzelfde bedrag betaald? Kies **Dit is een andere aankoop**, controleer de gegevens en tik op **Als aparte aankoop bewaren**. Ook als twee gezinsleden dat tegelijk doen, telt die extra aankoop maar één keer mee. Bij een verkeerd gelezen winkel, datum of totaal kan Shopy een dubbel ticket missen.
+
+Als een gezinslid een gekoppeld product wijzigt tijdens het opslaan, vraagt Shopy je de koppelingen opnieuw te controleren. De ingevulde bedragen blijven staan. Oude prijswaarnemingen uit eerdere versies worden niet achteraf als uitgaven geboekt. Een prijs verwijderen wijzigt het betaalde totaal niet.
+
+De app probeert lokale schaduwen te verminderen, tekst recht te zetten en zo nodig de foto nogmaals uit te lezen. Bij het vergelijken van de resultaten telt de prijs per verpakking maal het aantal. Als de lezingen elkaar tegenspreken over de winkel, de datum of het totaal, vraagt Shopy je de gegevens te controleren. Kies **Foto bekijken** om de bedragen te controleren. Bij een omgekeerde leesrichting kun je **180° draaien** proberen. Bij een afgesneden of erg onscherpe bon helpt een nieuwe foto. Zorg dat ook de rechterrand met de prijzen zichtbaar is.
 
 ## Prijzen op de boodschappenlijst
 
 Bij het typen verschijnen bekende producten en wekelijkse suggesties. **Menu → Tips** beheert herinneringen. De lijst toont recente normale prijzen per favoriete winkel wanneer de barcode of productnaam eenduidig overeenkomt. In **Winkelmodus** zie je een schatting met het aantal producten waarvoor nog een prijs ontbreekt. Een ingevulde totaalprijs krijgt voorrang. Voor aantallen in stuks kan Shopy de bekende prijs per verpakking vermenigvuldigen. Een schatting telt niet automatisch als uitgave.
+
+Voor de schatting gebruikt Shopy eerst een ingevulde prijs, dan een gewone winkelprijs en tot slot een eerdere aankoop met dezelfde hoeveelheid op dezelfde lijst. Winkelprijzen en eerdere aankopen tellen hiervoor tot en met 30 dagen mee. Oudere aankopen blijven in de uitgaven staan. Bij twijfel over verschillende barcodes of verpakkingen kan een prijs ontbreken.
 
 Open **Menu → Prijzen** voor het overzicht. Bij meerdere favorieten kies je bovenaan de winkel. Onder **Invoeren** kun je ook één prijs met de hand invoeren. Bij een fout kun je de regel uit het overzicht verwijderen en opnieuw invoeren.
 
@@ -55,7 +61,7 @@ Bij **Op dit toestel lezen** verwerkt Tesseract.js de foto lokaal. Het Nederland
 
 Bij ingeschakelde AI kies je per foto. Schuif de lijn onder het totaal en boven de betaalgegevens. Alles boven de lijn is zichtbaar voor OpenAI. Gebruik de lokale optie als er nog privégegevens zichtbaar zijn. Pas na **Met OpenAI Terra scannen** stuurt de app de uitsnede als nieuwe JPEG zonder de oorspronkelijke fotometadata via de server naar GPT-6.1 Terra. Ook een mislukte scan kan API-tegoed kosten. Shopy bewaart de foto niet. De aanvraag gebruikt `store: false`. OpenAI kan inhoud volgens het [API-gegevensbeleid](https://developers.openai.com/api/docs/guides/your-data) doorgaans tot 30 dagen bewaren voor misbruikcontrole.
 
-Controleer de suggesties, vooral aantallen, gewichten, kortingen en de gekozen vestiging. Het bedrag in het invoerveld is de prijs per verpakking. Shopy bewaart de geselecteerde prijzen en, tenzij je alleen prijzen kiest, het ticketbedrag en de bijbehorende koppelingen.
+Controleer de suggesties, vooral aantallen, gewichten, kortingen en de gekozen vestiging. Het bedrag in het invoerveld is de prijs per verpakking. Bij meerdere verpakkingen vergelijkt Shopy het aantal en de gedrukte stukprijs met het regelbedrag. Bij twijfel blijft de regel uitgevinkt. Bij een betaling met bijvoorbeeld twee maaltijdcheques gebruik je het volledige bedrag bij **Te betalen**. Shopy bewaart de geselecteerde prijzen en, tenzij je alleen prijzen kiest, het ticketbedrag en de bijbehorende koppelingen.
 
 ## Instellingen voor de beheerder
 

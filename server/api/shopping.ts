@@ -78,12 +78,16 @@ async function readShopping(db: Database, familyId: string, userId: string) {
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
         ORDER BY observed_on DESC, created_at DESC)
-        FROM (SELECT DISTINCT ON (store, lower(name), barcode) *
+        FROM (SELECT DISTINCT ON (store, lower(name), barcode) *,
+            min(cents) OVER batch = max(cents) OVER batch AS consistent
           FROM shopping_private.store_prices WHERE family_id = m.family_id AND NOT discounted
             AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
             AND observed_on >= current_date - 31
+          -- Receipt rows inserted together share the transaction timestamp.
+          -- Keep conflicting rows in history, but never pick a price by random UUID.
+          WINDOW batch AS (PARTITION BY store, lower(name), barcode, observed_on, source, created_at)
           ORDER BY store, lower(name), barcode, observed_on DESC, (source = 'receipt') DESC, created_at DESC, id DESC
-        ) hints), '[]') AS "priceHints",
+        ) hints WHERE consistent), '[]') AS "priceHints",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
         ORDER BY observed_on DESC, created_at DESC, id DESC)
@@ -121,7 +125,7 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
     if ((input.action === 'preferences' || input.action === 'favoriteStores') && membership.role !== 'admin') {
       throw new HttpError(403, 'Alleen beheerders kunnen gezinsvoorkeuren aanpassen');
     }
-    let duplicate = false;
+    let conflict: ShoppingData["receiptConflict"];
     switch (input.action) {
       case 'createList': {
         const created = await tx.execute(sql`
@@ -151,10 +155,8 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         // Older clients send price observations without a confirmed receipt total.
         if (input.action === 'recordReceipt' && input.totalCents != null) {
           await assertShoppingList(tx, familyId, input.listId);
-          if (!await recordSpending(tx, familyId, input)) {
-            duplicate = true;
-            break;
-          }
+          conflict = await recordSpending(tx, familyId, input);
+          if (conflict) break;
         }
         const lines = input.action === 'recordReceipt' ? input.lines : [input];
         const source = input.action === 'recordReceipt' ? 'receipt' : input.source;
@@ -200,7 +202,7 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
       }
     }
     const updated = await readShopping(tx, familyId, user.id);
-    return duplicate ? { ...updated, duplicateReceipt: true } : updated;
+    return conflict ? { ...updated, duplicateReceipt: true, receiptConflict: conflict } : updated;
   });
   return respond(data);
 }

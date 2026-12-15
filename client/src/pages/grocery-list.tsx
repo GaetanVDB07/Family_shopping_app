@@ -18,6 +18,7 @@ import { ShoppingModeControls, useShoppingMode } from "@/components/shopping-mod
 import { useShopping } from "@/hooks/use-shopping";
 import { usePresence } from "@/hooks/use-presence";
 import { buildPriceHints, PriceHints } from "@/lib/price-hints";
+import { brusselsDate } from "@shared/product";
 import { formatEuro } from "@/lib/euro";
 import { budgetSummary, categoryFor } from "@/lib/shopping-insights";
 const ShoppingTools = lazy(() => import("@/components/shopping-tools"));
@@ -116,7 +117,8 @@ export default function GroceryList() {
     setActiveTool(tool);
   };
   useEffect(() => setActiveTool(undefined), [familyId, listId]);
-  const hints = useMemo(() => buildPriceHints(shopping), [shopping]);
+  const priceDay = brusselsDate();
+  const hints = useMemo(() => buildPriceHints(shopping, priceDay), [shopping, priceDay]);
   const [toolsUsed, setToolsUsed] = useState(false);
   const { memberNames } = useFamilyMemberNames(isOnline && !readFailed ? familyId : null);
   const { data: historyItems = [] } = useGroceryHistory(familyId, {

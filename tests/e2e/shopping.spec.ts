@@ -181,6 +181,10 @@ test('lists isolate bulk operations and preserve family purchase history', async
       { name: 'Brood', cents: 205, quantity: 1, matchId: bread.id, discounted: true, barcode: null },
     ] };
     await owner('POST', shopping, { ...paid, listId }, 409);
+    // A rename between the photo and checkout must roll back the entire import.
+    const stale = { name: 'Ander brood', unit: null, quantity: null, barcode: null };
+    await owner('POST', shopping, { ...paid, lines: [paid.lines[0], { ...paid.lines[1], expectedItem: stale }] }, 409);
+    expect(await owner('GET', 'grocery-items/' + familyId)).toContainEqual(expect.objectContaining({ id: bread.id, completed: false }));
     expect((await read()).receipts).toHaveLength(0);
     const both = await Promise.all([write(paid), member('POST', shopping, { ...paid, lines: [...paid.lines].reverse() })]);
     expect(both.filter(data => data.duplicateReceipt)).toHaveLength(1);
@@ -195,6 +199,20 @@ test('lists isolate bulk operations and preserve family purchase history', async
       expect.objectContaining({ id: main.id, completed: true, priceCents: 318 }),
     ]));
     expect((await owner('GET', 'shopping/' + other.id)).receipts).toEqual([]);
+    // OCR may spell a label differently or omit a line. No prices or expenses
+    // should change before a second purchase is explicitly confirmed.
+    const changed = { ...paid, lines: [{ name: 'MELK V0L', cents: 501, barcode: null, discounted: false }] };
+    const warning = await write(changed);
+    expect(warning.receiptConflict).toEqual({ count: 1, exact: false });
+    expect(warning.receipts).toEqual(after.receipts);
+    expect(warning.storePrices).toEqual(after.storePrices);
+    const identical = { ...paid, lines: paid.lines.map(line => ({ ...line, matchId: null })) };
+    expect((await write(identical)).receiptConflict).toEqual({ count: 1, exact: true });
+    const another = { ...identical, confirmedReceiptCount: 1 };
+    const confirmed = await Promise.all([write(another), member('POST', shopping, another)]);
+    expect(confirmed.filter(result => result.duplicateReceipt)).toHaveLength(1);
+    expect((await write(another)).receiptConflict).toEqual({ count: 2, exact: true });
+    expect((await read()).receipts).toHaveLength(2);
     const reopen = await member('PATCH', 'grocery-items/' + main.id, { familyId, completed: false });
     expect(reopen.priceCents).toBeNull();
     await member('PATCH', 'grocery-items/' + main.id, { familyId, completed: true });
@@ -205,6 +223,12 @@ test('lists isolate bulk operations and preserve family purchase history', async
     await owner('POST', shopping, { ...old, lines: [{ ...old.lines[0], matchId: fresh.id }] }, 409);
     await write(old);
     expect(await owner('GET', 'grocery-items/' + familyId)).toContainEqual(expect.objectContaining({ id: fresh.id, completed: false }));
+    const tomatoes = { name: 'Tomaten', barcode: null, discounted: false, cents: 165 };
+    const weighed = await write({ ...receipt, day, lines: [tomatoes, { ...tomatoes, cents: 201 }] });
+    expect(weighed.storePrices.filter((row: { name: string }) => row.name === 'Tomaten')).toHaveLength(2);
+    expect(weighed.priceHints).not.toContainEqual(expect.objectContaining({ name: 'Tomaten' }));
+    const corrected = await write({ ...receipt, day, lines: [{ ...tomatoes, cents: 190 }] });
+    expect(corrected.priceHints).toContainEqual(expect.objectContaining({ name: 'Tomaten', cents: 190 }));
   } finally {
     if (users[0]) await admin.from('families').delete().eq('created_by', users[0]);
     await Promise.all(users.map(id => admin.auth.admin.deleteUser(id)));

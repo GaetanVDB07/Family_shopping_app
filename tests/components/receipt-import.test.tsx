@@ -4,6 +4,7 @@ import { ReceiptImport } from "@/components/receipt-import";
 import { readTicket } from "@/lib/ticket-reader";
 import { apiRequest } from "@/lib/queryClient";
 import { defaultShopping } from "@/lib/shopping-lists";
+import { brusselsDate } from "@shared/product";
 
 vi.mock("@/lib/ticket-reader", () => ({ readTicket: vi.fn() }));
 vi.mock("@/lib/queryClient", () => ({ apiRequest: vi.fn() }));
@@ -137,6 +138,42 @@ it("reconciles an edited quantity but records only the unit price", async () => 
   expect(onAction).toHaveBeenCalledWith(expect.objectContaining({
     lines: [{ name: "Gouda", cents: 315, quantity: 2, matchId: null, barcode: null, discounted: false }],
   }));
+});
+
+it("keeps conflicting reads in review even if the chosen lines add up", async () => {
+  vi.mocked(readTicket).mockResolvedValueOnce({
+    chain: "ALDI", day: brusselsDate(), hasDiscount: false, truncated: false, total: 315,
+    lines: [{ name: "Gouda", cents: 315 }], conflictingReads: true,
+  });
+  const { onAction } = openTicket();
+  const check = await screen.findByRole("checkbox", { name: /Controleer winkel, datum en totaal/ });
+  expect(onAction).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Kasticket bewaren" })).toBeDisabled();
+  fireEvent.click(check);
+  expect(screen.getByRole("button", { name: "Kasticket bewaren" })).toBeEnabled();
+});
+
+it("requires a deliberate separate purchase and keeps its confirmation on a network retry", async () => {
+  vi.mocked(readTicket).mockResolvedValueOnce({
+    chain: "ALDI", day: brusselsDate(), hasDiscount: false, truncated: false, total: 315,
+    lines: [{ name: "Gouda", cents: 315 }],
+  });
+  const { onAction } = openTicket();
+  onAction.mockRejectedValueOnce({ duplicateReceipt: true, receiptConflict: { exact: false, count: 1 } })
+    .mockRejectedValueOnce(new Error("network"));
+  await screen.findByRole("heading", { name: "Mogelijk dubbel kasticket" });
+  expect(onAction).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Dit is een andere aankoop" }));
+  expect(screen.getByLabelText("Product 1")).toHaveValue("Gouda");
+  expect(onAction).toHaveBeenCalledOnce();
+  const save = screen.getByRole("button", { name: "Als aparte aankoop bewaren" });
+  fireEvent.click(save);
+  await screen.findByText(/Opslaan mislukt/);
+  fireEvent.click(save);
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0]).not.toHaveProperty("confirmedReceiptCount");
+  expect(onAction.mock.calls[1][0]).toMatchObject({ confirmedReceiptCount: 1 });
+  expect(onAction.mock.calls[2][0]).toEqual(onAction.mock.calls[1][0]);
 });
 
 it("offers a new photo or manual entry after recognition fails without saving", async () => {
