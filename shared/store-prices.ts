@@ -36,9 +36,19 @@ export function recentPrice(day: string, today = brusselsDate()) {
   return age >= 0 && age <= 30 * 86400000;
 }
 
-// History is newest entry first. For the same observation day prefer a paid price.
+// Paid prices remain useful until the family buys that product again.
+export function usablePrice(price: StorePrice, today: string) {
+  if (price.source !== "receipt" || price.discounted) return recentPrice(price.day, today);
+  const date = Date.parse(price.day);
+  return Number.isFinite(date) && new Date(date).toISOString().slice(0, 10) === price.day && price.day <= today;
+}
+
+// Equal dates within a source preserve the server's newest-entry-first order.
+export function compareStorePrices(a: StorePrice, b: StorePrice) {
+  return Number(b.source === "receipt") - Number(a.source === "receipt") || b.day.localeCompare(a.day);
+}
+
 export function storeReference(prices: StorePrice[], store: string, barcode: string, today = brusselsDate()) {
   return prices.filter(p => p.store === store && sameBarcode(p.barcode, barcode) &&
-    !p.discounted && recentPrice(p.day, today))
-    .sort((a, b) => b.day.localeCompare(a.day) || Number(b.source === "receipt") - Number(a.source === "receipt"))[0];
+    !p.discounted && usablePrice(p, today)).sort(compareStorePrices)[0];
 }

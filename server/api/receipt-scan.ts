@@ -137,7 +137,7 @@ export async function handleReceiptScan(req: ApiRequest, res: ApiResponse, id: s
     if (content.length !== 1 || content[0].type !== "output_text") throw new Error();
     ticket = review(extraction.parse(JSON.parse(content[0].text)));
   } catch {
-    throw new HttpError(502, "AI-scan mislukt. Probeer op dit toestel te lezen.");
+    throw new HttpError(502, "Scannen met Terra is niet gelukt. Probeer het later opnieuw of vul je kasticket zelf in.");
   }
   return res.status(200).json(ticket);
 }

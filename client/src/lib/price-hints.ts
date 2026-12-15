@@ -1,6 +1,6 @@
 import { createContext } from "react";
 import type { ShoppingData } from "@shared/shopping";
-import { familyStores, recentPrice, type StorePrice } from "@shared/store-prices";
+import { compareStorePrices, familyStores, recentPrice, usablePrice, type StorePrice } from "@shared/store-prices";
 import { brusselsDate } from "@shared/product";
 import { knownProduct, packageCount, productKey } from "@shared/receipt-matching";
 import { formatEuro } from "./euro";
@@ -11,8 +11,6 @@ type Item = { name: string; barcode?: string | null; quantity?: string | null; u
 type Price = StorePrice & { printed: string };
 
 const gtin = (barcode: string) => barcode.padStart(14, "0");
-const newest = (a: StorePrice, b: StorePrice) =>
-  b.day.localeCompare(a.day) || Number(b.source === "receipt") - Number(a.source === "receipt");
 
 export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
   const stores = familyStores(data);
@@ -26,7 +24,7 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
   }
   // Aliases are learned from receipts. A shelf price was named by the family itself.
   const observed = (rows: StorePrice[] = []): Price[] => rows
-    .filter(row => recentPrice(row.day, today) && stores.some(s => s.id === row.store))
+    .filter(row => usablePrice(row, today) && stores.some(s => s.id === row.store))
     .map(row => ({ ...row, ...(row.source === "receipt" && knownProduct(row, row.store, data.aliases)),
       printed: productKey(row.name) }));
   // The server leaves promotions out of priceHints. They are no regular price, but
@@ -36,7 +34,7 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
     const key = productKey(name);
     known.set(key, (known.get(key) ?? new Set()).add(gtin(barcode)));
   }
-  for (const price of observed(data.priceHints ?? data.storePrices)) {
+  for (const price of observed(data.priceHints ?? data.storePrices).sort(compareStorePrices)) {
     if (price.discounted) continue;
     add(names, productKey(price.name), price);
     if (price.barcode) add(codes, gtin(price.barcode), price);
@@ -57,13 +55,13 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
   const lookup = (item: Item) => {
     const rows = candidates(item);
     return stores.flatMap(store => {
-      const [match, ...rest] = rows.filter(p => p.store === store.id).sort(newest);
+      const [match, ...rest] = rows.filter(p => p.store === store.id).sort(compareStorePrices);
       // Two receipt names for one product can be different sizes. Without a
       // barcode on both, nothing tells which of their prices applies.
-      if (!match || rest.some(p => !newest(match, p) && p.cents !== match.cents &&
+      if (!match || rest.some(p => !compareStorePrices(match, p) && p.cents !== match.cents &&
         p.printed !== match.printed && !(p.barcode && match.barcode))) return [];
       return [{ ...match, storeName: store.name }];
-    }).sort(newest);
+    }).sort(compareStorePrices);
   };
   return {
     suggest: [...names].filter(([key]) => (known.get(key)?.size ?? 0) <= 1).map(([, rows]) => rows[0]),
@@ -73,7 +71,8 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
       return count && price ? count * price.cents : undefined;
     },
     label(item: Item) {
-      return lookup(item).map(row => row.storeName + " " + formatEuro(row.cents)).join(" · ");
+      return lookup(item).map(row => row.storeName + " " + formatEuro(row.cents) +
+        (recentPrice(row.day, today) ? "" : " (" + row.day.split("-").reverse().join("/") + ")")).join(" · ");
     },
   };
 }

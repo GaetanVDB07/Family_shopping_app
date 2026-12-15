@@ -58,9 +58,23 @@ describe("price hint products", () => {
     expect(index.estimate({ name: "Melk" })).toBe(179);
   });
 
-  it("accepts prices up to 30 days old and rejects older, future and unreadable dates", () => {
-    expect(hints([row({ day: "2026-03-01" })]).estimate(price)).toBe(165);
-    for (const day of ["2026-02-28", "2026-04-01", ""]) expect(hints([row({ day })]).estimate(price)).toBeUndefined();
+  it("preserves old receipt prices for unrelated products, independent of upload order", () => {
+    const bread = row({ day: "2024-01-01", name: "Brood", cents: 245 });
+    const previous = row({ day: bread.day, cents: 130 });
+    const latest = row({ day: "2024-01-08", cents: 172 });
+    const shelf = row({ source: "shelf", cents: 225 });
+    for (const rows of [[latest, previous, bread, shelf], [shelf, bread, previous, latest]]) {
+      const index = hints(rows);
+      expect(index.estimate(price)).toBe(172);
+      expect(index.estimate(bread)).toBe(245);
+      expect(index.label(bread)).toContain("01/01/2024");
+    }
+  });
+
+  it("only expires shelf prices and rejects invalid or future dates", () => {
+    expect(hints([row({ source: "shelf", day: "2026-03-01" })]).estimate(price)).toBe(165);
+    expect(hints([row({ source: "shelf", day: "2026-02-28" })]).estimate(price)).toBeUndefined();
+    for (const day of ["2026-04-01", "2026-02-30", ""]) expect(hints([row({ day })]).estimate(price)).toBeUndefined();
   });
 });
 

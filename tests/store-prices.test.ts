@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { parseTicket, ticketLines } from "@/lib/ticket";
 import { shoppingActionSchema } from "../shared/api-validation";
 import { storeReference, type StorePrice } from "../shared/store-prices";
 import { folderOffers, storeList } from "../server/api/stores";
@@ -30,21 +29,17 @@ describe("SPAR Colruyt Group", () => {
     expect(offers).toEqual([expect.objectContaining({ name: "Koffie", cents: 500, conditions: ["voor 2 stuks"] })]);
   });
 
-  it("prefers recency, then receipts, with an inclusive 30 day cutoff", () => {
-    const first = { ...price, day: "2026-03-01" };
+  it("keeps the newest receipt indefinitely and uses a recent shelf price only as fallback", () => {
+    const first = { ...price, day: "2023-03-01" };
     const shelf = { ...price, source: "shelf" as const, cents: 310 };
     expect(storeReference([first], store, "0" + barcode, today)).toBe(first);
-    expect(storeReference([first, shelf], store, barcode, today)).toBe(shelf);
+    expect(storeReference([first, shelf], store, barcode, today)).toBe(first);
+    expect(storeReference([first, shelf, price], store, barcode, today)).toBe(price);
+    expect(storeReference([shelf], store, barcode, today)).toBe(shelf);
     expect(storeReference([shelf, price], store, barcode, today)).toBe(price);
-    expect(storeReference([{ ...price, discounted: true }, { ...price, day: "2026-02-28" },
+    expect(storeReference([{ ...price, discounted: true }, { ...shelf, day: "2026-02-28" },
       { ...price, day: "2026-04-01" }, { ...price, barcode: null }, { ...price, barcode: "12345678" },
       { ...price, store: "spar-other" }], store, barcode, today)).toBeUndefined();
-  });
-
-  it("extracts suggestions, excluding payments, totals, negative prices and multi-packs", () => {
-    expect(ticketLines("SPAR 25/01/2024\nMelk 1,70 A\nBrood 2.05\nTOTAAL 3,75\nBTW 0,15\nKaart 3,75\nKorting -0,20\n2 x Melk 3,40"))
-      .toEqual({ day: "2024-01-25", lines: [{ name: "Melk", cents: 170 }, { name: "Brood", cents: 205 }] });
-    expect(ticketLines("31/02/2025").day).toBe("");
   });
 
   it("rejects raw uploads, invalid references, future dates and unexpected fields", () => {
@@ -56,25 +51,6 @@ describe("SPAR Colruyt Group", () => {
       expect(shoppingActionSchema.safeParse({ ...action, ...invalid }).success).toBe(false);
     }
     expect(shoppingActionSchema.safeParse({ action: "favoriteStores", stores: ["ALDI"], sparStore: store }).success).toBe(false);
-  });
-
-  it("recognizes store, date and split decimal digits but flags weak readings and weights", () => {
-    const result = parseTicket([
-      { text: "ALDI 31.01.25" }, { text: "Boter  €  2, 45 B" },
-      { text: "Peren 0,340 kg  1,70" }, { text: "Melk 3.10", confidence: 43 },
-      { text: "Korting -0,20" }, { text: "TOTAAL 7,05" }, { text: "Maaltijdcheque 7,05" },
-    ]);
-    expect(result).toMatchObject({
-      chain: "ALDI", day: "2025-01-31", total: 705, hasDiscount: true,
-      lines: [
-        { name: "Boter", cents: 245 },
-        { cents: 170, warning: "Controleer de prijs per stuk" },
-        { cents: 310, warning: "Moeilijk leesbaar" },
-      ],
-    });
-    expect(result.lines[0].warning).toBeUndefined();
-    expect(ticketLines("2 x Melk 3,40\nTotaal 3,40\nVISA Debit 3,40\nAndere regel 1,00").lines)
-      .toEqual([{ name: "2 x Melk", cents: 340, warning: "Controleer de prijs per stuk" }]);
   });
 
   it("accepts only reviewed product fields and a bounded batch", () => {

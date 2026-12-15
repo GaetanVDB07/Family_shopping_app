@@ -82,11 +82,11 @@ async function readShopping(db: Database, familyId: string, userId: string) {
             min(cents) OVER batch = max(cents) OVER batch AS consistent
           FROM shopping_private.store_prices WHERE family_id = m.family_id AND NOT discounted
             AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
-            AND observed_on >= current_date - 31
+            AND (source = 'receipt' OR observed_on >= current_date - 31)
           -- Receipt rows inserted together share the transaction timestamp.
           -- Keep conflicting rows in history, but never pick a price by random UUID.
           WINDOW batch AS (PARTITION BY store, lower(name), barcode, observed_on, source, created_at)
-          ORDER BY store, lower(name), barcode, observed_on DESC, (source = 'receipt') DESC, created_at DESC, id DESC
+          ORDER BY store, lower(name), barcode, (source = 'receipt') DESC, observed_on DESC, created_at DESC, id DESC
         ) hints WHERE consistent), '[]') AS "priceHints",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
@@ -169,7 +169,8 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         break;
       }
       case 'removeStorePrice':
-        await tx.execute(sql`DELETE FROM shopping_private.store_prices WHERE family_id = ${familyId} AND id = ${input.id}`);
+        await tx.execute(sql`DELETE FROM shopping_private.store_prices
+          WHERE family_id = ${familyId} AND id = ${input.id} AND source = 'shelf'`);
         break;
       case 'preferences':
         await tx.execute(sql`

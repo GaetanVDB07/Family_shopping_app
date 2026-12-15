@@ -34,7 +34,12 @@ test('a matched ticket updates the list, budget and next shop without a second c
       await route.fulfill({ response, json: { ...await response.json(), aiReceipts: true } });
     });
     let count = 0;
+    let outage = true;
     await page.route('**/receipt-scan', route => {
+      if (outage) {
+        outage = false;
+        return route.fulfill({ status: 502, json: { message: 'Scan unavailable' } });
+      }
       count++;
       return route.fulfill({ json: { day, chain: 'SPAR', total: 145, truncated: false, hasDiscount: false,
         lines: [{ name: count === 3 ? 'MELK 1L' : 'Melk', cents: 145, quantity: 1 }] } });
@@ -63,6 +68,12 @@ test('a matched ticket updates the list, budget and next shop without a second c
       await expect(button('Met OpenAI Terra scannen')).toBeVisible();
       expect(count).toBe(i);
       await button('Met OpenAI Terra scannen').tap();
+      if (i === 0) {
+        await expect(page.getByRole('alert')).toContainText('Scannen met Terra is niet gelukt');
+        await expect(button('Zelf invullen')).toBeVisible();
+        expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(0);
+        await button('Opnieuw scannen met Terra').tap();
+      }
       await expect(page.getByRole('heading', { name: title })).toBeVisible();
       await button('Klaar').tap();
       await expect(button('Melk afvinken ongedaan maken')).toBeVisible();
@@ -78,7 +89,7 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await suggestion.tap();
     await expect(button('Melk afvinken')).toBeVisible();
     expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(1);
-    // A changed OCR label can't book a second purchase automatically.
+    // A changed product label can't book a second purchase automatically.
     const another = page.waitForEvent('filechooser');
     await button('Kasticket toevoegen').tap();
     await (await another).setFiles({ name: 'second.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });

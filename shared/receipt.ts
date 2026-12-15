@@ -15,7 +15,6 @@ export interface Ticket {
   total?: number;
   hasDiscount: boolean;
   truncated: boolean;
-  conflictingReads?: boolean;
 }
 
 export const maxReceiptBase64 = 3_900_000;

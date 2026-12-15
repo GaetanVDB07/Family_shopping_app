@@ -52,7 +52,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect((await owner('GET', 'shopping/' + other.id)).favoriteStores).toEqual([]);
     const branch = { ...favorites, sparStore: 'spar-aalter' };
     const price = { action: 'recordStorePrice', store: branch.sparStore, name: 'Melk 1l', barcode: '12345678',
-      day: '2025-01-15', cents: 159, source: 'receipt', discounted: false };
+      day: '2025-01-15', cents: 159, source: 'shelf', discounted: false };
     await member('POST', shopping, branch, 403);
     await write(branch);
     await member('POST', shopping, price);
@@ -83,8 +83,9 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect(batch.storePrices).toContainEqual(expect.objectContaining({ name: 'Kaas', source: 'receipt', discounted: true }));
     expect((await owner('GET', 'shopping/' + other.id)).storePrices).toEqual([]);
     for (const line of batch.storePrices) await write({ action: 'removeStorePrice', id: line.id });
+    expect((await read()).storePrices).toEqual(batch.storePrices);
     await member('POST', shopping, { ...price, store: 'ALDI' });
-    expect((await read()).storePrices).toEqual([expect.objectContaining({ store: 'ALDI' })]);
+    expect((await read()).storePrices).toHaveLength(3);
     // A busy store cannot evict other stores. Search and paging also reach older
     // prices at the same store, including a regular price behind many discounts.
     await write({ ...price, name: 'Oude melk' });
@@ -117,7 +118,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect((await write({ action: 'favoriteStores', stores: ['Lidl'] })).storePrices).toEqual([]);
     expect((await history(scope)).prices).toEqual([]);
     expect((await history({ barcode })).prices).toEqual([]);
-    expect((await write(branch)).storePrices).toHaveLength(31);
+    expect((await write(branch)).storePrices).toHaveLength(33);
     await member('POST', shopping, prefs, 403);
     expect(await write(prefs)).toMatchObject({ color: 'blue', icon: 'star', budgetCents: 40000, favoriteStores: favorites.stores });
     expect(await write({ ...favorites, stores: [] })).toMatchObject({
@@ -199,7 +200,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
       expect.objectContaining({ id: main.id, completed: true, priceCents: 318 }),
     ]));
     expect((await owner('GET', 'shopping/' + other.id)).receipts).toEqual([]);
-    // OCR may spell a label differently or omit a line. No prices or expenses
+    // A scan may spell a label differently or omit a line. No prices or expenses
     // should change before a second purchase is explicitly confirmed.
     const changed = { ...paid, lines: [{ name: 'MELK V0L', cents: 501, barcode: null, discounted: false }] };
     const warning = await write(changed);
@@ -229,6 +230,26 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect(weighed.priceHints).not.toContainEqual(expect.objectContaining({ name: 'Tomaten' }));
     const corrected = await write({ ...receipt, day, lines: [{ ...tomatoes, cents: 190 }] });
     expect(corrected.priceHints).toContainEqual(expect.objectContaining({ name: 'Tomaten', cents: 190 }));
+
+    // Two old receipts overlap on just one product. Neither new shelf prices nor
+    // an older receipt imported late should displace the most recent paid prices.
+    const coffee = { name: 'Koffie', barcode: '98765430', cents: 505, discounted: false };
+    const tea = { name: 'Thee', barcode: null, cents: 215, discounted: false };
+    const weekOne = { ...receipt, day: '2024-01-03', lines: [coffee, tea], totalCents: 720 };
+    await write(weekOne);
+    await write({ ...weekOne, day: '2024-01-10', lines: [{ ...coffee, cents: 535 }], totalCents: 535 });
+    await write({ ...weekOne, day: '2023-12-20', lines: [{ ...coffee, cents: 480 }], totalCents: 480 });
+    for (let i = 0; i < 7; i++) await write({ ...price, ...coffee, store: 'ALDI', day, cents: 600 + i });
+    const hints = (await read()).priceHints;
+    expect(hints.filter((row: { name: string }) => row.name === coffee.name)).toEqual([
+      expect.objectContaining({ day: '2024-01-10', source: 'receipt', cents: 535 }),
+    ]);
+    expect(hints).toContainEqual(expect.objectContaining({ ...tea, source: 'receipt', day: weekOne.day }));
+    expect((await history({ barcode: coffee.barcode })).prices).toContainEqual(
+      expect.objectContaining({ day: '2024-01-10', source: 'receipt', cents: 535 }));
+    const allCoffee = (await history({ store: 'ALDI', search: coffee.name })).prices;
+    expect(allCoffee.filter((row: { source: string }) => row.source === 'receipt')
+      .map((row: { cents: number }) => row.cents)).toEqual([535, 505, 480]);
   } finally {
     if (users[0]) await admin.from('families').delete().eq('created_by', users[0]);
     await Promise.all(users.map(id => admin.auth.admin.deleteUser(id)));

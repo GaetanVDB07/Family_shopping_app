@@ -6,7 +6,7 @@ import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
-import { recentPrice, familyStores, storeReference } from "@shared/store-prices";
+import { compareStorePrices, recentPrice, familyStores, storeReference } from "@shared/store-prices";
 import { familyPrices, itemKey } from "@/lib/shopping-insights";
 import { apiRequest } from "@/lib/queryClient";
 import { usePriceHistory } from "@/hooks/use-price-history";
@@ -137,8 +137,7 @@ export function BarcodeScanner({ items, history, listId, shopping, familyId, onl
   const references = stores.flatMap(store => {
     const price = storeReference(storePrices, store.id, code);
     return price ? [{ store, price }] : [];
-  }).sort((a, b) => b.price.day.localeCompare(a.price.day) ||
-    Number(b.price.source === "receipt") - Number(a.price.source === "receipt"));
+  }).sort((a, b) => compareStorePrices(a.price, b.price));
   const previous = storePrices.filter(p => !references.some(r => r.price.id === p.id));
   const localName = match?.name ?? recent?.name ?? references[0]?.price.name ?? previous[0]?.name ??
     history.find(sameCode)?.name ?? prices[0]?.latest.name;

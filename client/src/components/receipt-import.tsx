@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, ImagePlus, Loader2, Plus, RotateCw } from "lucide-react";
+import { Camera, CheckCircle2, ImagePlus, Plus } from "lucide-react";
 import { barcodePattern, brusselsDate, sameBarcode } from "@shared/product";
 import { knownProduct, packageCount, uniqueProduct } from "@shared/receipt-matching";
 import { familyStores } from "@shared/store-prices";
 import type { ShoppingAction, ShoppingData } from "@shared/shopping";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
-import type { Ticket } from "@/lib/ticket";
+import type { Ticket } from "@shared/receipt";
 import type { ShoppingToolsProps } from "./shopping-tools";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -69,7 +69,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
   });
   const reason = total && sum !== total
     ? "Verschil van " + formatEuro(Math.abs(sum - total))
-    : ticket.truncated ? "Onvolledig ticket" : ticket.conflictingReads ? "Controleer winkel, datum en totaal op de foto"
+    : ticket.truncated ? "Onvolledig ticket"
     : !manual && ticket.total == null ? "Geen ticketbedrag herkend" : "";
   const invalidIndex = lines.findIndex(line => line.selected && (
     !line.name.trim() || !validQuantity(line.quantity) || !parsePriceCents(line.amount) ||
@@ -296,69 +296,34 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
 
 export function ReceiptImport(props: Props) {
   const { file, onRetry, onClose } = props;
-  const [localFile, setLocalFile] = useState<File>();
-  const local = !props.familyId || !props.shopping.aiReceipts || localFile === file;
-  const [turn, setTurn] = useState(0);
+  const enabled = !!props.familyId && props.shopping.aiReceipts;
+  const validPhoto = file.size <= 20 * 1024 * 1024 && file.type.startsWith("image/") && file.type !== "image/svg+xml";
   const [preview, setPreview] = useState("");
   const [ticket, setTicket] = useState<Ticket>();
-  const [status, setStatus] = useState("Foto openen…");
-  const [loading, setLoading] = useState(true);
   const [saved, setSaved] = useState<{ message: string; duplicate?: boolean }>();
   const [manual, setManual] = useState(false);
   const content = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
     setTicket(undefined);
     setManual(false);
-    setLoading(true);
-    setPreview("");
     setSaved(undefined);
-    setStatus("Foto openen…");
     content.current?.scrollTo?.(0, 0);
-    if (file.size > 20 * 1024 * 1024 || !file.type.startsWith("image/") || file.type === "image/svg+xml") {
-      setStatus("Kies een foto van maximaal 20 MB.");
-      setLoading(false);
-      return;
-    }
-    const url = URL.createObjectURL(file);
+    const url = validPhoto ? URL.createObjectURL(file) : "";
     setPreview(url);
-    if (!local) {
-      setLoading(false);
-      setStatus("");
-      return () => URL.revokeObjectURL(url);
-    }
-    const timer = setTimeout(() => {
-      controller.abort();
-      setLoading(false);
-      setStatus("Het lezen duurt te lang. Probeer een scherpere foto of vul zelf in.");
-    }, 75000);
-    void import("@/lib/ticket-reader").then(module => {
-      signal.throwIfAborted();
-      return module.readTicket(file, turn, signal, message => { if (!signal.aborted) setStatus(message); });
-    }).then(result => {
-      if (!signal.aborted) {
-        setTicket(result);
-        setStatus(result.lines.length ? "" : "Geen prijzen herkend. Fotografeer de hele bon van bovenaf bij daglicht.");
-      }
-    }).catch(() => {
-      if (!signal.aborted) setStatus("Foto niet leesbaar. Probeer een nieuwe foto of vul zelf in.");
-    }).finally(() => {
-      clearTimeout(timer);
-      if (!signal.aborted) setLoading(false);
-    });
-    return () => { controller.abort(); clearTimeout(timer); URL.revokeObjectURL(url); };
-  }, [file, turn, local]);
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [file, validPhoto]);
 
-  const choose = !local && !!preview && !ticket && !manual;
+  const choose = !ticket && !manual;
+  const unavailable = !validPhoto ? "Kies een foto van maximaal 20 MB." :
+    !enabled ? "Scannen met Terra is niet beschikbaar voor je gezin. Je kunt je kasticket zelf invullen." : "";
 
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent ref={content} className="grid-cols-[minmax(0,1fr)] rounded-2xl" onInteractOutside={event => event.preventDefault()}>
       <DialogHeader className="pr-10 text-left">
         <DialogTitle>{saved?.duplicate ? "Al verwerkt" : saved ? "Opgeslagen" : "Kasticket toevoegen"}</DialogTitle>
         <DialogDescription>{saved ? saved.message : ticket?.lines.length ? "Controleer de herkende gegevens." :
-          local ? "Je foto blijft op dit toestel. Bij een volledige match verwerken we het ticket automatisch." :
+          manual ? "Vul de gegevens van je kasticket in." : unavailable ? "Kasticket handmatig toevoegen" :
           "Bij een volledige match bewaren we het bedrag en vinken we je producten af. Bij twijfel controleer je eerst."}</DialogDescription>
       </DialogHeader>
       {saved ? <>
@@ -366,21 +331,18 @@ export function ReceiptImport(props: Props) {
         <Button onClick={onClose}>Klaar</Button>
         <Button variant="outline" onClick={onRetry}>Volgend kasticket</Button>
       </> : <>
-        {choose && <AiReceipt key={preview} familyId={props.familyId!} preview={preview} online={props.online}
-          onLocal={() => setLocalFile(file)} onManual={() => setManual(true)} onRetry={onRetry}
+        {choose && !unavailable && preview && <AiReceipt key={preview} familyId={props.familyId!} preview={preview} online={props.online}
+          onManual={() => setManual(true)} onRetry={onRetry}
           onRead={result => { setTicket(result); content.current?.scrollTo?.(0, 0); }} />}
         {preview && !choose && <details>
           <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Foto bekijken</summary>
           <img src={preview} alt="Gekozen kasticket" className="mt-2 w-full rounded-lg" />
         </details>}
-        {status && !manual && <p role="status" className="flex items-center gap-2 rounded-xl bg-muted p-3 text-sm">
-          {loading && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden />}{status}
-        </p>}
-        {!loading && !manual && !choose && <div className="flex flex-wrap gap-2">
+        {choose && unavailable && <p role="alert" className="text-sm">{unavailable}</p>}
+        {!manual && (unavailable || ticket) && <div className="flex flex-wrap gap-2">
+          {choose && <Button onClick={() => setManual(true)}>Zelf invullen</Button>}
+          {ticket && enabled && <Button size="sm" variant="outline" onClick={() => setTicket(undefined)}>Uitsnede wijzigen</Button>}
           <Button size="sm" variant="outline" onClick={onRetry}><ImagePlus />Andere foto</Button>
-          {local && preview && <Button size="sm" variant="outline" onClick={() => setTurn(n => n + 1)}><RotateCw />180° draaien</Button>}
-          {!local && preview && <Button size="sm" variant="outline" onClick={() => setTicket(undefined)}>Uitsnede wijzigen</Button>}
-          {!ticket?.lines.length && <Button variant="ghost" size="sm" onClick={() => setManual(true)}>Zelf invullen</Button>}
         </div>}
         {(ticket?.lines.length || manual) ? <Review {...props} manual={manual}
           ticket={manual ? { day: ticket?.day ?? "", chain: ticket?.chain, hasDiscount: false, truncated: false,

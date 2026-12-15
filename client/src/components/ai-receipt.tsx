@@ -34,12 +34,11 @@ type Props = {
   preview: string;
   online: boolean;
   onRead: (ticket: Ticket) => void;
-  onLocal: () => void;
   onRetry: () => void;
   onManual: () => void;
 };
 
-export function AiReceipt({ familyId, preview, online, onRead, onLocal, onRetry, onManual }: Props) {
+export function AiReceipt({ familyId, preview, online, onRead, onRetry, onManual }: Props) {
   const image = useRef<HTMLImageElement>(null);
   const pending = useRef<AbortController>();
   const [cut, setCut] = useState(50);
@@ -50,25 +49,32 @@ export function AiReceipt({ familyId, preview, online, onRead, onLocal, onRetry,
 
   async function send() {
     if (!online || pending.current || !image.current) return;
+    let jpeg: string;
+    try {
+      jpeg = receiptCrop(image.current, cut, flipped);
+    } catch {
+      setError("De foto kon niet worden geopend. Kies een andere foto of vul je kasticket zelf in.");
+      return;
+    }
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
     setError("");
     try {
-      const jpeg = receiptCrop(image.current, cut, flipped);
       const response = await apiRequest("POST", "/api/shopping/" + familyId + "/receipt-scan",
         { jpeg }, AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)]));
       const ticket: Ticket = await response.json();
       if (controller.signal.aborted) return;
       if (ticket.lines.length) onRead(ticket);
-      else setError("Geen producten herkend. Controleer de uitsnede of lees op dit toestel.");
+      else setError("Geen producten herkend. Controleer de uitsnede of kies een andere foto.");
     } catch (e) {
-      const status = (e as { status?: number }).status;
-      if (!controller.signal.aborted) setError(status === 402
-        ? "Het maandbudget voor AI-scans is bereikt. Lees gratis op dit toestel of vul zelf in."
-        : status === 429
-        ? "Te veel scans. Wacht een minuut of lees op dit toestel."
-        : "AI-scan mislukt. Probeer op dit toestel of vul zelf in.");
+      if (controller.signal.aborted) return;
+      const status = (e as { status?: number })?.status;
+      if (status === 402) setError("Het maandbudget voor scans is bereikt. Je kunt je kasticket zelf invullen.");
+      else if (status === 429) setError("Te veel scans. Probeer het over een minuut opnieuw.");
+      else if (status === 403) setError("Scannen is niet beschikbaar voor je gezin. Je kunt je kasticket zelf invullen.");
+      else if (status === 400 || status === 413) setError("Deze foto is niet bruikbaar. Kies een andere foto.");
+      else setError("Scannen met Terra is niet gelukt. Probeer het later opnieuw of vul je kasticket zelf in.");
     } finally {
       if (!controller.signal.aborted) {
         pending.current = undefined;
@@ -96,11 +102,13 @@ export function AiReceipt({ familyId, preview, online, onRead, onLocal, onRetry,
     </label>
     <p className="text-muted-foreground">Schuif de lijn tot onder het totaal. Hou betaalgegevens buiten beeld.
       Bij een AI-scan gaat alleen het deel boven de lijn naar OpenAI. Dit kan API-tegoed kosten.</p>
-    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {(!online || error) && <p role="alert" className="text-destructive">
+      {online ? error : "Je bent offline. Maak opnieuw verbinding om te scannen."}
+    </p>}
     <Button onClick={send} disabled={!online}>
-      {busy ? <><Loader2 className="animate-spin" />Terra leest je ticket…</> : <><ScanLine />Met OpenAI Terra scannen</>}
+      {busy ? <><Loader2 className="animate-spin" />Terra leest je ticket…</> :
+        <><ScanLine />{error ? "Opnieuw scannen met Terra" : "Met OpenAI Terra scannen"}</>}
     </Button>
-    <Button variant="outline" onClick={onLocal}>Op dit toestel lezen</Button>
     <div className="flex justify-between">
       <Button size="sm" variant="ghost" onClick={onRetry}>Andere foto</Button>
       <Button size="sm" variant="ghost" onClick={onManual}>Zelf invullen</Button>

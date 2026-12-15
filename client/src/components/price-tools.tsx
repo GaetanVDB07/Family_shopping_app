@@ -146,8 +146,8 @@ function History({ shopping, onAction, store, familyId }: ShoppingToolsProps & {
   return <section className="grid min-w-0 gap-3">
     <Input type="search" placeholder="Naam of barcode" aria-label="Gezinsprijzen zoeken" maxLength={120} value={search}
       onChange={e => { setSearch(e.target.value); setCount(10); }} />
-    <p className="text-xs text-muted-foreground">Bij het scannen telt de nieuwste gewone prijs van dezelfde barcode tot 30 dagen terug.
-      Bij gelijke datum gaat het ticket voor. Je zoekt in de volledige geschiedenis van deze winkel.</p>
+    <p className="text-xs text-muted-foreground">De laatste gewone kasticketprijs per product blijft geldig.
+      Zonder kasticket gebruiken we een rekprijs van maximaal 30 dagen oud.</p>
     {error && <p role="alert">Verwijderen mislukt. Probeer opnieuw.</p>}
     {history.loading && <p role="status">Prijzen laden…</p>}
     {history.error && <Button variant="outline" onClick={history.load}>Overige prijzen opnieuw laden</Button>}
@@ -160,7 +160,7 @@ function History({ shopping, onAction, store, familyId }: ShoppingToolsProps & {
         {p.barcode && <p className="text-xs text-muted-foreground">{p.barcode}</p>}
       </div>
       <strong>{formatEuro(p.cents)}</strong>
-      {remove === p.id ? <div className="grid">
+      {p.source === "shelf" && (remove === p.id ? <div className="grid">
         <Button size="sm" variant="destructive" onClick={async () => {
           setError(false);
           try { await onAction({ action: "removeStorePrice", id: p.id }); setRemove(""); }
@@ -168,7 +168,7 @@ function History({ shopping, onAction, store, familyId }: ShoppingToolsProps & {
         }}>Verwijder</Button>
         <Button size="sm" variant="ghost" onClick={() => setRemove("")}>Annuleer</Button>
       </div> : <Button size="icon" variant="ghost" aria-label={"Prijs verwijderen van " + p.name}
-        onClick={() => setRemove(p.id)}><Trash2 /></Button>}
+        onClick={() => setRemove(p.id)}><Trash2 /></Button>)}
     </div>)}
     {prices.length > count && <Button variant="outline" onClick={() => setCount(count + 10)}>Meer prijzen</Button>}
     {prices.length <= count && history.hasMore && !history.error &&
