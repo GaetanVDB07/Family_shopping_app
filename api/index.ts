@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import { recordClientError } from '../server/client-errors.js';
 import { authenticateUser } from '../server/api/auth.js';
 import { handleShopping } from '../server/api/shopping.js';
+import { handleProductLookup } from '../server/api/product-lookup.js';
 import {
   HttpError, applyCorsHeaders, bodyFamilyId, getRequestId, instrumentApiResponse, requireItemId,
   safeErrorCode, type ApiRequest, type ApiResponse,
@@ -63,6 +64,7 @@ const routes: Route[] = [
   ['GET', /^\/user\/families$/, handleGetUserFamilies],
   ['DELETE', /^\/user\/account$/, handleDeleteAccount],
   ['GET', /^\/bootstrap$/, handleBootstrap],
+  ['GET', /^\/product$/, handleProductLookup],
   ['GET', /^\/shopping\/([^/]+)$/, handleShopping],
   ['POST', /^\/shopping\/([^/]+)$/, handleShopping],
   ['POST', /^\/families$/, handleCreateFamily],

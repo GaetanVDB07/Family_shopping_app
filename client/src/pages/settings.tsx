@@ -10,6 +10,7 @@ import {
   Monitor,
   Moon,
   Settings,
+  Store,
   Sun,
   Trash2,
   UserX,
@@ -23,9 +24,11 @@ import { readLists } from "@/lib/shopping-lists";
 import { purgeAllOfflineData, purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
 import { toastApiError } from "@/lib/api-error";
 import { useAuth } from "@/hooks/use-auth";
+import { favoriteStores, retailers, type Retailer } from "@shared/retailers";
 import { useCurrentFamily } from "@/hooks/use-current-family";
 import { useFamilyStatus, userFamiliesQueryKey } from "@/hooks/use-family-status";
 import { useGroceryItems } from "@/hooks/use-grocery-items";
+import { useShopping } from "@/hooks/use-shopping";
 import { useToast } from "@/hooks/use-toast";
 import {
   getCheckoffFeedbackPreferences,
@@ -56,6 +59,70 @@ const THEME_OPTIONS = [
   { value: "dark", label: "Donker", icon: Moon },
   { value: "system", label: "Systeem", icon: Monitor },
 ] as const;
+
+function FamilyStores({ userId, familyId, familyName, admin, online }: {
+  userId: string; familyId: string; familyName: string; admin: boolean; online: boolean;
+}) {
+  const { shopping, act, loading, error, retry, revoked } = useShopping(userId, familyId, online);
+  const saved = favoriteStores(shopping.favoriteStores);
+  const [draft, setDraft] = useState<Retailer[]>();
+  const selected = draft ?? saved;
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const changed = retailers.some(store => saved.includes(store) !== selected.includes(store));
+
+  async function save() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await act({ action: "favoriteStores", stores: selected });
+      setDraft(undefined);
+      setMessage("Favorieten opgeslagen voor de hele familie.");
+    } catch (reason) {
+      setMessage((reason as { status?: number }).status === 403
+        ? "Alleen de familiebeheerder kan de winkels wijzigen."
+        : "Opslaan mislukt. Controleer je verbinding en probeer opnieuw.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (revoked) return null;
+  return <Card>
+    <CardHeader className="p-4 pb-3">
+      <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 text-base">
+        <Store className="family-ink h-5 w-5" />Favoriete winkels
+      </CardTitle>
+      <CardDescription className="[overflow-wrap:anywhere]">Iedereen in {familyName} ziet bij het scannen
+        deze winkels eerst als er prijzen beschikbaar zijn.</CardDescription>
+    </CardHeader>
+    <CardContent className="grid gap-3 p-4 pt-0">
+      {!online ? <p className="text-sm">Ga online om de favoriete winkels te bekijken.</p>
+        : error ? <Button variant="outline" onClick={() => void retry()}>Winkels opnieuw laden</Button>
+        : loading ? <p role="status" className="text-sm">Winkels laden…</p>
+        : !admin ? <>
+          <p className="text-sm font-medium">{saved.length ? saved.join(" · ") : "Nog geen favoriete winkels gekozen."}</p>
+          <p className="text-sm text-muted-foreground">De familiebeheerder kan de winkels wijzigen.</p>
+        </> : <>
+      <div role="group" aria-label="Favoriete winkels" className="flex flex-wrap gap-2">
+        {retailers.map(store => {
+          const active = selected.includes(store);
+          return <Button key={store} type="button" aria-pressed={active} disabled={busy}
+            className="rounded-full px-3" variant={active ? "default" : "outline"}
+            onClick={() => {
+              setMessage("");
+              setDraft(active ? selected.filter(value => value !== store) : [...selected, store]);
+            }}>{store}</Button>;
+        })}
+      </div>
+      {message && <p role="status" className="text-sm">{message}</p>}
+      {(changed || busy) && <Button disabled={busy} onClick={() => void save()}>
+        {busy ? "Opslaan…" : "Favorieten opslaan"}
+      </Button>}
+      </>}
+    </CardContent>
+  </Card>;
+}
 
 export function SettingsPage() {
   const [, setLocation] = useLocation();
@@ -221,6 +288,10 @@ export function SettingsPage() {
             </div>
           </CardContent>
         </Card>
+
+        {user && family && <FamilyStores key={user.id + "/" + family.familyId}
+          userId={user.id} familyId={family.familyId} familyName={family.familyName} admin={isAdmin}
+          online={!isOfflineMembership && !groceryQuery.isOfflineData && !groceryQuery.isError} />}
 
         <Card>
           <CardHeader className="p-4 pb-3">

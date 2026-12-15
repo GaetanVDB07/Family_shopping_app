@@ -1,5 +1,6 @@
 import type { GroceryItem } from "@shared/schema";
 import type { ShoppingData } from "@shared/shopping";
+import { sameBarcode } from "@shared/product";
 
 type Purchases = ShoppingData["purchases"];
 
@@ -62,6 +63,28 @@ export function suggestions(items: GroceryItem[], history: GroceryItem[], purcha
   return Array.from(byName.values()).sort((a, b) => b.frequency - a.frequency || b.time - a.time);
 }
 
+// Prices describe the whole line. A different amount, list or barcode is a
+// different comparison even when two products share the same display name.
+function priceKey(item: Pick<Purchases[number], "name" | "barcode" | "quantity" | "unit"> & { listId?: string | null }) {
+  return JSON.stringify([item.listId ?? null,
+    item.barcode ? "code/" + item.barcode.padStart(14, "0") : "name/" + itemKey(item.name),
+    itemKey(item.quantity ?? ""), itemKey(item.unit ?? "")]);
+}
+
+export function familyPrices(purchases: Purchases, barcode: string) {
+  const grouped = new Map<string, Purchases>();
+  for (const purchase of purchases.filter(row => sameBarcode(row.barcode, barcode))
+    .sort((a, b) => Date.parse(b.purchasedAt) - Date.parse(a.purchasedAt))) {
+    const key = priceKey(purchase);
+    const group = grouped.get(key) ?? [];
+    if (group.length < 2) group.push(purchase);
+    grouped.set(key, group);
+  }
+  return [...grouped.values()].map(([latest, previous]) => ({
+    latest, difference: previous ? latest.priceCents - previous.priceCents : null,
+  }));
+}
+
 export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = new Date()) {
   const months = [-2, -1, 0].map(offset => ({
     date: new Date(now.getFullYear(), now.getMonth() + offset, 1),
@@ -72,7 +95,7 @@ export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = 
     const date = new Date(purchase.purchasedAt);
     const month = months.find(m => m.date.getMonth() === date.getMonth() && m.date.getFullYear() === date.getFullYear());
     if (month) month.cents += purchase.priceCents;
-    const key = itemKey(purchase.name);
+    const key = priceKey(purchase);
     if ((prices.get(key)?.at ?? 0) < date.getTime()) {
       prices.set(key, { cents: purchase.priceCents, at: date.getTime() });
     }
@@ -82,7 +105,7 @@ export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = 
   let unknown = 0;
   let remaining = 0;
   for (const item of items) {
-    const cents = item.priceCents ?? prices.get(itemKey(item.name))?.cents;
+    const cents = item.priceCents ?? prices.get(priceKey(item))?.cents;
     if (cents == null) {
       unknown++;
       continue;

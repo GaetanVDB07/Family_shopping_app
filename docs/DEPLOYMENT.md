@@ -1,5 +1,46 @@
 # Deployment Guide
 
+## Upgrade to 1.15.0
+
+Apply the versioned purchase-product and family favorite store migrations
+before deploying the API. The first adds nullable columns to private
+purchase and recurring-item records.
+Existing purchases that still reference their grocery item inherit its barcode,
+quantity and unit. Detached purchases keep their original totals. The app
+does not guess missing barcodes from similar names.
+
+The authenticated `GET /api/product?barcode=…` route uses three public
+services. No provider account, API key, paid trial or scheduled import is
+required. Tapping the search button sends the barcode to
+[Open Food Facts](https://openfoodfacts.github.io/openfoodfacts-server/api/),
+[PrijsProfeet Belgium](https://www.prijsprofeet.be/api) and
+[Open Prices](https://prices.openfoodfacts.org/api/docs). The browser loads
+product images from images.openfoodfacts.org. Keep the source links visible.
+Camera frames stay on the device. Provider requests exclude family data,
+shopper credentials and list contents.
+
+Family admins can select preferred chains under **Instellingen → Favoriete
+winkels**. Members can view the selection. The second migration adds
+`favorite_stores` to `shopping_private.shopping_preferences`. Each family
+starts with an empty selection. The app ignores any personal favorites
+from earlier preview builds to avoid sharing a user's private preferences.
+The scanner ranks available results within each section for the active
+family. No postcode or device location is required. Public observations show
+the chain and date. Prices can vary by branch.
+
+Use a named grocery list for each shop. Scan a product, search, enter
+the total for the whole line and check it off. Repeat the scan to verify
+the saved total for that list. Check the same barcode on a second list
+and verify the first price stays separate. Promotions and historical public
+observations are for reference only. Confirm that manual entry still works
+offline and during a provider outage.
+
+The per-process cache holds up to 300 public responses for 15 minutes
+(30 seconds on partial failure) with a new key each Brussels calendar day.
+The 80 uncached searches per minute limit applies to one server instance.
+Multiple instances may share an upstream quota. When limits are reached,
+users can continue entering products manually.
+
 ## Upgrade to 1.14.0
 
 Use Supabase with PostgreSQL 15 or later. The recurring-item uniqueness

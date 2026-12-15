@@ -1,13 +1,20 @@
 import { z } from "zod";
 import { colors, icons } from "./shopping.js";
+import { barcodePattern } from "./product.js";
+import { retailers } from "./retailers.js";
 
 const FAMILY_ID = z.string().trim().min(1, "Familie-ID is verplicht").max(64);
 export const listIdSchema = z.uuid("Ongeldige lijst");
 const listId = listIdSchema.nullable().optional();
 const priceCents = z.int().min(0).max(999999).nullable().optional();
-const barcode = z.string().regex(/^(?:[0-9]{8}|[0-9]{12,14})$/, "Ongeldige barcode").nullable().optional();
+const barcode = z.string().regex(barcodePattern, "Ongeldige barcode").nullable().optional();
 
 export const shoppingActionSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("favoriteStores"),
+    stores: z.array(z.enum(retailers)).max(retailers.length)
+      .refine(stores => new Set(stores).size === stores.length, "Kies elke winkel maar één keer"),
+  }),
   z.strictObject({ action: z.literal("createList"), name: z.string().trim().min(1).max(60)
     .refine(name => name.toLowerCase() !== "boodschappen", "De standaardlijst heet al Boodschappen") }),
   z.strictObject({

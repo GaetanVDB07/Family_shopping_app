@@ -39,13 +39,14 @@ export async function updatePurchases(tx: Database, familyId: string, ids: numbe
     await tx.execute(sql`DELETE FROM shopping_private.purchases WHERE ${scope}`);
   } else {
     await tx.execute(sql`
-      INSERT INTO shopping_private.purchases (family_id, item_id, list_id, name, price_cents, purchased_at)
-      SELECT family_id, id, list_id, name, price_cents, coalesce(completed_at AT TIME ZONE 'UTC', now())
+      INSERT INTO shopping_private.purchases (family_id, item_id, list_id, name, barcode, quantity, unit, price_cents, purchased_at)
+      SELECT family_id, id, list_id, name, barcode, quantity, unit, price_cents, coalesce(completed_at AT TIME ZONE 'UTC', now())
       FROM public.grocery_items
       WHERE family_id = ${familyId} AND id = ANY(${sql.param(ids)}::integer[])
         AND completed AND archived_at IS NULL AND price_cents IS NOT NULL
       ON CONFLICT (family_id, item_id) DO UPDATE SET
-        name = excluded.name, price_cents = excluded.price_cents
+        name = excluded.name, barcode = excluded.barcode, quantity = excluded.quantity,
+        unit = excluded.unit, price_cents = excluded.price_cents
     `);
   }
 }
@@ -55,13 +56,14 @@ export async function updatePurchases(tx: Database, familyId: string, ids: numbe
 async function readShopping(db: Database, familyId: string, userId: string) {
   const { rows } = await db.execute<ShoppingData & Record<string, unknown>>(sql`
     SELECT coalesce(p.color, 'teal') AS color, coalesce(p.icon, 'home') AS icon, p.budget_cents AS "budgetCents",
+      coalesce(p.favorite_stores, '{}'::text[]) AS "favoriteStores",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
         FROM shopping_private.shopping_lists WHERE family_id = m.family_id), '[]') AS lists,
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'listId', list_id, 'quantity', quantity,
-        'unit', unit, 'priceCents', price_cents, 'lastAddedAt', last_added_at) ORDER BY last_added_at, name)
+        'unit', unit, 'barcode', barcode, 'priceCents', price_cents, 'lastAddedAt', last_added_at) ORDER BY last_added_at, name)
         FROM shopping_private.recurring_items WHERE family_id = m.family_id), '[]') AS recurring,
       coalesce((SELECT json_agg(json_build_object('name', name, 'listId', list_id, 'priceCents', price_cents,
-        'purchasedAt', purchased_at) ORDER BY purchased_at DESC)
+        'barcode', barcode, 'quantity', quantity, 'unit', unit, 'purchasedAt', purchased_at) ORDER BY purchased_at DESC)
         FROM shopping_private.purchases WHERE family_id = m.family_id
           AND purchased_at >= date_trunc('month', now()) - interval '12 months'), '[]') AS purchases
     FROM public.family_members m
@@ -79,6 +81,9 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
 
   const input = parseRequestBody(shoppingActionSchema, req.body);
   const data = await withGroceryWrite(user.id, familyId, async (tx: Transaction, membership) => {
+    if ((input.action === 'preferences' || input.action === 'favoriteStores') && membership.role !== 'admin') {
+      throw new HttpError(403, 'Alleen beheerders kunnen gezinsvoorkeuren aanpassen');
+    }
     switch (input.action) {
       case 'createList': {
         const created = await tx.execute(sql`
@@ -88,8 +93,14 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         if (!created.rowCount) throw new HttpError(409, 'Er bestaat al een lijst met deze naam');
         break;
       }
+      case 'favoriteStores':
+        await tx.execute(sql`
+          INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, favorite_stores)
+          VALUES (${familyId}, 'teal', 'home', ${sql.param(input.stores)}::text[])
+          ON CONFLICT (family_id) DO UPDATE SET favorite_stores = excluded.favorite_stores
+        `);
+        break;
       case 'preferences':
-        if (membership.role !== 'admin') throw new HttpError(403, 'Alleen beheerders kunnen gezinsvoorkeuren aanpassen');
         await tx.execute(sql`
           INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, budget_cents)
           VALUES (${familyId}, ${input.color}, ${input.icon}, ${input.budgetCents})
@@ -99,11 +110,12 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         break;
       case 'subscribe': {
         const result = await tx.execute(sql`
-          INSERT INTO shopping_private.recurring_items(family_id, list_id, name, quantity, unit, price_cents)
-          SELECT family_id, list_id, name, quantity, unit, price_cents FROM public.grocery_items
+          INSERT INTO shopping_private.recurring_items(family_id, list_id, name, quantity, unit, price_cents, barcode)
+          SELECT family_id, list_id, name, quantity, unit, price_cents, barcode FROM public.grocery_items
           WHERE id = ${input.itemId} AND family_id = ${familyId}
           ON CONFLICT (family_id, list_id, lower(name)) DO UPDATE SET
-            quantity = excluded.quantity, unit = excluded.unit, price_cents = excluded.price_cents, last_added_at = now()
+            quantity = excluded.quantity, unit = excluded.unit, price_cents = excluded.price_cents,
+            barcode = excluded.barcode, last_added_at = now()
         `);
         if (!result.rowCount) throw new HttpError(404, 'Artikel niet gevonden');
         break;

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, CameraOff, Plus } from "lucide-react";
+import { Camera, CameraOff, Plus, Search } from "lucide-react";
+import { barcodePattern, sameBarcode, type ProductLookup } from "@shared/product";
+import type { ShoppingData } from "@shared/shopping";
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { parsePriceCents, priceInputValue } from "@/lib/euro";
-import { itemKey } from "@/lib/shopping-insights";
+import { familyPrices, itemKey } from "@/lib/shopping-insights";
+import { apiRequest } from "@/lib/queryClient";
+import { FamilyPrices, productName, PublicPrices } from "./product-prices";
 
-const barcodePattern = /^(?:\d{8}|\d{12,14})$/;
 const formats = ["ean_8", "ean_13", "upc_a", "upc_e", "itf"];
 
 interface Detector {
@@ -100,6 +103,8 @@ function CameraReader({ onRead, onStop }: { onRead: (code: string) => void; onSt
 }
 
 interface BarcodeScannerProps {
+  online: boolean;
+  shopping: ShoppingData;
   items: GroceryItem[];
   history: GroceryItem[];
   listId: string | null;
@@ -107,30 +112,53 @@ interface BarcodeScannerProps {
   onSuccess: () => void;
 }
 
-export function BarcodeScanner({ items, history, listId, onAdd, onSuccess }: BarcodeScannerProps) {
+export function BarcodeScanner({ items, history, listId, shopping, online, onAdd, onSuccess }: BarcodeScannerProps) {
   const [scanning, setScanning] = useState(false);
   const [code, setCode] = useState("");
   const [name, setName] = useState<string>();
   const [price, setPrice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [lookup, setLookup] = useState<ProductLookup | "loading" | "error">();
+  const request = useRef(0);
   const valid = barcodePattern.test(code);
-  const sameCode = (item: GroceryItem) => !!item.barcode && item.barcode.padStart(14, "0") === code.padStart(14, "0");
-  const match = valid ? items.find(sameCode) ?? history.find(sameCode) : undefined;
-  const product = name ?? match?.name ?? "";
-  const amount = price ?? priceInputValue(match?.priceCents);
+  const sameCode = (item: GroceryItem) => sameBarcode(item.barcode, code);
+  const prices = valid ? familyPrices(shopping.purchases, code) : [];
+  const recent = prices.find(p => p.latest.listId === listId)?.latest;
+  const match = valid ? items.find(sameCode) ??
+    history.find(item => (item.listId ?? null) === listId && sameCode(item)) : undefined;
+  const localName = match?.name ?? recent?.name ?? history.find(sameCode)?.name ?? prices[0]?.latest.name;
+  const details = typeof lookup === "object" ? lookup : undefined;
+  const product = name ?? localName ?? productName(details?.product ?? null);
+  const line = recent ?? match;
+  const amount = price ?? "";
   const priceCents = parsePriceCents(amount);
-  const duplicate = valid && items.some(item => !item.completed && (sameCode(item) || itemKey(product) === itemKey(item.name)));
+  const duplicate = valid && items.some(item => !item.completed &&
+    (item.barcode ? sameCode(item) : itemKey(product) === itemKey(item.name)));
   const ready = valid && !!product.trim() && !duplicate && !busy && priceCents !== undefined;
 
   const stopScanning = useCallback(() => setScanning(false), []);
   const changeCode = useCallback((value: string) => {
+    request.current++;
+    setLookup(undefined);
     setCode(value);
     setScanning(false);
     setFailed(false);
     setName(undefined);
     setPrice(undefined);
   }, []);
+
+  async function search() {
+    const id = ++request.current;
+    setLookup("loading");
+    try {
+      const response = await apiRequest("GET", "/api/product?barcode=" + code);
+      const result: ProductLookup = await response.json();
+      if (request.current === id) setLookup(result);
+    } catch {
+      if (request.current === id) setLookup("error");
+    }
+  }
 
   return <form className="grid min-w-0 gap-4" onSubmit={async event => {
     event.preventDefault();
@@ -139,7 +167,7 @@ export function BarcodeScanner({ items, history, listId, onAdd, onSuccess }: Bar
     setFailed(false);
     try {
       await onAdd({ name: product.trim(), barcode: code, listId, priceCents,
-        quantity: match?.quantity ?? null, unit: match?.unit ?? null });
+        quantity: line?.quantity ?? null, unit: line?.unit ?? null });
       onSuccess();
     } catch {
       setFailed(true);
@@ -157,14 +185,26 @@ export function BarcodeScanner({ items, history, listId, onAdd, onSuccess }: Bar
     </label>
     {code && !valid && <p className="text-sm text-muted-foreground">Gebruik 8 of 12 tot 14 cijfers.</p>}
     {valid && <>
-      <p role="status" className="text-sm">{duplicate ? "Dit product staat al op je lijst."
-        : match ? "Herkend uit je boodschappen." : "Nieuwe barcode. Vul de productnaam in."}</p>
+      {(localName || duplicate) && <p role="status" className="text-sm">{duplicate ? "Dit product staat al op je lijst."
+        : "Herkend uit je boodschappen."}</p>}
+      {online ? <>
+        {(!details || details.unavailable.length > 0) && <div className="grid gap-1">
+          <Button type="button" variant="outline" disabled={busy || lookup === "loading"} onClick={() => void search()}>
+            <Search />{lookup === "loading" ? "Even zoeken…" : "Product en prijzen zoeken"}
+          </Button>
+          <p className="text-xs text-muted-foreground">We zoeken in openbare bronnen met alleen de barcode. Je locatie en winkelvoorkeuren blijven privé.</p>
+        </div>}
+        {lookup === "error" && <p role="status" className="text-sm">Zoeken lukt nu niet. Probeer later opnieuw of vul zelf in.</p>}
+        {details && <PublicPrices code={code} result={details} favorites={shopping.favoriteStores} />}
+      </> : <p className="text-sm">Offline. Je kunt zelf een product en prijs invullen.</p>}
+      <FamilyPrices prices={prices} shopping={shopping} listId={listId}
+        onUse={busy || duplicate ? undefined : cents => setPrice(priceInputValue(cents))} />
       <label className="grid gap-1 text-sm font-medium">
         Productnaam
         <Input disabled={busy} required maxLength={200} value={product} onChange={event => setName(event.target.value)} />
       </label>
       <label className="grid gap-1 text-sm font-medium">
-        Totaalprijs in euro (optioneel)
+        Totaalprijs in euro (optioneel){(line?.quantity || line?.unit) && " · " + [line.quantity, line.unit].filter(Boolean).join(" ")}
         <Input disabled={busy} inputMode="decimal" placeholder="0,00" value={amount} aria-invalid={priceCents === undefined}
           onChange={event => setPrice(event.target.value)} />
       </label>

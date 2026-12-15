@@ -5,6 +5,9 @@ import { listCacheKey } from "@/lib/shopping-lists";
 
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { id: "sam" } }) }));
 vi.mock("@/hooks/use-current-family", () => ({ useCurrentFamily: () => ({ currentFamilyId: "home" }) }));
+vi.mock("@/hooks/use-shopping", () => ({
+  useShopping: () => ({ shopping: { favoriteStores: ["ALDI", "SPAR"] } }),
+}));
 vi.mock("@/hooks/use-family-status", () => ({
   useFamilyStatus: () => ({ allFamilies: [{ familyId: "home", familyName: "Jansen", role: "member" }] }),
 }));
@@ -34,6 +37,8 @@ it("shares only pending groceries from the selected list", () => {
     lists: [{ id: "market", name: "Markt" }], selected: "market",
   }));
   render(<SettingsPage />);
+  expect(screen.getByText("ALDI · SPAR")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "SPAR" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "WhatsApp" }));
   const message = new URL(String(open.mock.calls[0][0])).searchParams.get("text");
   expect(message).toBe("Boodschappenlijst (Jansen · Markt):\n\n- Peren");

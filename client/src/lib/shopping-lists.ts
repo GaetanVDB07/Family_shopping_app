@@ -1,7 +1,7 @@
 import type { ShoppingData } from "@shared/shopping";
 
 export const defaultShopping: ShoppingData = {
-  color: "teal", icon: "home", budgetCents: null, lists: [], purchases: [], recurring: [],
+  color: "teal", icon: "home", budgetCents: null, favoriteStores: [], lists: [], purchases: [], recurring: [],
 };
 
 export function listCacheKey(userId: string, familyId: string) {
