@@ -49,10 +49,10 @@ it("only submits the chosen top portion to Terra on explicit consent and saves a
   expect(drawImage).toHaveBeenCalledWith(image, 0, 0, 800, 900, 0, 0, 800, 900);
   expect(apiRequest).toHaveBeenCalledWith("POST", "/api/shopping/demo/receipt-scan", { jpeg: "crop" }, expect.anything());
   expect(onAction).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "1 prijs bewaren" }));
-  await screen.findByText("Prijzen bewaard");
+  fireEvent.click(screen.getByRole("button", { name: "Kasticket bewaren" }));
+  await screen.findByText("Opgeslagen");
   expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ lines: [
-    { name: "Gouda", cents: 315, barcode: null, discounted: false },
+    { name: "Gouda", cents: 315, quantity: 2, matchId: null, barcode: null, discounted: false },
   ] }));
 });
 
@@ -72,7 +72,7 @@ it("keeps local entry available after the budget runs out and requires review fo
   expect(screen.getByRole("button", { name: "Op dit toestel lezen" })).toBeEnabled();
   expect(apiRequest).toHaveBeenCalledTimes(1);
   fireEvent.click(scan);
-  const save = await screen.findByRole("button", { name: "1 prijs bewaren" });
+  const save = await screen.findByRole("button", { name: "Kasticket bewaren" });
   expect(save).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: /Geen ticketbedrag herkend/ }));
   expect(save).toBeEnabled();
@@ -97,21 +97,21 @@ it("keeps doubtful lines unchecked and the corrections intact when a save must b
   expect(await screen.findByText(/Ticketbedrag/)).toBeVisible();
   expect(screen.getByLabelText("Regel 2 bewaren")).not.toBeChecked();
   const confirm = screen.getByRole("checkbox", { name: /geselecteerde prijzen gecontroleerd/ });
-  expect(screen.getByRole("button", { name: "1 prijs bewaren" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Kasticket bewaren" })).toBeDisabled();
   fireEvent.click(confirm);
   fireEvent.change(screen.getByLabelText("Prijs 1 in euro"), { target: { value: "1,29" } });
   expect(confirm).not.toBeChecked();
-  expect(screen.getByRole("button", { name: "1 prijs bewaren" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Kasticket bewaren" })).toBeDisabled();
   fireEvent.click(confirm);
   expect(onAction).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "1 prijs bewaren" }));
+  fireEvent.click(screen.getByRole("button", { name: "Kasticket bewaren" }));
   expect(await screen.findByText(/Opslaan mislukt/)).toBeVisible();
   expect(screen.getByLabelText("Prijs 1 in euro")).toHaveValue("1,29");
-  fireEvent.click(screen.getByRole("button", { name: "1 prijs bewaren" }));
-  await screen.findByText("Prijzen bewaard");
+  fireEvent.click(screen.getByRole("button", { name: "Kasticket bewaren" }));
+  await screen.findByText("Opgeslagen");
   expect(onAction).toHaveBeenLastCalledWith({
-    action: "recordReceipt", day: "2025-01-19", store: "ALDI",
-    lines: [{ name: "Melk", cents: 129, barcode: null, discounted: false }],
+    action: "recordReceipt", day: "2025-01-19", store: "ALDI", totalCents: 630, listId: null,
+    lines: [{ name: "Melk", cents: 129, quantity: 1, matchId: null, barcode: null, discounted: false }],
   });
   unmount();
   expect(revoke).toHaveBeenCalledWith("blob:local-ticket");
@@ -124,7 +124,7 @@ it("reconciles an edited quantity but records only the unit price", async () => 
   });
   const { onAction } = openTicket();
   const input = await screen.findByLabelText("Aantal 1");
-  const save = screen.getByRole("button", { name: "1 prijs bewaren" });
+  const save = screen.getByRole("button", { name: "Kasticket bewaren" });
   expect(save).toBeDisabled();
   fireEvent.change(input, { target: { value: "0" } });
   fireEvent.click(screen.getByRole("checkbox", { name: /geselecteerde prijzen gecontroleerd/ }));
@@ -133,9 +133,9 @@ it("reconciles an edited quantity but records only the unit price", async () => 
   expect(screen.queryByText(/Ticketbedrag/)).toBeNull();
   expect(save).toBeEnabled();
   fireEvent.click(save);
-  await screen.findByText("Prijzen bewaard");
+  await screen.findByText("Opgeslagen");
   expect(onAction).toHaveBeenCalledWith(expect.objectContaining({
-    lines: [{ name: "Gouda", cents: 315, barcode: null, discounted: false }],
+    lines: [{ name: "Gouda", cents: 315, quantity: 2, matchId: null, barcode: null, discounted: false }],
   }));
 });
 
@@ -146,6 +146,6 @@ it("offers a new photo or manual entry after recognition fails without saving", 
   expect(retry).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Zelf invullen" }));
   await waitFor(() => expect(screen.getByLabelText("Product 1")).toHaveValue(""));
-  expect(screen.getByRole("button", { name: "1 prijs bewaren" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Kasticket bewaren" })).toBeDisabled();
   expect(onAction).not.toHaveBeenCalled();
 });

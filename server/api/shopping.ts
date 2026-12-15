@@ -6,6 +6,7 @@ import { pricePageSize } from '../../shared/store-prices.js';
 import { listIdSchema, shoppingActionSchema } from '../../shared/api-validation.js';
 import { authenticateUser } from './auth.js';
 import { receiptAiEnabled } from './receipt-scan.js';
+import { recordSpending } from './receipt-spending.js';
 import { getDatabase, type Database, type Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
 import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from './http.js';
@@ -13,6 +14,13 @@ import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from '
 export function listFilter(listId: string | null | undefined) {
   return listId ? eq(groceryItems.listId, listId) : isNull(groceryItems.listId);
 }
+
+// A receipt-backed line total belongs to the previous trip. Reopening the item
+// must not turn it into another manual expense on the next checkoff.
+export const reopenedPrice = sql`CASE WHEN EXISTS (
+  SELECT 1 FROM shopping_private.purchases p
+  WHERE p.family_id = ${groceryItems.familyId} AND p.item_id = ${groceryItems.id} AND p.receipt_id IS NOT NULL
+) THEN NULL ELSE ${groceryItems.priceCents} END`;
 
 export function requestedList(req: ApiRequest, bodyList?: string | null) {
   const params = new URL(req.url, 'http://localhost').searchParams;
@@ -60,6 +68,22 @@ async function readShopping(db: Database, familyId: string, userId: string) {
     SELECT coalesce(p.color, 'teal') AS color, coalesce(p.icon, 'home') AS icon, p.budget_cents AS "budgetCents",
       coalesce(p.favorite_stores, '{}'::text[]) AS "favoriteStores",
       p.spar_store AS "sparStore",
+      coalesce((SELECT json_agg(json_build_object('day', day, 'store', store, 'totalCents', total_cents) ORDER BY day DESC)
+        FROM shopping_private.receipts WHERE family_id = m.family_id
+          AND day >= current_date - interval '13 months'), '[]') AS receipts,
+      coalesce((SELECT json_agg(item_id) FROM shopping_private.purchases WHERE family_id = m.family_id
+          AND item_id IS NOT NULL AND receipt_id IS NOT NULL), '[]') AS "linkedItems",
+      coalesce((SELECT json_agg(json_build_object('store', store, 'label', label, 'product', product, 'barcode', barcode))
+        FROM shopping_private.receipt_aliases WHERE family_id = m.family_id), '[]') AS aliases,
+      coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
+        'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
+        ORDER BY observed_on DESC, created_at DESC)
+        FROM (SELECT DISTINCT ON (store, lower(name), barcode) *
+          FROM shopping_private.store_prices WHERE family_id = m.family_id AND NOT discounted
+            AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
+            AND observed_on >= current_date - 31
+          ORDER BY store, lower(name), barcode, observed_on DESC, (source = 'receipt') DESC, created_at DESC, id DESC
+        ) hints), '[]') AS "priceHints",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
         ORDER BY observed_on DESC, created_at DESC, id DESC)
@@ -74,7 +98,7 @@ async function readShopping(db: Database, familyId: string, userId: string) {
         FROM shopping_private.recurring_items WHERE family_id = m.family_id), '[]') AS recurring,
       coalesce((SELECT json_agg(json_build_object('name', name, 'listId', list_id, 'priceCents', price_cents,
         'barcode', barcode, 'quantity', quantity, 'unit', unit, 'purchasedAt', purchased_at) ORDER BY purchased_at DESC)
-        FROM shopping_private.purchases WHERE family_id = m.family_id
+        FROM shopping_private.purchases WHERE family_id = m.family_id AND receipt_id IS NULL
           AND purchased_at >= date_trunc('month', now()) - interval '12 months'), '[]') AS purchases
     FROM public.family_members m
     LEFT JOIN shopping_private.shopping_preferences p ON p.family_id = m.family_id
@@ -97,6 +121,7 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
     if ((input.action === 'preferences' || input.action === 'favoriteStores') && membership.role !== 'admin') {
       throw new HttpError(403, 'Alleen beheerders kunnen gezinsvoorkeuren aanpassen');
     }
+    let duplicate = false;
     switch (input.action) {
       case 'createList': {
         const created = await tx.execute(sql`
@@ -123,6 +148,14 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
             AND ${input.store} = ANY(array_replace(favorite_stores, 'SPAR', coalesce(spar_store, 'SPAR'))) FOR SHARE
         `);
         if (!current.rowCount) throw new HttpError(409, 'Controleer de gekozen winkel in de familie-instellingen.');
+        // Older clients send price observations without a confirmed receipt total.
+        if (input.action === 'recordReceipt' && input.totalCents != null) {
+          await assertShoppingList(tx, familyId, input.listId);
+          if (!await recordSpending(tx, familyId, input)) {
+            duplicate = true;
+            break;
+          }
+        }
         const lines = input.action === 'recordReceipt' ? input.lines : [input];
         const source = input.action === 'recordReceipt' ? 'receipt' : input.source;
         const rows = lines.map(line => sql`(${familyId}, ${input.store}, ${line.name}, ${line.barcode},
@@ -166,7 +199,8 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         break;
       }
     }
-    return readShopping(tx, familyId, user.id);
+    const updated = await readShopping(tx, familyId, user.id);
+    return duplicate ? { ...updated, duplicateReceipt: true } : updated;
   });
   return respond(data);
 }

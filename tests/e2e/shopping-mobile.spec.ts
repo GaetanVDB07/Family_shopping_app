@@ -43,7 +43,8 @@ test("store lists, weekly reminders, scan entry, budget and offline recovery", a
     await page.getByPlaceholder("0,00").fill("3,25");
     await page.getByRole("dialog").getByRole("button", { name: "Toevoegen" }).tap();
     await expect(button("Peren afvinken")).toBeVisible();
-    await button("Tips").tap();
+    await button("Menu openen").tap();
+    await page.getByRole("menuitem", { name: "Tips", exact: true }).tap();
     await page.getByLabel("Wekelijks product").selectOption({ label: "Peren" });
     await button("Wekelijkse suggestie instellen").tap();
     await expect(page.getByText("Wekelijkse suggestie ingesteld.")).toBeVisible();
@@ -55,7 +56,8 @@ test("store lists, weekly reminders, scan entry, budget and offline recovery", a
     await button("Peren afvinken").tap();
     await expect(button("Peren afvinken ongedaan maken")).toBeVisible();
     await button("Stop winkelmodus").tap();
-    await button("Budget").tap();
+    await button("Menu openen").tap();
+    await page.getByRole("menuitem", { name: "Budget", exact: true }).tap();
     await expect(page.getByText(/246,75/)).toBeVisible();
     await page.keyboard.press("Escape");
     // Choosing a suggestion must preserve the purchase it came from.
@@ -63,7 +65,8 @@ test("store lists, weekly reminders, scan entry, budget and offline recovery", a
     await button("Peren").tap();
     await expect(button("Peren afvinken")).toBeVisible();
     await expect(button("Peren afvinken ongedaan maken")).toBeVisible();
-    await button("Budget").tap();
+    await button("Menu openen").tap();
+    await page.getByRole("menuitem", { name: "Budget", exact: true }).tap();
     await expect(page.getByText(/246,75/)).toBeVisible();
     await page.keyboard.press("Escape");
     await button("Markt").tap();

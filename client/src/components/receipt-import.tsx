@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, CheckCircle2, ImagePlus, Loader2, Plus, RotateCw } from "lucide-react";
-import { barcodePattern, brusselsDate } from "@shared/product";
+import { barcodePattern, brusselsDate, sameBarcode } from "@shared/product";
+import { knownProduct, packageCount, uniqueProduct } from "@shared/receipt-matching";
 import { familyStores } from "@shared/store-prices";
 import type { ShoppingAction } from "@shared/shopping";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
@@ -16,17 +17,22 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 type Draft = { name: string; amount: string; barcode: string; discounted: boolean; selected: boolean; warning?: string; quantity: string };
 const validQuantity = (value: string) => /^[1-9]\d{0,2}$/.test(value);
 type Props = Pick<ShoppingToolsProps, "shopping" | "onAction" | "online" | "familyId"> & {
+  items?: ShoppingToolsProps["items"]; listId?: string | null;
   file: File; preferred: string; onRetry: () => void; onClose: () => void;
 };
 
-function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }: Pick<Props, "shopping" | "preferred" | "onAction" | "online"> & {
-  ticket: Ticket; done: (name: string) => void; aiScan: boolean;
+function Review({ ticket, shopping, preferred, onAction, online, done, items = [], listId = null, manual }: Props & {
+  ticket: Ticket; done: (message: string, duplicate?: boolean) => void; manual: boolean;
 }) {
   const stores = familyStores(shopping);
   const detected = stores.find(store => store.chain === ticket.chain);
   const [storeId, setStore] = useState(detected?.id ?? (ticket.chain ? "" : preferred || (stores.length === 1 ? stores[0].id : "")));
   const store = stores.find(s => s.id === storeId);
   const [day, setDay] = useState(ticket.day);
+  const [totalText, setTotalText] = useState<string>();
+  const [pricesOnly, setPricesOnly] = useState(false);
+  const [links, setLinks] = useState<Record<number, number | null>>({});
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [camera, setCamera] = useState<number>();
@@ -34,6 +40,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
   const stopCamera = useCallback(() => setCamera(undefined), []);
   const readBarcode = useCallback((barcode: string) => {
     setChecked(false);
+    setLinks(old => { const next = { ...old }; if (camera != null) delete next[camera]; return next; });
     setLines(old => old.map((line, i) => i === camera ? { ...line, barcode } : line));
     stopCamera();
   }, [camera, stopCamera]);
@@ -47,13 +54,24 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
   // The printed total covers the whole receipt, even rows excluded from the price history.
   const sum = lines.reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0) *
     (validQuantity(l.quantity) ? Number(l.quantity) : 0), 0);
-  const reason = ticket.total != null && sum !== ticket.total
-    ? "Verschil van " + formatEuro(Math.abs(sum - ticket.total))
-    : ticket.truncated ? "Onvolledig ticket" : aiScan && ticket.total == null ? "Geen ticketbedrag herkend" : "";
+  const total = totalText === undefined ? ticket.total ?? sum : parsePriceCents(totalText, 99_999_999);
+  const candidates = items.filter(item => item.id > 0 && !shopping.linkedItems?.includes(item.id) &&
+    (item.completed ? item.completedAt && brusselsDate(new Date(item.completedAt)) === day : today === day));
+  const matches = lines.map((line, index) => {
+    if (!line.selected || pricesOnly) return;
+    if (links[index] !== undefined) return candidates.find(c => c.id === links[index]);
+    const product = knownProduct(line, storeId, shopping.aliases);
+    const match = uniqueProduct(product, candidates);
+    if (match && (match.completed || packageCount(match) === Number(line.quantity))) return match;
+  });
+  const reason = total && sum !== total
+    ? "Verschil van " + formatEuro(Math.abs(sum - total))
+    : ticket.truncated ? "Onvolledig ticket" : !manual && ticket.total == null ? "Geen ticketbedrag herkend" : "";
   const invalidIndex = lines.findIndex(line => line.selected && (
     !line.name.trim() || !validQuantity(line.quantity) || !parsePriceCents(line.amount) ||
     (line.barcode && !barcodePattern.test(line.barcode))));
-  const valid = (!reason || checked) && selected.length > 0 && invalidIndex < 0;
+  const valid = (pricesOnly || (!!total && total <= 99_999_999)) && (!reason || checked) && selected.length > 0 && invalidIndex < 0;
+  const compact = ticket.lines.length > 3;
   const missing = !store ? "Kies een winkel" : !day || day > today ? "Controleer de aankoopdatum" :
     invalidIndex >= 0 ? "Controleer regel " + (invalidIndex + 1) : !selected.length ? "Vink een product aan" : "";
   const firstProblem = useRef<HTMLDivElement>(null);
@@ -61,21 +79,48 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
   const dayInput = useRef<HTMLInputElement>(null);
   const change = (i: number, patch: Partial<Draft>) => {
     setChecked(false);
+    if ("name" in patch || "barcode" in patch || "quantity" in patch) {
+      setLinks(old => { const next = { ...old }; delete next[i]; return next; });
+    }
     setLines(old => old.map((line, index) => i === index ? { ...line, ...patch } : line));
   };
 
   async function save() {
     if (!store || !valid || !day || day > today || busy || !online) return;
     const input: ShoppingAction = { action: "recordReceipt", store: store.id, day,
-      lines: selected.map(line => ({ name: line.name.trim(), cents: parsePriceCents(line.amount)!,
-        barcode: line.barcode || null, discounted: line.discounted })) };
+      ...(!pricesOnly && total ? { totalCents: total, listId } : {}),
+      lines: lines.flatMap((line, i) => line.selected ? [{
+        name: line.name.trim(), cents: parsePriceCents(line.amount)!, quantity: Number(line.quantity),
+        barcode: line.barcode || null, discounted: line.discounted,
+        matchId: matches[i]?.id ?? null,
+      }] : []) };
     setBusy(true);
     setError(false);
     try {
       await onAction(input);
-      done(store.name);
-    } catch { setError(true); setBusy(false); }
+      const count = new Set(matches.filter(Boolean)).size;
+      done(pricesOnly || !total ? "Alleen prijzen bewaard bij " + store.name + "." :
+        store.name + " · " + formatEuro(total) + " bij de gezinsuitgaven." +
+        (count ? " Gekoppeld aan " + count + (count === 1 ? " product." : " producten.") : ""));
+    } catch (e) {
+      if ((e as { duplicateReceipt?: boolean })?.duplicateReceipt) {
+        done("Dit kasticket zit al in de gezinsuitgaven. Er is niets dubbel geteld.", true);
+      } else { setError(true); setBusy(false); }
+    }
   }
+
+  // Only the initial read may trigger automatic submission. Edits and retries
+  // always stay under the shopper's control.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    if (!manual && !ticket.hasDiscount && !ticket.truncated && ticket.total === sum &&
+        detected && (!preferred || preferred === detected.id) && day === today &&
+        valid && (candidates.length === 0 || (matches.every((m, i) => m && packageCount(m) === Number(lines[i].quantity)) &&
+          new Set(matches).size === lines.length)) &&
+        lines.every(l => l.selected && !l.warning && !l.discounted)) void save();
+  }, []);
 
   return <form className="grid min-w-0 gap-3 text-sm" onSubmit={event => {
     event.preventDefault();
@@ -85,7 +130,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
       <legend className="sr-only">Controleer het kasticket</legend>
       <label className="grid min-w-0 gap-1 font-medium">Winkel
         <select ref={storeInput} className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base" required
-          value={store?.id ?? ""} onChange={event => { setStore(event.target.value); setChecked(false); }}>
+          value={store?.id ?? ""} onChange={event => { setStore(event.target.value); setLinks({}); setChecked(false); }}>
           <option value="">Kies een winkel</option>
           {stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
@@ -93,20 +138,47 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
       {ticket.chain && !detected && <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten. Controleer de winkel voor je opslaat.</p>}
       <div className="flex items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1 font-medium">Aankoopdatum
-          <Input ref={dayInput} type="date" min="1900-01-01" max={today} required value={day} onChange={e => { setDay(e.target.value); setChecked(false); }} />
+          <Input ref={dayInput} type="date" min="1900-01-01" max={today} required value={day} onChange={e => { setDay(e.target.value); setLinks({}); setChecked(false); }} />
         </label>
-        {!day && <Button type="button" variant="outline" onClick={() => { setDay(today); setChecked(false); }}>Vandaag</Button>}
+        {!day && <Button type="button" variant="outline" onClick={() => { setDay(today); setLinks({}); setChecked(false); }}>Vandaag</Button>}
       </div>
-      {ticket.total != null && sum !== ticket.total && <p role="status" className="rounded-lg bg-muted p-3">
-        Ticketbedrag {formatEuro(ticket.total)}, regels samen {formatEuro(sum)}. Controleer ontbrekende regels, aantallen en korting.
+      {!pricesOnly && <label className="grid gap-1 font-medium">Betaald totaal (€)
+        <Input inputMode="decimal" value={totalText ?? priceInputValue(ticket.total ?? sum)}
+          onChange={event => { setTotalText(event.target.value); setChecked(false); }} />
+        <span className="text-xs text-muted-foreground">{ticket.total == null && totalText === undefined
+          ? "Geschat uit de regels. Controleer het betaalde bedrag." : "Dit bedrag telt één keer mee voor je gezin."}</span>
+        {(!total || total > 99_999_999) && <span role="alert">Vul het betaalde bedrag in.</span>}
+      </label>}
+      <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5 accent-primary"
+        checked={pricesOnly} onChange={e => { setPricesOnly(e.target.checked); setChecked(false); }} />
+        Alleen prijzen bewaren</label>
+      {ticket.total != null && !!total && sum !== total && <p role="status" className="rounded-lg bg-muted p-3">
+        Ticketbedrag {formatEuro(total)}, regels samen {formatEuro(sum)}. Controleer ontbrekende regels, aantallen en korting.
       </p>}
       {ticket.hasDiscount && <p className="font-medium">Controleer de actieprijs en de korting per product.</p>}
       {ticket.truncated && <p role="status">Alleen de eerste 100 regels zijn ingelezen.</p>}
       <div>
         <h3 className="font-semibold">{lines.length === 1 ? "1 product" : lines.length + " producten"}</h3>
-        <p className="text-xs text-muted-foreground">Controleer de prijs per verpakking. Vink alleen juiste regels aan. Je budget blijft gelijk.</p>
+        <p className="text-xs text-muted-foreground">{compact ? "Tik op een regel om die aan te passen." : "Controleer de prijs per verpakking."}
+          {!pricesOnly && candidates.length > 0 && " Gekoppelde producten worden afgevinkt en niet dubbel geteld."}</p>
       </div>
-      {lines.map((line, index) => <div key={index} tabIndex={-1}
+      {lines.map((line, index) => compact && index < ticket.lines.length && !line.warning && !expanded.has(index)
+        ? <div key={index} className="flex min-w-0 items-center border-b py-1" tabIndex={-1}
+            ref={index === Math.max(0, invalidIndex) ? firstProblem : undefined}>
+            <label className="flex size-11 shrink-0 items-center">
+              <input type="checkbox" className="size-5 accent-primary" aria-label={"Regel " + (index + 1) + " bewaren"}
+                checked={line.selected} onChange={e => change(index, { selected: e.target.checked })} />
+            </label>
+            <button type="button" className="grid min-h-11 min-w-0 flex-1 grid-cols-[1fr_auto] items-center gap-x-2 text-left"
+              onClick={() => setExpanded(old => new Set(old).add(index))}>
+              <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{line.name}</span>
+              <span className="tabular-nums">{line.quantity} × {line.amount}</span>
+              <span className="col-span-2 text-xs text-muted-foreground">
+                {line.discounted && "Actieprijs · "}{matches[index]?.name ?? (candidates.length && !pricesOnly ? "Niet gekoppeld" : "Aanpassen")}
+              </span>
+            </button>
+          </div>
+        : <div key={index} tabIndex={-1}
         ref={index === Math.max(0, invalidIndex) ? firstProblem : undefined}
         className="grid min-w-0 gap-1 border-b pb-2">
         <div className="flex min-w-0 items-center">
@@ -132,6 +204,19 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
           {validQuantity(line.quantity) && parsePriceCents(line.amount)
             ? <span className="grid gap-1 text-right">Samen<strong className="leading-[44px]">{formatEuro(Number(line.quantity) * parsePriceCents(line.amount)!)}</strong></span> : null}
         </div>
+        {line.selected && !pricesOnly && candidates.length > 0 && <label className="grid gap-1 text-xs">
+          Op je lijst
+          <select className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base"
+            aria-label={"Koppel regel " + (index + 1)} value={matches[index]?.id ?? ""}
+            onChange={event => {
+              setLinks(old => ({ ...old, [index]: Number(event.target.value) || null }));
+              setChecked(false);
+            }}>
+            <option value="">Niet koppelen</option>
+            {candidates.filter(c => !c.barcode || !line.barcode || sameBarcode(c.barcode, line.barcode)).map(c =>
+              <option key={c.id} value={c.id}>{c.name}{c.completed ? " · afgevinkt" : ""}</option>)}
+          </select>
+        </label>}
         {line.selected && !validQuantity(line.quantity) && <p role="alert">Vul een aantal van 1 tot 999 in.</p>}
         {line.warning && <p className="ml-7 text-xs font-medium text-amber-800 dark:text-amber-300">{line.warning}
           {!line.selected && " · Niet geselecteerd"}</p>}
@@ -172,7 +257,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
       {error && <p role="alert">Opslaan mislukt. Controleer je verbinding en de gekozen winkel en probeer opnieuw.</p>}
       {!online && <p role="status">Verbind opnieuw om de prijzen te bewaren.</p>}
       <Button type="submit" disabled={!store || !day || day > today || busy || !valid || !online}>
-        {busy ? "Bewaren…" : selected.length === 1 ? "1 prijs bewaren" : selected.length + " prijzen bewaren"}
+        {busy ? "Bewaren…" : !pricesOnly ? "Kasticket bewaren" : selected.length === 1 ? "1 prijs bewaren" : selected.length + " prijzen bewaren"}
       </Button>
     </div>
   </form>;
@@ -187,7 +272,7 @@ export function ReceiptImport(props: Props) {
   const [ticket, setTicket] = useState<Ticket>();
   const [status, setStatus] = useState("Foto openen…");
   const [loading, setLoading] = useState(true);
-  const [saved, setSaved] = useState("");
+  const [saved, setSaved] = useState<{ message: string; duplicate?: boolean }>();
   const [manual, setManual] = useState(false);
   const content = useRef<HTMLDivElement>(null);
 
@@ -198,7 +283,7 @@ export function ReceiptImport(props: Props) {
     setManual(false);
     setLoading(true);
     setPreview("");
-    setSaved("");
+    setSaved(undefined);
     setStatus("Foto openen…");
     content.current?.scrollTo?.(0, 0);
     if (file.size > 20 * 1024 * 1024 || !file.type.startsWith("image/") || file.type === "image/svg+xml") {
@@ -240,10 +325,10 @@ export function ReceiptImport(props: Props) {
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent ref={content} className="grid-cols-[minmax(0,1fr)] rounded-2xl" onInteractOutside={event => event.preventDefault()}>
       <DialogHeader className="pr-10 text-left">
-        <DialogTitle>{saved ? "Prijzen bewaard" : "Kasticket toevoegen"}</DialogTitle>
-        <DialogDescription>{saved ? "Je vindt de prijzen bij " + saved + " onder Prijzen." :
-          local ? "Je foto blijft op dit toestel. Alleen de aangevinkte regels worden gedeeld met je familie." :
-          "Je kiest zelf hoe je het ticket leest. Alleen bevestigde prijzen worden bewaard voor je familie."}</DialogDescription>
+        <DialogTitle>{saved?.duplicate ? "Al verwerkt" : saved ? "Opgeslagen" : "Kasticket toevoegen"}</DialogTitle>
+        <DialogDescription>{saved ? saved.message : ticket?.lines.length ? "Controleer de herkende gegevens." :
+          local ? "Je foto blijft op dit toestel. Bij een volledige match verwerken we het ticket automatisch." :
+          "Bij een volledige match bewaren we het bedrag en vinken we je producten af. Bij twijfel controleer je eerst."}</DialogDescription>
       </DialogHeader>
       {saved ? <>
         <CheckCircle2 className="mx-auto size-10 text-primary" aria-hidden />
@@ -266,10 +351,10 @@ export function ReceiptImport(props: Props) {
           {!local && preview && <Button size="sm" variant="outline" onClick={() => setTicket(undefined)}>Uitsnede wijzigen</Button>}
           {!ticket?.lines.length && <Button variant="ghost" size="sm" onClick={() => setManual(true)}>Zelf invullen</Button>}
         </div>}
-        {(ticket?.lines.length || manual) ? <Review {...props} aiScan={!manual && !local}
+        {(ticket?.lines.length || manual) ? <Review {...props} manual={manual}
           ticket={manual ? { day: ticket?.day ?? "", chain: ticket?.chain, hasDiscount: false, truncated: false,
             total: undefined, lines: [{ name: "", cents: 0 }] } : ticket!}
-          done={name => { setSaved(name); content.current?.scrollTo?.(0, 0); }} /> : null}
+          done={(message, duplicate) => { setSaved({ message, duplicate }); content.current?.scrollTo?.(0, 0); }} /> : null}
       </>}
     </DialogContent>
   </Dialog>;

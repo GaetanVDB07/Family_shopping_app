@@ -187,7 +187,8 @@ test.describe.serial('mobile release flow', () => {
     await expect(page.getByText('SPAR Aalter', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Terug naar boodschappenlijst' }).click();
     await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Prijzen', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu openen' }).click();
+    await page.getByRole('menuitem', { name: 'Prijzen', exact: true }).click();
     const storeSelect = page.getByRole('combobox', { name: 'Winkel' });
     await expect(storeSelect.locator('option')).toHaveCount(2);
     await storeSelect.selectOption('spar-aalter');
@@ -230,14 +231,14 @@ test.describe.serial('mobile release flow', () => {
     await page.getByText('Barcode', { exact: true }).first().click();
     await page.getByLabel('Barcode 1').fill('3428271160068');
     const save = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/api/shopping/'));
-    await page.getByRole('button', { name: '2 prijzen bewaren' }).click();
-    expect((await save).postDataJSON()).toEqual({
-      action: 'recordReceipt', store: 'spar-aalter', day, lines: [
+    await page.getByRole('button', { name: 'Kasticket bewaren' }).click();
+    expect((await save).postDataJSON()).toMatchObject({
+      action: 'recordReceipt', store: 'spar-aalter', day, totalCents: 389, listId: null, lines: [
         { name: 'Melk', cents: 159, barcode: '3428271160068', discounted: false },
         { name: 'Brood', cents: 230, barcode: null, discounted: false },
       ],
     });
-    await expect(page.getByText('Prijzen bewaard')).toBeVisible();
+    await expect(page.getByText('Opgeslagen')).toBeVisible();
     const next = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Volgend kasticket' }).click();
     const sideways = await page.evaluate(() => {

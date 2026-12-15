@@ -1,5 +1,5 @@
 import { useLocation } from "wouter";
-import { Home, Menu, Settings } from "lucide-react";
+import { Home, Menu, Settings, Lightbulb, Store, Wallet } from "lucide-react";
 import type { UserFamilyMembership } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,9 +14,10 @@ interface UserMenuProps {
   currentFamily: UserFamilyMembership | undefined;
   isOfflineMembership: boolean;
   beforeNavigate: () => void;
+  openTool?: (tool: "Tips" | "Prijzen" | "Budget") => void;
 }
 
-export function UserMenu({ currentFamily, isOfflineMembership, beforeNavigate }: UserMenuProps) {
+export function UserMenu({ currentFamily, isOfflineMembership, beforeNavigate, openTool }: UserMenuProps) {
   const [, setLocation] = useLocation();
   const currentFamilyId = currentFamily?.familyId;
   const navigate = (path: string) => {
@@ -46,6 +47,13 @@ export function UserMenu({ currentFamily, isOfflineMembership, beforeNavigate }:
           </div>
         </div>
         <DropdownMenuSeparator />
+        {openTool && <>
+          {([["Prijzen", Store], ["Budget", Wallet], ["Tips", Lightbulb]] as const).map(([name, Icon]) =>
+            <DropdownMenuItem key={name} className="min-h-11" onSelect={() => openTool(name)}>
+              <Icon className="mr-2 size-4" />{name}
+            </DropdownMenuItem>)}
+          <DropdownMenuSeparator />
+        </>}
         <DropdownMenuItem onSelect={() => navigate("/families")}>
           <Home className="mr-2 h-4 w-4" />
           Alle families

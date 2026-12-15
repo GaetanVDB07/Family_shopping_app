@@ -1,6 +1,6 @@
 import type { GroceryItem } from "@shared/schema";
 import type { ShoppingData } from "@shared/shopping";
-import { sameBarcode } from "@shared/product";
+import { brusselsDate, sameBarcode } from "@shared/product";
 
 type Purchases = ShoppingData["purchases"];
 
@@ -85,16 +85,22 @@ export function familyPrices(purchases: Purchases, barcode: string) {
   }));
 }
 
-export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = new Date()) {
+export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = new Date(),
+  receipts: ShoppingData["receipts"] = [], estimate?: (item: GroceryItem) => number | undefined) {
+  const [year, monthNumber] = brusselsDate(now).split("-").map(Number);
   const months = [-2, -1, 0].map(offset => ({
-    date: new Date(now.getFullYear(), now.getMonth() + offset, 1),
+    date: new Date(year, monthNumber - 1 + offset, 1),
     cents: 0,
   }));
+  const addSpending = (day: string, cents: number) => {
+    const month = months.find(m => m.date.getMonth() + 1 === Number(day.slice(5, 7)) && m.date.getFullYear() === Number(day.slice(0, 4)));
+    if (month) month.cents += cents;
+  };
+  for (const receipt of receipts) addSpending(receipt.day, receipt.totalCents);
   const prices = new Map<string, { cents: number; at: number }>();
   for (const purchase of purchases) {
     const date = new Date(purchase.purchasedAt);
-    const month = months.find(m => m.date.getMonth() === date.getMonth() && m.date.getFullYear() === date.getFullYear());
-    if (month) month.cents += purchase.priceCents;
+    addSpending(brusselsDate(date), purchase.priceCents);
     const key = priceKey(purchase);
     if ((prices.get(key)?.at ?? 0) < date.getTime()) {
       prices.set(key, { cents: purchase.priceCents, at: date.getTime() });
@@ -105,7 +111,7 @@ export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = 
   let unknown = 0;
   let remaining = 0;
   for (const item of items) {
-    const cents = item.priceCents ?? prices.get(priceKey(item))?.cents;
+    const cents = item.priceCents ?? estimate?.(item) ?? prices.get(priceKey(item))?.cents;
     if (cents == null) {
       unknown++;
       continue;

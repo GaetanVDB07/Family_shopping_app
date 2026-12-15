@@ -1,13 +1,15 @@
-import { useRef, useState } from "react";
-import { CalendarDays, Lightbulb, Plus, ReceiptText, ScanBarcode, Store, Wallet, X } from "lucide-react";
+import { useContext, useRef, useState } from "react";
+import { CalendarDays, Plus, ReceiptText, X } from "lucide-react";
 import { ReceiptImport } from "./receipt-import";
 import { PriceTools } from "./price-tools";
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import type { ShoppingData, ShoppingAction } from "@shared/shopping";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
+import { sparName } from "@shared/store-prices";
+import { PriceHints } from "@/lib/price-hints";
 import { formatEuro } from "@/lib/euro";
 import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/shopping-insights";
 import { BarcodeScanner } from "./barcode-scanner";
@@ -24,7 +26,7 @@ export interface ShoppingToolsProps {
 }
 
 function Budget({ items, shopping, online }: Pick<ShoppingToolsProps, "items" | "shopping" | "online">) {
-  const { total, remaining, months, estimated, unknown } = budgetSummary(items, shopping.purchases);
+  const { total, remaining, months, estimated, unknown } = budgetSummary(items, shopping.purchases, new Date(), shopping.receipts, useContext(PriceHints)?.estimate);
   const spent = months[2].cents;
   const balance = shopping.budgetCents == null ? null : shopping.budgetCents - spent;
   const max = Math.max(...months.map(m => m.cents), 1);
@@ -33,7 +35,7 @@ function Budget({ items, shopping, online }: Pick<ShoppingToolsProps, "items" | 
       <h3 className="font-medium">Deze lijst</h3>
       <p className="text-2xl font-bold">{unknown === items.length && unknown > 0 ? "Nog geen prijzen" : formatEuro(total)}</p>
       <p>Nog te kopen voor {formatEuro(remaining)}</p>
-      {estimated > 0 && <p>{estimated} geschat op basis van de laatst betaalde prijs.</p>}
+      {estimated > 0 && <p>{estimated} geschat op basis van bekende prijzen.</p>}
       {unknown > 0 && <p>{unknown} zonder prijs, niet meegeteld.</p>}
     </div>
     {!online && <p role="status">Verbind met internet voor de actuele gezinsuitgaven.</p>}
@@ -44,8 +46,15 @@ function Budget({ items, shopping, online }: Pick<ShoppingToolsProps, "items" | 
       </p>
       {balance != null && <p>{balance < 0
         ? formatEuro(-balance) + " boven budget" : formatEuro(balance) + " over deze maand"}</p>}
-      <p className="text-muted-foreground">Afgevinkte producten met een prijs tellen mee voor alle lijsten samen.</p>
+      <p className="text-muted-foreground">Kastickets en afgevinkte producten met een prijs die nog niet aan een ticket gekoppeld zijn.</p>
     </div>}
+    {online && !!shopping.receipts?.length && <section>
+      <h3 className="font-semibold">Recente kastickets</h3>
+      {shopping.receipts.slice(0, 6).map((r, i) => <p key={i} className="flex justify-between gap-2 py-1">
+        <span>{r.day.split("-").reverse().join("/")} · {r.store.startsWith("spar-") ? sparName(r.store) : r.store}</span>
+        <strong>{formatEuro(r.totalCents)}</strong>
+      </p>)}
+    </section>}
     {online && <figure className="space-y-2">
       <figcaption className="font-semibold">Uitgaven per maand</figcaption>
       {months.map(({ date, cents }) => <div key={date.getTime()} className="flex items-center gap-3">
@@ -165,14 +174,16 @@ function Tips({ items, history, listId, shopping, onAdd, onAction, online }: Sho
 }
 
 const tools = [
-  { title: "Suggesties", label: "Tips", Icon: Lightbulb, description: "Gebaseerd op eerdere aankopen en je wekelijkse keuzes." },
-  { title: "Barcode scannen", label: "Scan", Icon: ScanBarcode, description: "Scan of typ een barcode. Camerabeelden blijven op je toestel." },
-  { title: "Budget", label: "Budget", Icon: Wallet, description: "Prijzen gelden voor de volledige hoeveelheid per product." },
-  { title: "Winkelprijzen", label: "Prijzen", Icon: Store, description: "Bekijk prijzen van je familie of voeg een kasticket of rekprijs toe." },
+  { title: "Suggesties", label: "Tips", description: "Gebaseerd op eerdere aankopen en je wekelijkse keuzes." },
+  { title: "Barcode scannen", label: "Scan", description: "Scan of typ een barcode. Camerabeelden blijven op je toestel." },
+  { title: "Budget", label: "Budget", description: "Prijzen gelden voor de volledige hoeveelheid per product." },
+  { title: "Winkelprijzen", label: "Prijzen", description: "Bekijk prijzen van je familie of voeg een kasticket of rekprijs toe." },
 ];
 
-export function ShoppingTools(props: ShoppingToolsProps) {
-  const [active, setActive] = useState<string>();
+export function ShoppingTools(props: ShoppingToolsProps & {
+  active?: string; setActive: (tool?: string) => void; shoppingMode?: boolean;
+}) {
+  const { active, setActive } = props;
   const picker = useRef<HTMLInputElement>(null);
   const preferred = useRef("");
   const [photo, setPhoto] = useState<File>();
@@ -181,19 +192,9 @@ export function ShoppingTools(props: ShoppingToolsProps) {
     preferred.current = store;
     picker.current?.click();
   }
-  const due = props.shopping.recurring.some(entry =>
-    entry.listId === props.listId && isDue(entry.lastAddedAt) &&
-    !props.items.some(item => !item.completed && itemKey(item.name) === itemKey(entry.name)));
-  return <div role="group" aria-label="Boodschaphulp" className={"grid min-w-0 gap-1 rounded-xl bg-muted/60 p-1 " +
-    (canImport ? "grid-cols-5" : "grid-cols-4")}>
-    {tools.map(({ title, label, Icon, description }) =>
+  return <>
+    {tools.map(({ title, label, description }) =>
       <Dialog key={label} open={active === label} onOpenChange={open => setActive(open ? label : undefined)}>
-        <DialogTrigger asChild>
-          <Button variant="ghost" className="min-w-0 gap-1 px-0 text-xs max-sm:flex-col sm:gap-2 sm:text-sm">
-            <Icon aria-hidden />{label}
-            {label === "Tips" && due && <span className="size-2 rounded-full bg-primary"><span className="sr-only">Wekelijkse suggesties beschikbaar</span></span>}
-          </Button>
-        </DialogTrigger>
         <DialogContent className="grid-cols-[minmax(0,1fr)] rounded-2xl">
           <DialogHeader className="pr-10 text-left">
             <DialogTitle>{title}</DialogTitle>
@@ -205,19 +206,20 @@ export function ShoppingTools(props: ShoppingToolsProps) {
           {label === "Prijzen" && active === label && <PriceTools key={props.familyId} {...props} onTicket={choose} />}
         </DialogContent>
       </Dialog>)}
-    {canImport && <Button variant="ghost" aria-label="Kasticket toevoegen"
-      className="min-w-0 gap-1 px-0 text-xs max-sm:flex-col sm:gap-2 sm:text-sm" onClick={() => choose()}>
-      <ReceiptText aria-hidden />Kasticket
-    </Button>}
+    {!props.shoppingMode && props.online &&
+      <Button variant="outline" aria-label="Kasticket toevoegen" className="w-full rounded-xl family-ink"
+        onClick={() => canImport ? choose() : setActive("Prijzen")}>
+        <ReceiptText aria-hidden />Kasticket toevoegen
+      </Button>}
     <input ref={picker} type="file" accept="image/*" hidden aria-label="Ticketfoto" onChange={event => {
       const file = event.target.files?.[0];
       event.target.value = "";
       if (file) { setActive(undefined); setPhoto(file); }
     }} />
-    {photo && <ReceiptImport key={props.familyId} familyId={props.familyId} file={photo} preferred={preferred.current}
+    {photo && <ReceiptImport key={props.familyId} familyId={props.familyId} file={photo} preferred={preferred.current} items={props.items} listId={props.listId}
       shopping={props.shopping} onAction={props.onAction} online={props.online} onClose={() => setPhoto(undefined)}
       onRetry={() => choose(preferred.current)} />}
-  </div>;
+  </>;
 }
 
 export default ShoppingTools;
