@@ -10,9 +10,7 @@ const packageJson = JSON.parse(
 ) as { version: string };
 
 export default defineConfig(({ mode }) => ({
-  plugins: [
-    react(),
-  ],
+  plugins: [react()],
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
   },

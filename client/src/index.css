@@ -3,210 +3,159 @@
 @tailwind utilities;
 
 :root {
-  --background: hsl(0, 0%, 100%);
-  --foreground: hsl(20, 14.3%, 4.1%);
-  --muted: hsl(60, 4.8%, 95.9%);
-  --muted-foreground: hsl(25, 5.3%, 44.7%);
-  --popover: hsl(0, 0%, 100%);
-  --popover-foreground: hsl(20, 14.3%, 4.1%);
-  --card: hsl(0, 0%, 100%);
-  --card-foreground: hsl(20, 14.3%, 4.1%);
-  --border: hsl(20, 5.9%, 90%);
-  --input: hsl(20, 5.9%, 90%);
-  --primary: hsl(122, 39%, 36%);
-  --primary-foreground: hsl(0, 0%, 100%);
-  --secondary: hsl(60, 4.8%, 95.9%);
-  --secondary-foreground: hsl(24, 9.8%, 10%);
-  --accent: hsl(60, 4.8%, 95.9%);
-  --accent-foreground: hsl(24, 9.8%, 10%);
-  --destructive: hsl(0, 84.2%, 60.2%);
-  --destructive-foreground: hsl(60, 9.1%, 97.8%);
-  --ring: hsl(20, 14.3%, 4.1%);
-  --radius: 0.5rem;
-
-  /* Custom colors for grocery app */
-  --primary-light: hsl(122, 39%, 60%);
-  --accent-orange: hsl(36, 100%, 50%);
-  --surface: hsl(0, 0%, 100%);
-  --background-light: hsl(0, 0%, 98%);
-}
-
-/* Mobile-first responsive design */
-@media (max-width: 768px) {
-  :root {
-    --radius: 0.75rem; /* Larger border radius for mobile */
-  }
+  color-scheme: light;
+  --background: 168 18% 97%;
+  --foreground: 169 32% 12%;
+  --muted: 162 16% 93%;
+  --muted-foreground: 165 11% 35%;
+  --popover: 0 0% 100%;
+  --popover-foreground: var(--foreground);
+  --card: 0 0% 100%;
+  --card-foreground: var(--foreground);
+  --border: 161 14% 86%;
+  --input: 162 10% 70%;
+  --primary: 122 39% 36%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: 153 26% 91%;
+  --accent-foreground: 158 69% 19%;
+  --destructive: 0 73% 41%;
+  --destructive-foreground: 0 0% 100%;
+  --ring: 165 63% 25%;
+  --radius: 0.875rem;
+  --ink: 151 68% 23%;
+  --ink-dark: 151 57% 72%;
 }
 
 .dark {
-  --background: hsl(240, 10%, 3.9%);
-  --foreground: hsl(0, 0%, 98%);
-  --muted: hsl(240, 3.7%, 15.9%);
-  --muted-foreground: hsl(240, 5%, 64.9%);
-  --popover: hsl(240, 10%, 3.9%);
-  --popover-foreground: hsl(0, 0%, 98%);
-  --card: hsl(240, 10%, 3.9%);
-  --card-foreground: hsl(0, 0%, 98%);
-  --border: hsl(240, 3.7%, 15.9%);
-  --input: hsl(240, 3.7%, 15.9%);
-  --primary: hsl(122, 39%, 36%);
-  --primary-foreground: hsl(0, 0%, 100%);
-  --secondary: hsl(240, 3.7%, 15.9%);
-  --secondary-foreground: hsl(0, 0%, 98%);
-  --accent: hsl(240, 3.7%, 15.9%);
-  --accent-foreground: hsl(0, 0%, 98%);
-  --destructive: hsl(0, 62.8%, 30.6%);
-  --destructive-foreground: hsl(0, 0%, 98%);
-  --ring: hsl(240, 4.9%, 83.9%);
-  --radius: 0.5rem;
-
-  /* Custom colors for dark mode */
-  --primary-light: hsl(122, 39%, 60%);
-  --accent-orange: hsl(36, 100%, 50%);
-  --surface: hsl(240, 10%, 3.9%);
-  --background-light: hsl(240, 10%, 5%);
+  color-scheme: dark;
+  --background: 168 19% 8%;
+  --foreground: 156 14% 96%;
+  --muted: 166 12% 18%;
+  --muted-foreground: 162 10% 74%;
+  --popover: 166 15% 13%;
+  --popover-foreground: var(--foreground);
+  --card: 166 15% 12%;
+  --card-foreground: var(--foreground);
+  --border: 166 11% 24%;
+  --input: 166 9% 42%;
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: 162 24% 21%;
+  --accent-foreground: 156 44% 88%;
+  --destructive: 0 69% 71%;
+  --destructive-foreground: 0 80% 10%;
+  --ring: 154 52% 72%;
 }
 
-/* Base styles for mobile optimization */
-* {
-  border-color: var(--border);
-}
+/* Keep white on every filled button. Accent text gets its own shade in dark mode. */
+[data-family-color="teal"]   { --primary: 170 78% 25%; --ink-dark: 168 59% 69%; }
+[data-family-color="blue"]   { --primary: 217 70% 42%; --ink-dark: 213 96% 79%; }
+[data-family-color="violet"] { --primary: 263 55% 43%; --ink-dark: 263 90% 82%; }
+[data-family-color="rose"]   { --primary: 342 68% 39%; --ink-dark: 342 87% 81%; }
+[data-family-color="amber"]  { --primary: 32 89% 29%; --ink-dark: 39 96% 70%; }
+[data-family-color] { --ink: var(--primary); }
+.family-ink { color: hsl(var(--ink)); }
+.dark .family-ink { color: hsl(var(--ink-dark)); }
 
-html,
-body,
-#root {
-  min-height: 100%;
-}
+* { border-color: hsl(var(--border)); }
+html, body, #root { min-height: 100%; }
+html { scroll-padding-top: calc(6rem + env(safe-area-inset-top)); }
 
 body {
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: var(--background);
-  color: var(--foreground);
-  /* Mobile-specific enhancements */
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
   touch-action: manipulation;
   -webkit-text-size-adjust: 100%;
-  /* Smooth scrolling for mobile */
-  -webkit-overflow-scrolling: touch;
-  overflow-x: hidden;
 }
 
-/* Better mobile tap highlights */
 button, a, [role="button"] {
-  -webkit-tap-highlight-color: rgba(0, 0, 0, 0.1);
+  -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
 
-/* Safe area support for mobile devices */
-@supports (padding: env(safe-area-inset-top)) {
-  .safe-top {
-    padding-top: env(safe-area-inset-top);
-  }
-  
-  .safe-bottom {
-    padding-bottom: env(safe-area-inset-bottom);
-  }
+button:not(:disabled):active { filter: brightness(0.94); }
+input, textarea { scroll-margin-block: 1rem; }
+h1, h2, h3 { text-wrap: balance; }
+
+.entry-screen {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(1rem,env(safe-area-inset-top)) max(0.875rem,env(safe-area-inset-right))
+    max(1rem,env(safe-area-inset-bottom)) max(0.875rem,env(safe-area-inset-left));
+  background: radial-gradient(ellipse at 50% 0%, hsl(var(--primary) / 0.1), transparent 70%);
 }
 
-/* Custom grocery app styles */
-.primary {
-  background-color: var(--primary);
+.entry-panel {
+  width: min(100%, 26rem);
+  min-width: 0;
+  border-radius: 1.5rem;
+  box-shadow: 0 1.25rem 3.5rem -2rem hsl(var(--foreground) / 0.22);
 }
 
-.primary-light {
-  background-color: var(--primary-light);
+.page-panel {
+  margin-inline: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  max-width: 28rem;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
-.accent-orange {
-  color: var(--accent-orange);
+.page-top {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: max(0.75rem,env(safe-area-inset-top)) 1rem 0.75rem;
+  border-bottom: 1px solid hsl(var(--border));
+  background: hsl(var(--background) / 0.97);
 }
 
-/* Mobile-specific animations */
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+@media (prefers-reduced-motion: no-preference) {
+  .entry-panel, .page-body { animation: enter 200ms ease-out; }
+  .check-mark { animation: check 180ms ease-out; }
 }
 
-@keyframes slideDown {
-  from {
-    opacity: 0;
-    transform: translateY(-20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+@keyframes enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-/* Pull to refresh indicator */
-.pull-refresh-indicator {
-  transition: transform 0.2s ease-out, opacity 0.2s ease-out;
-}
-
-/* Swipe gesture feedback */
-.swipe-delete {
-  transition: transform 0.3s ease-out, opacity 0.3s ease-out;
-}
-
-.swipe-delete.swiping {
-  transform: translateX(var(--swipe-distance, 0));
-}
-
-/* Better mobile touch targets */
-@media (max-width: 768px) {
-  .touch-target {
-    min-height: 44px;
-    min-width: 44px;
-  }
-  
-  /* Larger text for better readability on mobile */
-  .mobile-text {
-    font-size: 16px;
-    line-height: 1.5;
-  }
-  
-  /* Enhanced button sizing for mobile */
-  .mobile-button {
-    padding: 12px 20px;
-    font-size: 16px;
-    border-radius: 12px;
-  }
+@keyframes check {
+  from { transform: scale(0.6); }
+  65% { transform: scale(1.12); }
+  to { transform: scale(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+@media (prefers-contrast: more) {
+  :root, .dark {
+    --muted-foreground: var(--foreground);
+    --border: var(--foreground);
+    --input: var(--foreground);
+  }
+  :focus-visible { outline: 3px solid currentColor !important; outline-offset: 3px; }
+}
+
+@media (forced-colors: active) {
+  button, input, textarea { border: 1px solid ButtonText; }
+  button[aria-pressed="true"] { outline: 2px solid Highlight; }
+  :focus-visible { outline: 3px solid Highlight !important; }
 }

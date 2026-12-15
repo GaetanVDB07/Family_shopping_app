@@ -1,3 +1,4 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@supabase/supabase-js', () => ({
@@ -22,23 +23,18 @@ vi.mock('pg', () => ({
   Pool: vi.fn(function Pool() {
     return {
       on: vi.fn(),
-      query: vi.fn(async (sql: string, params?: unknown[]) => {
-        if (pgQueryHandler) {
-          return pgQueryHandler(sql, params);
-        }
-        return undefined;
-      }),
+      query: vi.fn(),
     };
   }),
 }));
 
 let fakeDb: ReturnType<typeof createFakeDb>;
-let pgQueryHandler: ((sql: string, params?: unknown[]) => Promise<unknown>) | undefined;
 let fakeDbConfig: {
   memberFamilyIds: string[];
   groceryItems: Record<string, Array<Record<string, unknown>>>;
   deleteReturning?: Array<Record<string, unknown>>;
   existingItemCompleted?: boolean;
+  role?: 'admin' | 'member';
 };
 
 vi.mock('drizzle-orm/node-postgres', () => ({
@@ -146,6 +142,12 @@ function selectRowsFor(condition: any, selectedFields?: Record<string, unknown>)
     }];
   }
 
+  const rowId = params.find(value => typeof value === 'number');
+  if (!selectedFields && rowId !== undefined) {
+    const item = fakeDbConfig.groceryItems[familyId]?.find(row => row.id === rowId);
+    return item ? [{ archivedAt: null, addedBy: 'user-1', ...item }] : [];
+  }
+
   if (!fakeDbConfig.memberFamilyIds.includes(familyId)) {
     return [];
   }
@@ -155,7 +157,7 @@ function selectRowsFor(condition: any, selectedFields?: Record<string, unknown>)
     userId: 'user-1',
     userEmail: 'user1@test.dev',
     userName: 'User One',
-    role: 'member',
+    role: fakeDbConfig.role ?? 'member',
   }];
 }
 
@@ -184,7 +186,11 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
       return this;
     },
     limit() {
-      return Promise.resolve(this.rows);
+      return this;
+    },
+    for(mode: string) {
+      fakeDb.locks.push(mode);
+      return this;
     },
     then(resolve: any, reject: any) {
       return Promise.resolve(this.rows).then(resolve, reject);
@@ -194,6 +200,9 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
 
 function createFakeDb() {
   return {
+    transaction: vi.fn(async (callback) => callback(fakeDb)),
+    locks: [] as string[],
+    execute: vi.fn(),
     insertedValues: null as any,
     lastUpdates: null as any,
     updateWhereParams: [] as unknown[],
@@ -345,19 +354,73 @@ describe('grocery item family scoping', () => {
       existingItemCompleted: true,
     };
     fakeDb = createFakeDb();
-    pgQueryHandler = async (sql, params) => {
+    fakeDb.execute.mockImplementation(async (statement) => {
+      const { sql, params } = new PgDialect().sqlToQuery(statement);
       if (sql.includes('unnest') && sql.includes('sort_order')) {
-        const [orderedIds, sortOrders, familyId] = params as [number[], number[], string];
+        const [orderedIds, familyId] = params as [number[], string];
         const items = fakeDbConfig.groceryItems[familyId] ?? [];
         orderedIds.forEach((id, index) => {
           const target = items.find((item) => item.id === id);
           if (target) {
-            target.sortOrder = sortOrders[index];
+            target.sortOrder = index;
           }
         });
       }
       return undefined;
-    };
+    });
+  });
+
+  it('accepts a changed field when only unrelated fields were edited remotely', async () => {
+    const response = await request('PATCH', '/api/grocery-items/2', {
+      familyId: 'family-2', quantity: '3', expected: { archivedAt: null, quantity: '2' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(fakeDb.lastUpdates).toEqual({ quantity: '3' });
+    expect(fakeDb.locks).toEqual(['update', 'share', 'update']);
+  });
+
+  it.each(['PATCH', 'DELETE'])('rejects stale %s requests before writing', async (method) => {
+    const response = await request(method, '/api/grocery-items/2?familyId=family-2', {
+      familyId: 'family-2', quantity: '3', expected: { archivedAt: null, quantity: '1' },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+    expect(fakeDb.delete).not.toHaveBeenCalled();
+  });
+
+  it('refuses to reopen an item archived by another shopper', async () => {
+    Object.assign(fakeDbConfig.groceryItems['family-2'][0], { archivedAt: new Date(), completed: true });
+    const response = await request('PATCH', '/api/grocery-items/2', {
+      familyId: 'family-2', completed: false, expected: { archivedAt: null, completed: true },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
+  it('returns an already applied toggle without changing the purchase time', async () => {
+    fakeDbConfig.groceryItems['family-2'][0].completed = true;
+    const response = await request('PATCH', '/api/grocery-items/2', {
+      familyId: 'family-2', completed: true, expected: { archivedAt: null, completed: false },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes an absent item from revoked membership', async () => {
+    const patch = { familyId: 'family-2', completed: true, expected: { archivedAt: null, completed: false } };
+    expect((await request('PATCH', '/api/grocery-items/42', patch)).statusCode).toBe(404);
+    fakeDbConfig.memberFamilyIds = ['family-1'];
+    expect((await request('PATCH', '/api/grocery-items/42', patch)).statusCode).toBe(403);
+  });
+
+  it('validates, accepts and limits authenticated client error reports', async () => {
+    const path = '/api/client-errors';
+    const report = { kind: 'render', name: 'Error', version: '1.13.0', screen: 'settings' };
+    expect((await request('POST', path, {})).statusCode).toBe(400);
+    const response = await request('POST', path, report);
+    expect(response.statusCode).toBe(204);
+    expect(response.body).toBeUndefined();
+    expect((await request('POST', path, report)).statusCode).toBe(429);
   });
 
   it('returns grocery items for a family the user belongs to', async () => {
@@ -449,6 +512,39 @@ describe('grocery item family scoping', () => {
 
     expect(res.statusCode).toBe(201);
     expect(fakeDb.insertedValues.notes).toBe('Halfvolle melk');
+  });
+
+  it('acknowledges a retried offline create without duplicating an already completed item', async () => {
+    const input = {
+      name: 'Milk', familyId: 'family-2', completed: true, clientMutationId: 'queue-id',
+    };
+    fakeDb.execute.mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 1 })
+      .mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rows: [{ item_id: 10 }] });
+    const first = await request('POST', '/api/grocery-items', input);
+    const retry = await request('POST', '/api/grocery-items', input);
+    expect(first.body).toMatchObject({ id: 10, completed: true, completedAt: expect.any(Date) });
+    expect(retry.body).toMatchObject({ id: 10, completed: true, familyId: 'family-2' });
+    expect(fakeDb.insert).toHaveBeenCalledOnce();
+    expect(fakeDb.transaction).toHaveBeenCalledTimes(2);
+    fakeDbConfig.memberFamilyIds = ['family-1'];
+    const denied = await request('POST', '/api/grocery-items', input);
+    expect(denied.statusCode).toBe(403);
+    expect(fakeDb.execute).toHaveBeenCalledTimes(4);
+  });
+
+  it('clears explicit nulls without overwriting omitted fields', async () => {
+    const response = await request('PATCH', '/api/grocery-items/10', {
+      notes: null, unit: null, quantity: null, familyId: 'family-2',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(fakeDb.lastUpdates).toEqual({ notes: null, unit: null, quantity: null });
+  });
+
+  it('skips member lookup when the active list contains display-name snapshots', async () => {
+    fakeDbConfig.groceryItems['family-2'][0].addedByName = 'Snapshot';
+    const response = await request('GET', '/api/grocery-items/family-2');
+    expect(response.body[0].addedBy).toBe('Snapshot');
+    expect(fakeDb.select).toHaveBeenCalledTimes(2);
   });
 
   it('stores optional quantity and unit when creating an item', async () => {
@@ -586,19 +682,92 @@ describe('grocery item family scoping', () => {
   });
 
   it('persists reorder with a single batch SQL update', async () => {
-    const { Pool } = await import('pg');
-    const poolInstance = vi.mocked(Pool).mock.results.at(-1)?.value as {
-      query: ReturnType<typeof vi.fn>;
-    };
-
     await request('PATCH', '/api/grocery-items/reorder', {
       familyId: 'family-1',
       orderedIds: [3, 1],
     });
 
-    expect(poolInstance.query).toHaveBeenCalledTimes(1);
-    expect(String(poolInstance.query.mock.calls[0][0])).toContain('unnest');
+    expect(fakeDb.transaction).toHaveBeenCalledOnce();
+    expect(fakeDb.execute).toHaveBeenCalledOnce();
+    const statement = new PgDialect().sqlToQuery(fakeDb.execute.mock.calls[0][0]);
+    expect(statement.sql).toContain('unnest');
+    expect(statement.sql).toContain('gi.list_id IS NULL');
+    expect(statement.sql).toContain('IS DISTINCT FROM');
+    expect(statement.params).toEqual([[3, 1], 'family-1']);
     expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
+  it('scopes both parts of clear and reorder to the same named list', async () => {
+    const listId = 'c0d47a4d-b029-40c5-aeea-92788be1fe03';
+    const reorder = await request('PATCH', '/api/grocery-items/reorder', {
+      familyId: 'family-1', orderedIds: [3, 1], listId,
+    });
+    expect(reorder.statusCode).toBe(200);
+    const statement = new PgDialect().sqlToQuery(fakeDb.execute.mock.calls[0][0]);
+    expect(statement.sql).toContain('gi.list_id =');
+    expect(statement.params).toEqual([[3, 1], 'family-1', listId]);
+    const cleared = await request('DELETE', '/api/grocery-items/delete-all/family-1?listId=' + listId);
+    expect(cleared.statusCode).toBe(200);
+    expect(fakeDb.updateWhereParams).toContain(listId);
+    expect(fakeDb.deleteWhereParams).toContain(listId);
+  });
+
+  it('rejects invalid and conflicting list selections before changing any rows', async () => {
+    const path = '/api/grocery-items/mark-all-completed/family-1?listId=';
+    expect((await request('PATCH', path + 'bad')).statusCode).toBe(400);
+    expect((await request('PATCH', path + 'c0d47a4d-b029-40c5-aeea-92788be1fe03', { listId: null })).statusCode).toBe(400);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
+  it('disallows creating grocery rows for a list outside the family', async () => {
+    fakeDb.execute.mockResolvedValueOnce({ rowCount: 0 });
+    const response = await request('POST', '/api/grocery-items', {
+      familyId: 'family-1', listId: 'c0d47a4d-b029-40c5-aeea-92788be1fe03', name: 'Kaas',
+    });
+    expect(response.statusCode).toBe(404);
+    expect(fakeDb.insert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['POST', '/api/grocery-items', { name: 'Melk', familyId: 'family-2' }],
+    ['PATCH', '/api/grocery-items/10', { completed: true, familyId: 'family-2' }],
+    ['DELETE', '/api/grocery-items/10?familyId=family-2', undefined],
+    ['PATCH', '/api/grocery-items/reorder', { orderedIds: [2], familyId: 'family-2' }],
+    ['DELETE', '/api/grocery-items/delete-all/family-2', undefined],
+    ['PATCH', '/api/grocery-items/mark-all-pending/family-2', undefined],
+    ['PATCH', '/api/grocery-items/mark-all-completed/family-2', undefined],
+  ] as const)('locks the family and rechecks access before %s %s', async (method, url, body) => {
+    fakeDbConfig.memberFamilyIds = ['family-1'];
+    const res = await request(method, url, body);
+    expect(res.statusCode).toBe(403);
+    expect(fakeDb.transaction).toHaveBeenCalledOnce();
+    expect(fakeDb.locks).toEqual(['update', 'share']);
+    expect(fakeDb.insert).not.toHaveBeenCalled();
+    expect(fakeDb.update).not.toHaveBeenCalled();
+    expect(fakeDb.delete).not.toHaveBeenCalled();
+    expect(fakeDb.execute).not.toHaveBeenCalled();
+  });
+
+  it('uses the same transaction for both halves of a clear and reports commit failure safely', async () => {
+    const tx = createFakeDb();
+    fakeDb.transaction.mockImplementationOnce(async (callback) => {
+      await callback(tx);
+      throw Object.assign(new Error('SQL params: private shopping notes'), { status: 413 });
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await request('DELETE', '/api/grocery-items/delete-all/family-2');
+      expect(tx.delete).toHaveBeenCalledOnce();
+      expect(tx.update).toHaveBeenCalledOnce();
+      expect(fakeDb.delete).not.toHaveBeenCalled();
+      expect(fakeDb.update).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(500);
+      expect(res.body).toEqual({ message: 'Internal server error' });
+      expect(error).toHaveBeenCalledOnce();
+      expect(JSON.stringify(error.mock.calls)).not.toContain('private shopping notes');
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it('rejects reorder requests that omit pending items', async () => {

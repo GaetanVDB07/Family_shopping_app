@@ -25,8 +25,9 @@ const mockChannel = {
   unsubscribe: vi.fn(async () => undefined),
 };
 
-vi.mock('@/lib/supabase', () => ({
+vi.mock('@/lib/realtime', () => ({
   default: {
+    setAuth: vi.fn(async () => undefined),
     channel: vi.fn(() => mockChannel),
   },
 }));
@@ -37,7 +38,6 @@ describe('useWebSocket', () => {
   const onItemAdded = vi.fn();
   const onItemUpdated = vi.fn();
   const onItemDeleted = vi.fn();
-  const onSync = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -82,7 +82,6 @@ describe('useWebSocket', () => {
         onItemAdded,
         onItemUpdated,
         onItemDeleted,
-        onSync,
       }),
     );
 
@@ -100,7 +99,6 @@ describe('useWebSocket', () => {
         onItemAdded,
         onItemUpdated,
         onItemDeleted,
-        onSync,
         onResync,
       }),
     );
@@ -125,7 +123,6 @@ describe('useWebSocket', () => {
         onItemAdded,
         onItemUpdated,
         onItemDeleted,
-        onSync,
       }),
     );
 
@@ -152,7 +149,6 @@ describe('useWebSocket', () => {
         onItemAdded,
         onItemUpdated,
         onItemDeleted,
-        onSync,
       }),
     );
 
@@ -173,6 +169,9 @@ describe('useWebSocket', () => {
 
     expect(onItemAdded).toHaveBeenCalledWith({
       id: 12,
+      listId: null,
+      priceCents: null,
+      barcode: null,
       name: 'Melk',
       quantity: null,
       unit: null,
@@ -196,7 +195,6 @@ describe('useWebSocket', () => {
         onItemAdded,
         onItemUpdated,
         onItemDeleted,
-        onSync,
       }),
     );
 
@@ -225,7 +223,6 @@ describe('useWebSocket', () => {
         onItemAdded,
         onItemUpdated,
         onItemDeleted,
-        onSync,
       }),
     );
 
@@ -258,7 +255,6 @@ describe('useWebSocket', () => {
         onItemAdded,
         onItemUpdated,
         onItemDeleted,
-        onSync,
       }),
     );
 
@@ -286,6 +282,21 @@ describe('useWebSocket', () => {
     });
   });
 
+  it('ignores a delayed CLOSED and row event after unsubscribe', async () => {
+    vi.useFakeTimers();
+    const { unmount } = renderHook(() => useWebSocket({
+      familyId: 'family-1', onItemAdded, onItemUpdated, onItemDeleted,
+    }));
+    await vi.advanceTimersByTimeAsync(0);
+    const previousHandler = channelHandlers.UPDATE;
+    unmount();
+    subscribeStatusCallback?.('CLOSED');
+    previousHandler({ new: { family_id: 'family-1', id: 2 } });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(mockChannel.subscribe).toHaveBeenCalledTimes(1);
+    expect(onItemUpdated).not.toHaveBeenCalled();
+  });
+
   it('unsubscribes from the previous channel when the family changes', async () => {
     const { rerender } = renderHook(
       ({ familyId }) =>
@@ -294,7 +305,6 @@ describe('useWebSocket', () => {
           onItemAdded,
           onItemUpdated,
           onItemDeleted,
-          onSync,
         }),
       { initialProps: { familyId: 'family-1' as string | null } },
     );

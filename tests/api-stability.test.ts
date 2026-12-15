@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetJoinRateLimitState } from '../shared/join-security.js';
+import { getTableName } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -31,6 +32,7 @@ vi.mock('pg', () => ({
 type FakeDbConfig = {
   membershipCount?: number;
   membershipFamilyId?: string | null;
+  role?: string;
   groceryItems?: Array<Record<string, unknown>>;
 };
 
@@ -75,7 +77,9 @@ function conditionParams(condition: unknown): unknown[] {
 function createSelectBuilder(selectedFields?: Record<string, unknown>) {
   return {
     rows: [] as unknown[],
-    from() {
+    table: '',
+    from(table: Parameters<typeof getTableName>[0]) {
+      this.table = getTableName(table);
       return this;
     },
     innerJoin() {
@@ -86,6 +90,19 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
     },
     where(condition: unknown) {
       const params = conditionParams(condition);
+
+      if (this.table === 'grocery_items') {
+        const familyItems = (fakeDbConfig.groceryItems ?? []).filter((item) => params.includes(item.familyId));
+        if (selectedFields && 'count' in selectedFields) {
+          this.rows = [{ count: familyItems.length - fakeDb.deletedItemIds.length }];
+        } else {
+          const query = new PgDialect().sqlToQuery(condition as any);
+          expect(query.sql).toContain('"archived_at" is null');
+          expect(query.params).toContain(false);
+          this.rows = familyItems.filter((item) => !item.archivedAt && !item.completed);
+        }
+        return this;
+      }
 
       if (selectedFields && 'count' in selectedFields) {
         this.rows = [{ count: fakeDbConfig.membershipCount ?? 1 }];
@@ -126,15 +143,16 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
         userId: 'user-1',
         userEmail: 'user1@test.dev',
         userName: 'User One',
-        role: 'member',
+        role: fakeDbConfig.role ?? 'member',
       }];
       return this;
     },
     orderBy() {
       return this;
     },
+    for() { return this; },
     limit() {
-      return Promise.resolve(this.rows);
+      return this;
     },
     then(resolve: (value: unknown) => unknown, reject: (reason?: unknown) => unknown) {
       return Promise.resolve(this.rows).then(resolve, reject);
@@ -143,7 +161,13 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
 }
 
 function createFakeDb() {
+  let attempts = 0;
   return {
+    execute: vi.fn(async () => ({ rows: [] as unknown[] })),
+    transaction: vi.fn(async (callback) => callback(fakeDb)),
+    chargeAttempt() {
+      fakeDb.execute.mockResolvedValueOnce({ rows: [{ attempts: ++attempts, retry_ms: '1000' }] });
+    },
     deletedItemIds: [] as number[],
     select: vi.fn((fields?: Record<string, unknown>) => createSelectBuilder(fields)),
     insert: vi.fn(() => ({
@@ -161,11 +185,9 @@ function createFakeDb() {
     delete: vi.fn(() => ({
       where: (condition: unknown) => {
         const params = conditionParams(condition);
-        const itemId = params.find((value) => typeof value === 'number');
-        if (typeof itemId === 'number') {
-          fakeDb.deletedItemIds.push(itemId);
-        }
-        return Promise.resolve({ rowCount: 1 });
+        const ids = params.filter((value): value is number => typeof value === 'number');
+        fakeDb.deletedItemIds.push(...ids);
+        return { returning: async () => ids.map((id) => ({ id })) };
       },
     })),
   };
@@ -214,7 +236,6 @@ async function request(method: string, url: string, body?: unknown) {
 describe('API stability hardening', () => {
   beforeEach(() => {
     vi.resetModules();
-    resetJoinRateLimitState();
     process.env.NODE_ENV = 'development';
     process.env.DATABASE_URL = 'postgres://test';
     process.env.SUPABASE_URL = 'http://supabase.test';
@@ -247,6 +268,27 @@ describe('API stability hardening', () => {
     expect(res.body).toMatchObject({ message: 'Access denied: Not a member of this family' });
   });
 
+  it('restricts development cleanup to administrators', async () => {
+    const res = await request('POST', '/api/cleanup-duplicates', { familyId: 'family-1' });
+    expect(res.statusCode).toBe(403);
+    expect(fakeDb.delete).not.toHaveBeenCalled();
+  });
+
+  it('only removes matching pending copies in the requested family', async () => {
+    fakeDbConfig.role = 'admin';
+    fakeDbConfig.groceryItems!.push(
+      { id: 4, name: 'Melk', familyId: 'family-1', notes: 'Lactosevrij' },
+      { id: 5, name: 'Melk', familyId: 'family-1', completed: true },
+      { id: 6, name: 'Melk', familyId: 'family-1', archivedAt: new Date() },
+      { id: 7, name: 'Melk', familyId: 'family-2' },
+    );
+    const res = await request('POST', '/api/cleanup-duplicates', { familyId: 'family-1' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ duplicatesRemoved: 1, totalItemsAfter: 4 });
+    expect(fakeDb.deletedItemIds).toEqual([2]);
+    expect(fakeDb.transaction).toHaveBeenCalledOnce();
+  });
+
   it('requires familyId when creating grocery items for multi-family users (#74)', async () => {
     fakeDbConfig.membershipCount = 2;
 
@@ -275,10 +317,13 @@ describe('API stability hardening', () => {
 
   it('rate limits repeated join attempts (#75)', async () => {
     for (let attempt = 0; attempt < 20; attempt += 1) {
+      fakeDb.chargeAttempt();
       const res = await request('POST', '/api/families/join', { code: '123456' });
-      expect(res.statusCode).not.toBe(429);
+      expect(res.statusCode).toBe(404);
     }
 
+    vi.resetModules();
+    fakeDb.chargeAttempt();
     const blocked = await request('POST', '/api/families/join', { code: '123456' });
     expect(blocked.statusCode).toBe(429);
     expect(blocked.body).toMatchObject({

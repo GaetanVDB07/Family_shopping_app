@@ -8,7 +8,7 @@ function source(relativePath: string): string {
 
 describe("first-load performance safeguards", () => {
   it("uses verified claims and a reusable database pool in the serverless API", () => {
-    const apiSource = source("api/index.js");
+    const apiSource = source("api/index.ts") + source("server/api/auth.ts") + source("server/api/database.ts");
 
     expect(apiSource).toContain("auth.getClaims(token)");
     expect(apiSource).toContain("new Pool({");
@@ -33,11 +33,11 @@ describe("first-load performance safeguards", () => {
   });
 
   it("bootstraps family membership and the primary grocery list in one request", () => {
-    const apiSource = source("api/index.js");
+    const apiSource = source("api/index.ts") + source("server/api/family-read.ts");
     const familyStatusSource = source("client/src/hooks/use-family-status.ts");
     const bootstrapCacheSource = source("client/src/lib/bootstrap-cache.ts");
 
-    expect(apiSource).toContain("path === '/bootstrap'");
+    expect(apiSource).toContain("bootstrap$/, handleBootstrap");
     expect(apiSource).toContain("primaryGroceryItems");
     expect(familyStatusSource).toContain("/api/bootstrap");
     expect(familyStatusSource).toContain("seedBootstrapGroceryItems");
@@ -45,7 +45,7 @@ describe("first-load performance safeguards", () => {
   });
 
   it("exposes correlated server timings for production analysis", () => {
-    const apiSource = source("api/index.js");
+    const apiSource = source("server/api/http.ts");
     const monitoringGuide = source("docs/PERFORMANCE_MONITORING.md");
 
     expect(apiSource).toContain("Server-Timing");

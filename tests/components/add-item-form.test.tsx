@@ -47,19 +47,42 @@ describe('AddItemForm', () => {
       />
     );
 
-    expect(screen.queryByPlaceholderText('Aantal (optioneel), bijv. 2')).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Notitie (optioneel), bijv. halfvolle melk')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Aantal (optioneel)')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Notitie (optioneel)')).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
       target: { value: 'Melk' },
     });
 
-    expect(screen.queryByPlaceholderText('Aantal (optioneel), bijv. 2')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Aantal (optioneel)')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
 
-    expect(screen.getByPlaceholderText('Aantal (optioneel), bijv. 2')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Notitie (optioneel), bijv. halfvolle melk')).toBeInTheDocument();
+    expect(screen.getByLabelText('Aantal (optioneel)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Notitie (optioneel)')).toBeInTheDocument();
+  });
+
+  it('preserves collapsed detail values until a history selection resets the draft', () => {
+    render(
+      <AddItemForm
+        onAddItem={vi.fn()}
+        onReactivateItem={vi.fn()}
+        isLoading={false}
+        existingItems={[baseItem({ name: 'Melk', completed: true })]}
+      />,
+    );
+    const name = screen.getByPlaceholderText('Voeg een item toe...');
+    fireEvent.change(name, { target: { value: 'mel' } });
+    fireEvent.click(screen.getByText('Meer details'));
+    fireEvent.change(screen.getByLabelText('Aantal (optioneel)'), { target: { value: '2' } });
+    fireEvent.click(screen.getByText('Minder details'));
+    expect(screen.queryByLabelText('Aantal (optioneel)')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Meer details'));
+    expect(screen.getByLabelText('Aantal (optioneel)')).toHaveValue('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Melk' }));
+    fireEvent.change(name, { target: { value: 'Brood' } });
+    fireEvent.click(screen.getByText('Meer details'));
+    expect(screen.getByLabelText('Aantal (optioneel)')).toHaveValue('');
   });
 
   it('reactivates a completed item when selecting a suggestion', async () => {
@@ -250,7 +273,7 @@ describe('AddItemForm', () => {
     fireEvent.change(input, { target: { value: 'Melk' } });
     fireEvent.blur(input);
 
-    const submitButton = screen.getByRole('button', { name: 'Voeg Melk toe' });
+    const submitButton = screen.getByRole('button', { name: 'Voeg toe (Melk)' });
     expect(submitButton).toHaveTextContent('Voeg toe');
 
     await act(async () => {
@@ -278,7 +301,7 @@ describe('AddItemForm', () => {
       target: { value: 'Melk' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
-    fireEvent.change(screen.getByPlaceholderText('Notitie (optioneel), bijv. halfvolle melk'), {
+    fireEvent.change(screen.getByLabelText('Notitie (optioneel)'), {
       target: { value: '  Halfvolle melk  ' },
     });
 
@@ -308,10 +331,10 @@ describe('AddItemForm', () => {
       target: { value: 'Melk' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
-    fireEvent.change(screen.getByPlaceholderText('Aantal (optioneel), bijv. 2'), {
+    fireEvent.change(screen.getByLabelText('Aantal (optioneel)'), {
       target: { value: ' 2 ' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Eenheid (optioneel), bijv. L, stuks'), {
+    fireEvent.change(screen.getByLabelText('Eenheid (optioneel)'), {
       target: { value: ' L ' },
     });
 

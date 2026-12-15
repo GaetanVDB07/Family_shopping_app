@@ -1,5 +1,9 @@
 # Database Setup Quick Reference
 
+Follow the [deployment guide](DEPLOYMENT.md) for a new project or an upgrade.
+The versioned migrations include public and private tables, grants, row
+policies, Realtime publication and private presence channels.
+
 ## 🎯 Goal
 Set up separate development and production databases so you can:
 - Safely test changes without affecting live users
@@ -41,12 +45,10 @@ Replace these placeholders in `.env.development`:
 ### 5. Initialize Database Schemas
 ```bash
 # Setup development database
-./setup-env.sh dev
-npm run db:push:dev
+node --env-file=.env.development scripts/migrate.mjs
 
-# Setup production database (if needed)
-./setup-env.sh prod  
-npm run db:push:prod
+# Preview a production migration only after selecting the intended target
+node --env-file=.env.production scripts/migrate.mjs --dry-run
 ```
 
 ### 6. Test Both Environments

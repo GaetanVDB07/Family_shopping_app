@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
+import { clearFamilySnapshot } from "@/lib/family-snapshot";
+import { purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
 import { useFamilyStatus, userFamiliesQueryKey } from "@/hooks/use-family-status";
 import { useCurrentFamily } from "@/hooks/use-current-family";
 import { useAuth } from "@/hooks/use-auth";
@@ -39,6 +41,7 @@ interface FamilyDetails {
   id: string;
   name: string;
   code: string;
+  codeExpiresAt?: string;
   members: FamilyMember[];
   userRole: string;
 }
@@ -73,7 +76,20 @@ export default function FamilyManagement() {
     enabled: !familiesLoading && isAdmin && !!familyId,
   });
 
-  // Remove member mutation - MUST be before any conditional returns
+  const renewInvite = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", "/api/family/renew-invite", { familyId });
+      return response.json() as Promise<Pick<FamilyDetails, "code" | "codeExpiresAt">>;
+    },
+    onSuccess: ({ code, codeExpiresAt }) => {
+      queryClient.setQueryData<FamilyDetails>(["/api/family/details", familyId], old =>
+        old && { ...old, code, codeExpiresAt });
+      void queryClient.invalidateQueries({ queryKey: userFamiliesQueryKey(user?.id ?? null) });
+      toast({ title: "Nieuwe code aangemaakt", description: "De vorige uitnodiging is niet meer geldig." });
+    },
+    onError: error => toastApiError(toast, error, "Kon de code niet vernieuwen."),
+  });
+
   const removeMemberMutation = useMutation({
     mutationFn: async (memberId: string) => {
       const response = await apiRequest("DELETE", `/api/family/members/${memberId}?familyId=${encodeURIComponent(familyId || "")}`);
@@ -96,6 +112,10 @@ export default function FamilyManagement() {
       return response.json();
     },
     onSuccess: () => {
+      if (user && familyId) {
+        purgeOfflineGroceryFamily(familyId, user.id);
+        clearFamilySnapshot(user.id);
+      }
       queryClient.invalidateQueries({ queryKey: userFamiliesQueryKey(user?.id ?? null) });
       setLocation("/families");
     },
@@ -359,7 +379,26 @@ export default function FamilyManagement() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {family?.code ? <FamilyInviteShare familyCode={family.code} /> : null}
+            {family?.codeExpiresAt && Date.parse(family.codeExpiresAt) <= Date.now() ? (
+              <p>Deze uitnodiging is verlopen. Maak een nieuwe code aan om leden uit te nodigen.</p>
+            ) : family?.code ? (
+              <>
+                <FamilyInviteShare familyCode={family.code} />
+                {family.codeExpiresAt && (
+                  <p className="text-sm text-muted-foreground">
+                    Geldig tot {new Date(family.codeExpiresAt).toLocaleString("nl-BE")}.
+                  </p>
+                )}
+              </>
+            ) : null}
+            <Button variant="outline" disabled={renewInvite.isPending || removeMemberMutation.isPending}
+              onClick={() => {
+                if (window.confirm("Nieuwe code aanmaken? De huidige code en uitnodigingslink vervallen meteen.")) {
+                  renewInvite.mutate();
+                }
+              }}>
+              Nieuwe code aanmaken
+            </Button>
           </CardContent>
         </Card>
 

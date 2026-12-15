@@ -11,10 +11,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { maxLengthInputProps, toastApiError } from "@/lib/api-error";
-import { Users, Plus, UserPlus, Crown, Settings } from "lucide-react";
+import { Users, Plus, UserPlus, Crown, Settings, ArrowRight } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import type { FamilyWithRole } from "@shared/schema";
 import { isValidJoinCode, normalizeJoinCodeInput } from "@/lib/family-code";
 import { clearPendingJoinCode, resolveInitialJoinCode } from "@/lib/family-invite";
 import { prefetchGroceryItems } from "@/hooks/use-grocery-items";
@@ -24,7 +23,7 @@ import { preloadGroceryListPage } from "@/lib/page-preload";
 export default function FamiliesOverview() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
-  const { allFamilies, familiesLoading } = useFamilyStatus();
+  const { allFamilies, familiesLoading, isOfflineMembership } = useFamilyStatus();
   const { updateCurrentFamily } = useCurrentFamily();
   const { toast } = useToast();
   const [joinCode, setJoinCode] = useState("");
@@ -34,6 +33,7 @@ export default function FamiliesOverview() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    if (isOfflineMembership) return;
     const code = resolveInitialJoinCode();
     if (!code) {
       return;
@@ -42,17 +42,9 @@ export default function FamiliesOverview() {
     setJoinCode(code);
     setShowJoinDialog(true);
     clearPendingJoinCode();
-  }, []);
+  }, [isOfflineMembership]);
 
-  const families: FamilyWithRole[] = allFamilies.map((family) => ({
-    id: family.id,
-    name: family.name,
-    code: family.code,
-    role: family.role,
-    memberCount: family.memberCount,
-    createdAt: new Date(family.createdAt),
-    createdBy: family.createdBy,
-  }));
+  const families = allFamilies;
   const isLoading = familiesLoading;
 
   // Join family mutation
@@ -90,13 +82,13 @@ export default function FamiliesOverview() {
   });
 
   const handleJoinFamily = () => {
-    if (isValidJoinCode(joinCode)) {
+    if (!isOfflineMembership && isValidJoinCode(joinCode)) {
       joinFamilyMutation.mutate(joinCode);
     }
   };
 
   const handleCreateFamily = () => {
-    if (newFamilyName.trim()) {
+    if (!isOfflineMembership && newFamilyName.trim()) {
       createFamilyMutation.mutate(newFamilyName.trim());
     }
   };
@@ -109,9 +101,10 @@ export default function FamiliesOverview() {
 
   const prefetchFamilyData = useCallback((familyId: string) => {
     preloadGroceryListPage();
-    void prefetchGroceryItems(queryClient, familyId);
+    if (!user || isOfflineMembership) return;
+    void prefetchGroceryItems(queryClient, familyId, user.id);
     void prefetchFamilyMemberNames(queryClient, familyId);
-  }, [queryClient]);
+  }, [queryClient, user, isOfflineMembership]);
 
   const primaryFamilyId = families[0]?.id;
 
@@ -145,9 +138,9 @@ export default function FamiliesOverview() {
 
   if (isLoading) {
     return (
-      <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
-        <div className="bg-primary text-white p-4 sticky top-0 z-50 shadow-md">
-          <h1 className="text-lg font-semibold">Laden...</h1>
+      <div className="page-panel" role="status">
+        <div className="page-top">
+          <h1 className="text-lg font-semibold">Families laden…</h1>
         </div>
         <div className="p-4">
           <div className="animate-pulse space-y-4">
@@ -161,31 +154,31 @@ export default function FamiliesOverview() {
   }
 
   return (
-    <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
-      {/* Header */}
-      <header className="bg-primary text-white p-4 sticky top-0 z-50 shadow-md">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <img
-              src={`/favicon.svg?v=${__APP_VERSION__}&mark=empty-cart`}
-              alt=""
-              className="h-10 w-10 shrink-0 rounded-xl shadow-sm ring-1 ring-white/25"
-            />
-            <div>
-              <h1 className="text-lg font-semibold leading-tight">Mijn Families</h1>
-              <span className="text-xs opacity-75">V{__APP_VERSION__}</span>
-            </div>
-          </div>
-          <span className="text-sm opacity-75">{families?.length || 0}</span>
+    <div className="page-panel">
+      <header className="page-top">
+        <img
+          src={`/favicon.svg?v=${__APP_VERSION__}&mark=empty-cart`}
+          alt=""
+          className="h-10 w-10 shrink-0 rounded-xl"
+        />
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-bold leading-tight tracking-tight">Mijn Families</h1>
+          <span className="text-sm text-muted-foreground">Kies een familie om te winkelen</span>
         </div>
+        <span className="text-xs tabular-nums text-muted-foreground">V{__APP_VERSION__}</span>
       </header>
 
-      <div className="p-4 space-y-6">
+      <main className="page-body space-y-4 p-4 pb-[max(24px,env(safe-area-inset-bottom))]">
+        {isOfflineMembership && (
+          <p role="status" className="rounded-xl bg-muted p-3 text-sm">
+            Je bent offline. Je kunt je opgeslagen boodschappenlijsten nog gebruiken.
+          </p>
+        )}
         {/* Action Buttons */}
-        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
+        <fieldset disabled={isOfflineMembership} className="grid min-w-0 grid-cols-2 gap-2">
           <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
             <DialogTrigger asChild>
-              <Button className="flex items-center space-x-2">
+              <Button className="min-w-0 gap-1 px-1 text-xs min-[365px]:gap-2 min-[365px]:text-sm">
                 <Plus className="w-4 h-4" />
                 <span>Nieuwe Familie</span>
               </Button>
@@ -215,7 +208,7 @@ export default function FamiliesOverview() {
                 </Button>
                 <Button 
                   onClick={handleCreateFamily}
-                  disabled={!newFamilyName.trim() || createFamilyMutation.isPending}
+                  disabled={isOfflineMembership || !newFamilyName.trim() || createFamilyMutation.isPending}
                 >
                   {createFamilyMutation.isPending ? "Aanmaken..." : "Familie Aanmaken"}
                 </Button>
@@ -225,7 +218,7 @@ export default function FamiliesOverview() {
 
           <Dialog open={showJoinDialog} onOpenChange={setShowJoinDialog}>
             <DialogTrigger asChild>
-              <Button variant="outline" className="flex items-center space-x-2">
+              <Button variant="outline" className="min-w-0 gap-1 px-1 text-xs min-[365px]:gap-2 min-[365px]:text-sm">
                 <UserPlus className="w-4 h-4" />
                 <span>Familie Joinen</span>
               </Button>
@@ -259,58 +252,61 @@ export default function FamiliesOverview() {
                 </Button>
                 <Button 
                   onClick={handleJoinFamily}
-                  disabled={!isValidJoinCode(joinCode) || joinFamilyMutation.isPending}
+                  disabled={isOfflineMembership || !isValidJoinCode(joinCode) || joinFamilyMutation.isPending}
                 >
                   {joinFamilyMutation.isPending ? "Joinen..." : "Familie Joinen"}
                 </Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
-        </div>
+        </fieldset>
 
         {/* Families List */}
         {families && families.length > 0 ? (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {families.map((family) => (
               <Card
                 key={family.id}
-                className="hover:shadow-md transition-shadow"
+                className="rounded-2xl transition-colors hover:border-primary/50"
                 onMouseEnter={() => prefetchFamilyData(family.id)}
                 onFocus={() => prefetchFamilyData(family.id)}
                 onTouchStart={() => prefetchFamilyData(family.id)}
               >
-                <CardHeader className="pb-3">
+                <CardHeader className="p-4 pb-3">
                   <div className="flex items-start justify-between gap-3">
-                    <CardTitle className="flex min-w-0 items-start gap-2">
-                      <Users className="w-5 h-5" />
-                      <span className="min-w-0 break-words">{family.name}</span>
+                    <CardTitle role="heading" aria-level={2} className="flex min-w-0 items-start gap-2 text-lg leading-snug">
+                      <Users className="family-ink mt-0.5 h-5 w-5 shrink-0" />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{family.name}</span>
                     </CardTitle>
-                    <div className="flex shrink-0 items-center space-x-2">
-                      <Badge variant={family.role === "admin" ? "default" : "secondary"}>
+                    {!isOfflineMembership && (
+                      <Badge className="shrink-0" variant={family.role === "admin" ? "default" : "secondary"}>
                         {family.role === "admin" ? (
                           <><Crown className="w-3 h-3 mr-1" />Admin</>
                         ) : (
                           "Lid"
                         )}
                       </Badge>
-                    </div>
+                    )}
                   </div>
                   <CardDescription>
-                    {family.memberCount} {family.memberCount === 1 ? 'lid' : 'leden'} • Code: {family.code}
+                    {family.memberCount} {family.memberCount === 1 ? 'lid' : 'leden'}
+                    {!isOfflineMembership && family.role === "admin" && family.code && (
+                      family.codeExpiresAt && Date.parse(family.codeExpiresAt) <= Date.now()
+                        ? " • Code verlopen"
+                        : ` • Code: ${family.code}`
+                    )}
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="pt-0">
+                <CardContent className="p-4 pt-0">
                   <div className="flex space-x-2">
-                    <Button 
-                      className="flex-1" 
+                    <Button
+                      className="min-w-0 flex-1 justify-between px-3"
                       onClick={() => navigateToFamily(family.id)}
-                      onMouseEnter={() => prefetchFamilyData(family.id)}
-                      onFocus={() => prefetchFamilyData(family.id)}
-                      onTouchStart={() => prefetchFamilyData(family.id)}
                     >
                       Boodschappenlijst
+                      <ArrowRight aria-hidden />
                     </Button>
-                    {family.role === "admin" && (
+                    {!isOfflineMembership && family.role === "admin" && (
                       <Button 
                         variant="outline" 
                         size="icon"
@@ -330,22 +326,12 @@ export default function FamiliesOverview() {
           <Card>
             <CardContent className="text-center py-8">
               <Users className="w-12 h-12 mx-auto text-muted-foreground mb-4" />
-              <h3 className="text-lg font-medium text-foreground mb-2">Geen families</h3>
-              <p className="text-muted-foreground mb-6">Je bent nog geen lid van een familie. Maak een nieuwe familie aan of join een bestaande familie.</p>
-              <div className="space-y-2">
-                <Button onClick={() => setShowCreateDialog(true)} className="w-full">
-                  <Plus className="w-4 h-4 mr-2" />
-                  Nieuwe Familie Aanmaken
-                </Button>
-                <Button onClick={() => setShowJoinDialog(true)} variant="outline" className="w-full">
-                  <UserPlus className="w-4 h-4 mr-2" />
-                  Familie Joinen
-                </Button>
-              </div>
+              <h2 className="mb-2 text-lg font-semibold">Je eerste familie</h2>
+              <p className="text-sm text-muted-foreground">Maak hierboven een familie aan of gebruik een uitnodigingscode om samen te winkelen.</p>
             </CardContent>
           </Card>
         )}
-      </div>
+      </main>
     </div>
   );
 }

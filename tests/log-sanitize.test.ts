@@ -60,4 +60,14 @@ describe('sanitizeBodyForLog', () => {
     expect(sanitizeBodyForLog(null)).toBeNull();
     expect(sanitizeBodyForLog(undefined)).toBeUndefined();
   });
+
+  it('redacts nested family codes and member emails in slow response logs', () => {
+    expect(sanitizeBodyForLog({
+      families: [{ familyCode: '123456' }],
+      members: [{ userEmail: 'hidden@example.invalid' }],
+    })).toEqual({
+      families: [{ familyCode: '[REDACTED]' }],
+      members: [{ userEmail: '[REDACTED]' }],
+    });
+  });
 });

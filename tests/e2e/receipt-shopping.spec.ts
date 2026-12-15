@@ -1,0 +1,113 @@
+import { randomUUID } from 'node:crypto';
+import { test, expect } from '@playwright/test';
+import { createClient } from '@supabase/supabase-js';
+
+const local = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/;
+test.use({ serviceWorkers: 'block', viewport: { width: 375, height: 667 } });
+
+test('a matched ticket updates the list, budget and next shop without a second charge', async ({ page, request, baseURL }) => {
+  const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
+  if (!baseURL || !local.test(baseURL) || !SUPABASE_URL || !local.test(SUPABASE_URL) ||
+      !SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_ANON_KEY) throw new Error('Local demo only');
+  const options = { auth: { persistSession: false, autoRefreshToken: false } };
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, options);
+  const credentials = { email: randomUUID() + '@example.invalid', password: randomUUID() };
+  const created = await admin.auth.admin.createUser({ ...credentials, email_confirm: true });
+  if (created.error) throw created.error;
+  const uid = created.data.user.id;
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, options);
+    const login = await client.auth.signInWithPassword(credentials);
+    if (login.error) throw login.error;
+    const headers = { Authorization: 'Bearer ' + login.data.session.access_token };
+    const family = await request.post('/api/families', { headers, data: { name: 'De buren' } });
+    const familyId = (await family.json()).family.id;
+    const endpoint = '/api/shopping/' + familyId;
+    const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' });
+    const post = async (data: object) => expect((await request.post(endpoint, { headers, data })).ok()).toBe(true);
+    await post({ action: 'favoriteStores', stores: ['SPAR', 'ALDI'], sparStore: 'spar-lichtervelde' });
+    await post({ action: 'recordStorePrice', name: 'Melk', store: 'ALDI', cents: 165, day,
+      source: 'shelf', barcode: null, discounted: false });
+    await page.route('**' + endpoint, async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), aiReceipts: true } });
+    });
+    let count = 0;
+    let outage = true;
+    await page.route('**/receipt-scan', route => {
+      if (outage) {
+        outage = false;
+        return route.fulfill({ status: 502, json: { message: 'Scan unavailable' } });
+      }
+      count++;
+      return route.fulfill({ json: { day, chain: 'SPAR', total: 145, truncated: false, hasDiscount: false,
+        lines: [{ name: count === 3 ? 'MELK 1L' : 'Melk', cents: 145, quantity: 1 }] } });
+    });
+    await page.goto('/');
+    await page.getByLabel('Email').fill(credentials.email);
+    await page.getByLabel('Wachtwoord', { exact: true }).fill(credentials.password);
+    await button('Inloggen').tap();
+    const add = page.getByLabel('Voeg een item toe');
+    await add.fill('Melk');
+    await button('Voeg toe (Melk)').tap();
+    await expect(button('Melk afvinken')).toBeVisible();
+    await expect(page.getByText(/Per stuk · ALDI.*1,65/)).toBeVisible();
+    await button('Winkelmodus').tap();
+    await expect(page.getByText(/Geschat totaal.*1,65/)).toBeVisible();
+    await button('Stop winkelmodus').tap();
+    const photo = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 480; c.height = 960;
+      return c.toDataURL('image/jpeg').split(',')[1];
+    });
+    for (const [i, title] of ['Opgeslagen', 'Al verwerkt'].entries()) {
+      const picker = page.waitForEvent('filechooser');
+      await button('Kasticket toevoegen').tap();
+      await (await picker).setFiles({ name: 'ticket.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });
+      await expect(button('Met OpenAI Terra scannen')).toBeVisible();
+      expect(count).toBe(i);
+      await button('Met OpenAI Terra scannen').tap();
+      if (i === 0) {
+        await expect(page.getByRole('alert')).toContainText('Scannen met Terra is niet gelukt');
+        await expect(button('Zelf invullen')).toBeVisible();
+        expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(0);
+        await button('Opnieuw scannen met Terra').tap();
+      }
+      await expect(page.getByRole('heading', { name: title })).toBeVisible();
+      await button('Klaar').tap();
+      await expect(button('Melk afvinken ongedaan maken')).toBeVisible();
+    }
+    await button('Menu openen').tap();
+    await page.getByRole('menuitem', { name: 'Budget' }).tap();
+    await expect(page.getByText('Deze maand met het gezin').locator('..')).toContainText('1,45');
+    await button('Sluiten').tap();
+    await add.fill('Mel');
+    const suggestion = page.getByRole('button', { name: /^Melk.*SPAR Lichtervelde/ });
+    await expect(suggestion).toContainText('1,45');
+    await expect(suggestion).toContainText('1,65');
+    await suggestion.tap();
+    await expect(button('Melk afvinken')).toBeVisible();
+    expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(1);
+    // A changed product label can't book a second purchase automatically.
+    const another = page.waitForEvent('filechooser');
+    await button('Kasticket toevoegen').tap();
+    await (await another).setFiles({ name: 'second.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });
+    await button('Met OpenAI Terra scannen').tap();
+    await button('Kasticket bewaren').tap();
+    await expect(page.getByRole('heading', { name: 'Mogelijk dubbel kasticket' })).toBeVisible();
+    await button('Dit is een andere aankoop').tap();
+    await expect(page.getByLabel('Product 1')).toHaveValue('MELK 1L');
+    expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(1);
+    await button('Als aparte aankoop bewaren').tap();
+    await button('Klaar').tap();
+    expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(2);
+    await expect(button('Melk afvinken')).toBeVisible();
+    await button('Menu openen').tap();
+    await page.getByRole('menuitem', { name: 'Budget' }).tap();
+    await expect(page.getByText('Deze maand met het gezin').locator('..')).toContainText('2,90');
+  } finally {
+    await admin.from('families').delete().eq('created_by', uid);
+    await admin.auth.admin.deleteUser(uid);
+  }
+});

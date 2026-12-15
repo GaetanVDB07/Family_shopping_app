@@ -1,9 +1,143 @@
 # Deployment Guide
 
+## Upgrade to 1.15.0
+
+Apply the versioned purchase-product and family favorite store migrations
+before deploying the API. The first adds nullable columns to private
+purchase and recurring-item records.
+Existing purchases that still reference their grocery item inherit its barcode,
+quantity and unit. Detached purchases keep their original totals. The app
+does not guess missing barcodes from similar names.
+
+The authenticated `GET /api/product?barcode=…` route uses three public
+services. No provider account, API key, paid trial or scheduled import is
+required. Tapping the search button sends the barcode to
+[Open Food Facts](https://openfoodfacts.github.io/openfoodfacts-server/api/),
+[PrijsProfeet Belgium](https://www.prijsprofeet.be/api) and
+[Open Prices](https://prices.openfoodfacts.org/api/docs). The browser loads
+product images from images.openfoodfacts.org. Keep the source links visible.
+Camera frames stay on the device. Provider requests exclude family data,
+shopper credentials and list contents.
+
+Family admins can select preferred chains under **Instellingen → Favoriete
+winkels**. Members can view the selection. The second migration adds
+`favorite_stores` to `shopping_private.shopping_preferences`. Each family
+starts with an empty selection. The app ignores any personal favorites
+from earlier preview builds to avoid sharing a user's private preferences.
+The scanner ranks available results within each section for the active
+family. No postcode or device location is required. Public observations show
+the chain and date. Prices can vary by branch.
+
+Use a named grocery list for each shop. Scan a product, search, enter
+the total for the whole line and check it off. Repeat the scan to verify
+the saved total for that list. Check the same barcode on a second list
+and verify the first price stays separate. Promotions and historical public
+observations are for reference only. Confirm that manual entry still works
+offline and during a provider outage.
+
+The per-process cache holds up to 300 public responses for 15 minutes
+(30 seconds on partial failure) with a new key each Brussels calendar day.
+The 80 uncached searches per minute limit applies to one server instance.
+Multiple instances may share an upstream quota. When limits are reached,
+users can continue entering products manually.
+
+## Upgrade to 1.14.0
+
+Use Supabase with PostgreSQL 15 or later. The recurring-item uniqueness
+constraint uses `NULLS NOT DISTINCT`. Follow the migration procedure below
+before enabling the new API. The migrations retain existing groceries on
+the default list, add private shopping tables and configure private Realtime
+channels. Check the project's other `realtime.messages` policies before
+deployment. Additional permissive policies may grant access independently.
+
+Deploy the API and client together. **Do not serve an older API once named
+lists are in use.** Earlier APIs read every list as one family list and
+apply bulk operations to all lists. If a rollback is necessary, pause writes
+and keep the list-aware API until a compatible build is available. Never drop
+the shopping columns to undo a client release.
+
+Check the default list, a new store list, two authenticated shoppers and
+a nonmember. Check off a priced item, undo it, then repeat and clear the
+list to confirm that the completed purchase stays in the spending history.
+Use HTTPS on real phones for the optional camera and screen wake features.
+Camera input stays on the device. Recognition uses family history. Unknown
+codes require a product name. Manual entry remains available without camera
+access. Weekly suggestions appear in the app after seven days.
+
+The local release suite exercises mobile Chromium. On physical Android
+and iOS hardware, also check permission denial and resumption, barcode focus,
+sleep and unlock, keyboard handling, installation and a cold offline launch.
+After a separately approved release, run the production health workflow and
+review `client_error`, API latency and failed account-deletion retries.
+
+## Upgrade to 1.13.0
+
+Set `DATABASE_URL` explicitly to the intended Supabase database in a trusted
+terminal or secret store. Use a direct connection or session pooler. Take a
+verified backup first. Run `npm run db:migrate -- --dry-run` and review the
+pending filenames. Then run `npm run db:migrate` before deploying the matching
+API and client. A repeat run should show an empty array. This also initializes
+fresh Supabase projects. Do not mix schema pushes with versioned migrations.
+
+The runner locks concurrent deploys, verifies SHA-256 checksums, and commits
+all pending changes together. Never edit an applied SQL file. Add the next
+timestamped SQL file to `migrations/` without transaction wrappers. Roll back
+the app first if needed. Keep the additive schema and migration ledger intact.
+After a data-only restore, reapply database grants, policies and Realtime
+publication settings before enabling client traffic.
+
+Run `npm run test:e2e:local` on a disposable project for migration, concurrency,
+offline, accessibility and screenshot checks. The concurrency test uses six
+shoppers by default. Set `E2E_SHOPPERS` from 2 to 20 and optionally set
+`E2E_MAX_WRITE_P95_MS` to enforce a latency target for that environment.
+Filter server logs for `client_error` to monitor errors by version, screen,
+and error class. Only authenticated, online clients report and reports are
+throttled per browser and server instance. Messages, URLs and stacks are omitted.
+
+## Upgrade to 1.12.0
+
+Use the same Supabase project for PostgreSQL, Auth and Realtime in each environment.
+For a new project, push the public schema first. For an existing 1.11 installation,
+the first SQL script below adds the required public column with a default.
+Run these scripts in order **before deploying the new API**, using the project's
+SQL editor or a privileged database connection.
+
+1. [Apply the backend migration](../scripts/audit-backend.sql) to add invitation expiry,
+   shared join counters, offline create receipts and pending account deletions.
+   Keep the `shopping_private` schema outside the schemas exposed by PostgREST.
+2. [Apply grants and row policies](../scripts/enable-rls.sql) to allow authenticated
+   family reads and restrict invitation codes and mutations to the server.
+3. [Enable Realtime](../scripts/enable-realtime.sql). All three scripts can be run again.
+
+Set `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET` on the server only. An authenticated
+keepalive retries incomplete Auth deletion in batches of ten. Completed deletion
+records expire after seven days. Shared history retains user IDs and replaces the
+display name with “Verwijderde gebruiker”. Keep database backups of the private
+schema alongside the public tables so pending jobs and receipts survive recovery.
+
+Existing invitations expire 30 days after migration. Admins can replace a code
+from family management. Removing a member or transferring administration
+invalidates the old invite. Only admins can see a current code in the app.
+
+Ask existing users to sync any outstanding offline edits with the old app before
+upgrading. Unattempted legacy additions with a matching author migrate on first
+use. Previously attempted additions and changes without a verifiable owner
+stay isolated on the device. Review the list manually if a warning appears.
+New changes are scoped to the signed-in user and family. Sign-out clears local
+snapshots while retaining that user's pending work. Previously verified families
+can reopen offline for up to 24 hours after the last membership check. Reconnect
+revalidates membership before replay.
+
+Run `npm run test:e2e:local` on a disposable local Supabase project. It resets
+that project's database by default, applies the versioned schema and policies,
+and builds the app with local credentials. Set `LOCAL_E2E_WORKDIR` to the parent
+of a separately initialized `supabase` directory to isolate an existing local project.
+Rebuild with the target project's public Vite variables before releasing.
+
 ## Development vs Production Setup
 
 ### Development Environment
-- **Database**: Separate development database (Neon or local PostgreSQL)
+- **Database**: Development Supabase Postgres
 - **Supabase**: Development project
 - **Domain**: localhost:5000
 - **Environment**: `.env.development`
@@ -19,11 +153,11 @@
 ## Setup Steps
 
 ### 1. Create Development Database
-1. Go to [Neon](https://neon.tech) and create a new database for development
+1. Create a local or hosted Supabase development project
 2. Copy the connection string to `.env.development`
 
 ### 2. Create Production Database
-1. Create another Neon database for production
+1. Create a separate Supabase project for production
 2. Copy the connection string to `.env.production`
 
 ### 3. Create Supabase Projects
@@ -90,12 +224,12 @@ git push origin main
 
 ### Development
 ```bash
-npm run db:push:dev
+node --env-file=.env.development scripts/migrate.mjs
 ```
 
 ### Production
 ```bash
-npm run db:push:prod
+node --env-file=.env.production scripts/migrate.mjs --dry-run
 ```
 
 ## Environment Variables Needed
@@ -120,7 +254,7 @@ Supabase free-tier projects **pause after ~7 days of inactivity**. A paused proj
 The app runs a daily keepalive that:
 
 1. Runs `SELECT 1` against Postgres (keeps the DB connection warm)
-2. Sends a lightweight Supabase REST query (keeps the Supabase project active)
+2. Retries pending Auth deletions and cleans up old join counters when the server credentials are configured
 
 Two schedulers hit the same endpoint so one failure does not leave the stack idle:
 

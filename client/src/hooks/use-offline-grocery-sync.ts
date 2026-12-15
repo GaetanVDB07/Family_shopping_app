@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { GroceryItem } from "@shared/schema";
-import type { GroceryItemEditValues } from "@/components/grocery-item";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, getActiveUserId } from "@/lib/queryClient";
+import { getCachedGroceryItems } from "@/lib/offline-grocery-cache";
+import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
 import {
   enqueueGroceryMutation,
-  getQueuedGroceryMutations,
-  removeQueuedAddMutation,
+  groceryValues,
+  inspectGroceryQueue,
+  newTemporaryId,
+  resolveGroceryConflict,
+  type GroceryConflict,
+  type GroceryValues,
+  queuePrefix,
+  recoverLegacyGroceryQueue,
   replayGroceryMutationQueue,
-  updateQueuedAddMutation,
 } from "@/lib/offline-grocery-queue";
 
 type GroceryItemsQueryCache = (GroceryItem[] & { isOfflineData?: boolean }) | undefined;
 
 interface AddItemOptions {
+  listId?: string | null;
+  priceCents?: number | null;
+  barcode?: string | null;
   notes?: string;
   quantity?: string;
   unit?: string;
@@ -26,6 +35,7 @@ interface UseOfflineGrocerySyncOptions {
   refetch: () => unknown;
   userId: string;
   userLabel: string;
+  canReplay?: boolean;
 }
 
 function groceryItemsQueryKey(familyId: string | null | undefined) {
@@ -48,27 +58,89 @@ export function useOfflineGrocerySync({
   refetch,
   userId,
   userLabel,
+  canReplay = true,
 }: UseOfflineGrocerySyncOptions) {
   const queryClient = useQueryClient();
   const [queuedMutationCount, setQueuedMutationCount] = useState(0);
+  const [conflicts, setConflicts] = useState<GroceryConflict[]>([]);
   const [isSyncingQueuedChanges, setIsSyncingQueuedChanges] = useState(false);
   const [syncFailed, setSyncFailed] = useState(false);
+  const [legacyQueueNotice, setLegacyQueueNotice] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+  const retrySync = useCallback(() => setRetryCount((count) => count + 1), []);
 
   const refreshQueuedMutationCount = useCallback(() => {
-    if (!familyId) {
+    if (!familyId || !userId) {
       setQueuedMutationCount(0);
+      setConflicts(previous => previous.length ? [] : previous);
       return;
     }
 
-    setQueuedMutationCount(getQueuedGroceryMutations(familyId).length);
-  }, [familyId]);
+    const snapshot = inspectGroceryQueue(familyId, userId);
+    setQueuedMutationCount(snapshot.ready.length);
+    setConflicts(previous => previous.length === snapshot.conflicts.length && previous.every((conflict, index) => {
+      const current = snapshot.conflicts[index];
+      return current.id === conflict.id && current.entries.length === conflict.entries.length &&
+        current.entries.every((entry, i) => entry.clientMutationId === conflict.entries[i].clientMutationId);
+    }) ? previous : snapshot.conflicts);
+  }, [familyId, userId]);
+
+  const resolveConflict = useCallback(async (
+    conflict: GroceryConflict, action: "discard" | "retry" | "copy", server?: GroceryItem,
+  ) => {
+    const first = conflict.entries[0];
+    if (!familyId || !isOnline || isOfflineData || !canReplay || first.familyId !== familyId ||
+        first.userId !== userId || getActiveUserId() !== userId) return false;
+    const resolved = await resolveGroceryConflict(conflict, action, server);
+    if (getActiveUserId() !== userId) return false;
+    refreshQueuedMutationCount();
+    if (!resolved || action === "discard") void refetch();
+    return resolved;
+  }, [familyId, userId, canReplay, isOnline, isOfflineData, refreshQueuedMutationCount, refetch]);
+
+  useEffect(() => {
+    if (!familyId || !userId || !canReplay || isOfflineData || !isOnline || getActiveUserId() !== userId) {
+      setLegacyQueueNotice(null);
+      return;
+    }
+    const { recovered, needsReview } = recoverLegacyGroceryQueue(familyId, userId);
+    setLegacyQueueNotice(needsReview
+      ? "Sommige oudere wijzigingen op dit apparaat konden niet veilig worden gekoppeld of opnieuw verzonden. Controleer je lijst en vul ontbrekende items zelf aan."
+      : null);
+    if (recovered) {
+      refreshQueuedMutationCount();
+      queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) =>
+        old && mapGroceryItemsQueryData(old, items => applyQueuedGroceryMutations(familyId, items, userId)));
+    }
+  }, [familyId, userId, canReplay, isOnline, isOfflineData, queryClient, refreshQueuedMutationCount]);
 
   useEffect(() => {
     refreshQueuedMutationCount();
-  }, [refreshQueuedMutationCount]);
+    if (!familyId || !userId) return;
+    const prefix = queuePrefix(familyId, userId);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key && !event.key.startsWith(prefix)) return;
+      if (getActiveUserId() !== userId) return;
+      refreshQueuedMutationCount();
+      if (!isOnline || isOfflineData) {
+        const snapshot = getCachedGroceryItems(familyId, userId);
+        if (snapshot) {
+          queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) =>
+            old && mapGroceryItemsQueryData(old, () => applyQueuedGroceryMutations(familyId, snapshot, userId)));
+        }
+      }
+      if (isOnline && canReplay && (!event.newValue || event.newValue.includes('"conflict":')) &&
+          inspectGroceryQueue(familyId, userId).ready.length === 0) void refetch();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [refreshQueuedMutationCount, familyId, userId, canReplay, isOnline, isOfflineData, queryClient, refetch]);
 
+  const hasPending = queuedMutationCount > 0;
   useEffect(() => {
-    if (!familyId || !isOnline || isOfflineData || queuedMutationCount === 0) {
+    if (!familyId || !userId || !canReplay || !isOnline || isOfflineData || !hasPending) {
+      setIsSyncingQueuedChanges(false);
+      setSyncFailed(false);
       return;
     }
 
@@ -78,18 +150,30 @@ export function useOfflineGrocerySync({
       setIsSyncingQueuedChanges(true);
       setSyncFailed(false);
 
-      const result = await replayGroceryMutationQueue(familyId, apiRequest);
-
-      if (!isActive) {
-        return;
-      }
-
-      setQueuedMutationCount(result.remaining);
-      setSyncFailed(result.failed);
-      setIsSyncingQueuedChanges(false);
-
-      if (result.replayed > 0) {
-        void refetch();
+      const request: typeof apiRequest = (...args) => {
+        if (!isActive || getActiveUserId() !== userId) throw new Error("Sync cancelled");
+        return apiRequest(...args);
+      };
+      try {
+        // Replay another batch if new edits arrived while awaiting a response.
+        while (isActive && getActiveUserId() === userId) {
+          const result = await replayGroceryMutationQueue(familyId, request, userId);
+          if (!isActive || getActiveUserId() !== userId) return;
+          if (result.failed || !result.remaining) {
+            setSyncFailed(result.failed);
+            await refetch();
+            if (isActive && getActiveUserId() === userId) {
+              const { ready } = inspectGroceryQueue(familyId, userId);
+              refreshQueuedMutationCount();
+              if (!result.failed && ready.length) continue;
+            }
+            break;
+          }
+        }
+      } catch {
+        if (isActive) setSyncFailed(true);
+      } finally {
+        if (isActive) setIsSyncingQueuedChanges(false);
       }
     };
 
@@ -98,9 +182,9 @@ export function useOfflineGrocerySync({
     return () => {
       isActive = false;
     };
-  }, [familyId, isOfflineData, isOnline, queuedMutationCount, refetch]);
+  }, [familyId, userId, canReplay, isOfflineData, isOnline, hasPending, refetch, retryCount, refreshQueuedMutationCount]);
 
-  const shouldQueue = !isOnline || isOfflineData;
+  const shouldQueue = !isOnline || isOfflineData || hasPending;
 
   const queueAddItem = useCallback(
     (name: string, options?: AddItemOptions): boolean => {
@@ -108,10 +192,12 @@ export function useOfflineGrocerySync({
         return false;
       }
 
-      const tempId = -Date.now();
+      // Avoid collisions when two tabs add an item in the same millisecond.
+      const tempId = newTemporaryId();
       const offlineItem: GroceryItem = {
         id: tempId,
         name,
+        ...options,
         quantity: options?.quantity ?? null,
         unit: options?.unit ?? null,
         notes: options?.notes ?? null,
@@ -126,15 +212,12 @@ export function useOfflineGrocerySync({
         createdAt: new Date(),
       };
 
-      queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
-        return mapGroceryItemsQueryData(old, (oldItems) => [...oldItems, offlineItem]);
-      });
-
       enqueueGroceryMutation(familyId, {
         type: "add",
         payload: {
           tempId,
           name,
+          ...options,
           quantity: options?.quantity ?? null,
           unit: options?.unit ?? null,
           notes: options?.notes ?? null,
@@ -142,6 +225,9 @@ export function useOfflineGrocerySync({
           addedByName: userLabel,
           completed: false,
         },
+      }, userId);
+      queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
+        return mapGroceryItemsQueryData(old, (oldItems) => [...oldItems, offlineItem]);
       });
       refreshQueuedMutationCount();
       return true;
@@ -151,13 +237,16 @@ export function useOfflineGrocerySync({
 
   const queueToggleItem = useCallback(
     (item: GroceryItem): boolean => {
-      if (!shouldQueue || !familyId) {
+      if ((!shouldQueue && item.id >= 0) || !familyId) {
         return false;
       }
 
       const completed = !item.completed;
-      const updatedQueuedAdd =
-        item.id < 0 && updateQueuedAddMutation(familyId, item.id, { completed });
+      enqueueGroceryMutation(familyId, {
+        type: "toggle",
+        before: groceryValues(item),
+        payload: { id: item.id, completed },
+      }, userId);
 
       queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
         return mapGroceryItemsQueryData(old, (oldItems) =>
@@ -165,26 +254,23 @@ export function useOfflineGrocerySync({
         );
       });
 
-      if (!updatedQueuedAdd) {
-        enqueueGroceryMutation(familyId, {
-          type: "toggle",
-          payload: { id: item.id, completed },
-        });
-      }
-
       refreshQueuedMutationCount();
       return true;
     },
-    [familyId, queryClient, refreshQueuedMutationCount, shouldQueue],
+    [familyId, queryClient, refreshQueuedMutationCount, shouldQueue, userId],
   );
 
   const queueUpdateItem = useCallback(
-    (id: number, updates: GroceryItemEditValues): boolean => {
-      if (!shouldQueue || !familyId) {
+    (id: number, updates: Partial<GroceryValues>, before: GroceryValues): boolean => {
+      if ((!shouldQueue && id >= 0) || !familyId) {
         return false;
       }
 
-      const updatedQueuedAdd = id < 0 && updateQueuedAddMutation(familyId, id, updates);
+      enqueueGroceryMutation(familyId, {
+        type: "edit",
+        before,
+        payload: { id, updates },
+      }, userId);
 
       queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
         return mapGroceryItemsQueryData(old, (oldItems) =>
@@ -192,27 +278,23 @@ export function useOfflineGrocerySync({
         );
       });
 
-      if (!updatedQueuedAdd) {
-        enqueueGroceryMutation(familyId, {
-          type: "edit",
-          payload: { id, updates },
-        });
-      }
-
       refreshQueuedMutationCount();
       return true;
     },
-    [familyId, queryClient, refreshQueuedMutationCount, shouldQueue],
+    [familyId, queryClient, refreshQueuedMutationCount, shouldQueue, userId],
   );
 
   const queueDeleteItem = useCallback(
     (item: GroceryItem): boolean => {
-      if (!shouldQueue || !familyId) {
+      if ((!shouldQueue && item.id >= 0) || !familyId) {
         return false;
       }
 
-      const removedQueuedAdd =
-        item.id < 0 && removeQueuedAddMutation(familyId, item.id);
+      enqueueGroceryMutation(familyId, {
+        type: "delete",
+        before: groceryValues(item),
+        payload: { id: item.id },
+      }, userId);
 
       queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
         return mapGroceryItemsQueryData(old, (oldItems) =>
@@ -220,23 +302,20 @@ export function useOfflineGrocerySync({
         );
       });
 
-      if (!removedQueuedAdd) {
-        enqueueGroceryMutation(familyId, {
-          type: "delete",
-          payload: { id: item.id },
-        });
-      }
-
       refreshQueuedMutationCount();
       return true;
     },
-    [familyId, queryClient, refreshQueuedMutationCount, shouldQueue],
+    [familyId, queryClient, refreshQueuedMutationCount, shouldQueue, userId],
   );
 
   return {
+    conflicts,
+    resolveConflict,
+    legacyQueueNotice,
     queuedMutationCount,
     isSyncingQueuedChanges,
     syncFailed,
+    retrySync,
     queueAddItem,
     queueToggleItem,
     queueUpdateItem,

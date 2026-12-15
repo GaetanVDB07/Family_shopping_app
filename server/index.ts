@@ -1,8 +1,10 @@
 import dotenv from 'dotenv';
 // Load environment variables based on NODE_ENV
 const envFile = process.env.NODE_ENV === 'production' ? '.env.production' : '.env.development';
-console.log(`Loading environment from: ${envFile}`);
-dotenv.config({ path: envFile });
+if (process.env.E2E_PRODUCTION_BUILD !== '1') {
+  console.log(`Loading environment from: ${envFile}`);
+  dotenv.config({ path: envFile });
+}
 
 import express, { type Request, type Response, type NextFunction } from "express";
 import { setupVite, serveStatic, log } from "./vite";
@@ -10,21 +12,21 @@ import { formatDevApiResponseLogSuffix } from "../shared/log-sanitize.js";
 import { createServer } from "http";
 import { createListenOptions } from "./listen-options";
 // Use the same API logic as production
-// @ts-ignore - API handler is in JavaScript
 import { expressMiddleware } from "../api/index.js";
 
 const app = express();
+app.post('/api/shopping/:familyId/receipt-scan', express.json({ limit: '4mb', inflate: false }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 
 app.use((req, res, next) => {
   const start = Date.now();
   const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
+  let capturedJsonResponse: unknown;
 
   const originalResJson = res.json;
   res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
+    if (app.get("env") === "development" && !path.includes('/receipt-scan')) capturedJsonResponse = bodyJson;
     return originalResJson.apply(res, [bodyJson, ...args]);
   };
 
@@ -55,13 +57,12 @@ app.use('/api', expressMiddleware);
 (async () => {
   const server = createServer(app);
 
-  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-    const status = err.status || err.statusCode || 500;
-    const message = err.message || "Internal Server Error";
-
-    if (!res.headersSent) {
-      res.status(status).json({ message });
-    }
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    const code = err && typeof err === "object" && "status" in err ? err.status : undefined;
+    const status = typeof code === "number" && code >= 400 && code < 600 ? code : 500;
+    // Body parser diagnostics can include raw JSON and secrets.
+    res.status(status).json({ message: status >= 500 ? "Internal server error" : "Invalid request" });
   });
 
   // importantly only setup vite in development and after

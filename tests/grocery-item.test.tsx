@@ -48,6 +48,34 @@ describe('GroceryItemComponent', () => {
     expect(screen.getByText('Halfvolle melk')).toBeInTheDocument()
   })
 
+  it('uses a larger shopping button without destructive gestures or secondary actions', () => {
+    const onDelete = vi.fn()
+    render(<GroceryItemComponent item={sampleItem} shoppingMode onToggle={vi.fn()} onDelete={onDelete} onUpdate={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Milk afvinken' })).toHaveClass('w-14', 'h-14')
+    expect(screen.queryByRole('button', { name: 'Milk verwijderen' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Milk bewerken' })).toBeNull()
+    const name = screen.getByText('Milk')
+    fireEvent.touchStart(name, { touches: [{ clientX: 120, clientY: 20 }] })
+    fireEvent.touchMove(name, { touches: [{ clientX: 20, clientY: 20 }] })
+    fireEvent.touchEnd(name)
+    expect(onDelete).not.toHaveBeenCalled()
+  })
+
+  it('edits euro prices and keeps the original price for conflict checks', async () => {
+    const onUpdate = vi.fn()
+    render(<GroceryItemComponent item={{ ...sampleItem, priceCents: 159 }} onToggle={vi.fn()} onDelete={vi.fn()} onUpdate={onUpdate} />)
+    expect(screen.getByText(/€\s*1,59/)).toBeVisible()
+    fireEvent.click(screen.getByLabelText('Milk bewerken'))
+    const price = screen.getByLabelText('Totaalprijs (€)')
+    expect(price).toHaveValue('1,59')
+    fireEvent.change(price, { target: { value: '1,234' } })
+    expect(screen.getByRole('button', { name: 'Opslaan' })).toBeDisabled()
+    fireEvent.change(price, { target: { value: '2,45' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Opslaan' }))
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(1,
+      expect.objectContaining({ priceCents: 245 }), expect.objectContaining({ priceCents: 159 })))
+  })
+
   it('shows who added the item and when', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-06-11T15:00:00.000Z'))
@@ -98,7 +126,7 @@ describe('GroceryItemComponent', () => {
         quantity: '2',
         unit: 'pakken',
         notes: 'Ongezoet',
-      })
+      }, expect.objectContaining({ name: 'Milk', quantity: '1', unit: 'L', notes: 'Halfvol' }))
     })
   })
 
@@ -145,7 +173,7 @@ describe('GroceryItemComponent', () => {
     expect(onDelete).not.toHaveBeenCalled()
   })
 
-  it('keeps desktop delete available while placing the drag handle at the end', () => {
+  it('keeps delete available at every width while placing the drag handle at the end', () => {
     const onToggle = vi.fn()
     const onDelete = vi.fn()
     const onUpdate = vi.fn()
@@ -164,7 +192,8 @@ describe('GroceryItemComponent', () => {
     const deleteButton = screen.getByRole('button', { name: 'Milk verwijderen' })
     const dragHandle = screen.getByRole('button', { name: 'Milk verslepen' })
 
-    expect(deleteButton).toHaveClass('hidden', 'sm:inline-flex')
+    expect(deleteButton).not.toHaveClass('hidden')
+    expect(deleteButton).toHaveClass('min-h-11', 'min-w-11')
     expect(
       editButton.compareDocumentPosition(deleteButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()

@@ -99,6 +99,7 @@ async function restoreAndVerify(dumpPath) {
       'exec', containerName,
       'psql', '--username=postgres', '--dbname=restore_drill', '--set=ON_ERROR_STOP=1',
       '--command', `create role authenticated nologin;
+        create schema shopping_private;
         create schema auth;
         create function auth.uid() returns uuid language sql stable as 'select null::uuid';`,
     ], { capture: true });
@@ -117,12 +118,53 @@ async function restoreAndVerify(dumpPath) {
         'families', (select count(*) from public.families),
         'family_members', (select count(*) from public.family_members),
         'grocery_items', (select count(*) from public.grocery_items),
+        'requires_receipts', exists (select 1 from information_schema.columns
+          where table_schema = 'public' and table_name = 'families' and column_name = 'code_expires_at'),
+        'operational_tables', (select count(*) from information_schema.tables
+          where table_schema = 'shopping_private' and table_name in ('create_receipts', 'account_deletions')),
+        'requires_shopping', exists (select 1 from information_schema.columns
+          where table_schema = 'public' and table_name = 'grocery_items' and column_name = 'list_id'),
+        'shopping_tables', (select count(*) from information_schema.tables where table_schema = 'shopping_private'
+          and table_name in ('shopping_lists', 'shopping_preferences', 'recurring_items', 'purchases')),
+        'requires_spar', exists (select 1 from information_schema.columns where table_schema = 'shopping_private'
+          and table_name = 'shopping_preferences' and column_name = 'spar_store'),
+        'store_prices', coalesce(to_regclass('shopping_private.store_prices'), to_regclass('shopping_private.spar_prices')) is not null,
+        'has_ledger', to_regclass('shopping_private.schema_migrations') is not null,
+        'has_receipt_links', exists (select 1 from information_schema.columns where table_schema = 'shopping_private'
+          and table_name = 'purchases' and column_name = 'receipt_id'),
         'foreign_keys', (select count(*) from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace)
       );`,
     ], { capture: true });
 
     const report = JSON.parse(result.stdout.trim());
     if (report.foreign_keys < 2) throw new Error('Restore drill did not preserve expected foreign keys.');
+    if (report.requires_receipts && report.operational_tables !== 2) {
+      throw new Error('Restore drill did not preserve offline receipts and account deletion jobs.');
+    }
+    if (report.requires_shopping && report.shopping_tables !== 4) {
+      throw new Error('Restore drill did not preserve all four shopping tables.');
+    }
+    if (report.requires_spar && !report.store_prices) throw new Error('Restore drill lost store price history.');
+    // Older backups may predate either migration. For newer dumps actually read
+    // each table, so a missing table fails even when the source had zero rows.
+    const scalar = (query) => run('docker', [
+      'exec', containerName, 'psql', '--username=postgres', '--dbname=restore_drill',
+      '--no-psqlrc', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1', '--command', query,
+    ], { capture: true }).stdout.trim();
+    const migrations = report.has_ledger
+      ? scalar('SELECT name FROM shopping_private.schema_migrations').split(/\r?\n/) : [];
+    if (migrations.includes('20261215110000_receipt_reliability.sql') || report.has_receipt_links) {
+      report.scan_budget_months = Number(scalar('SELECT count(*) FROM shopping_private.receipt_ai_budget'));
+    }
+    if (report.has_receipt_links || migrations.includes('20261215143556_receipt_spending.sql')) {
+      report.receipts = Number(scalar('SELECT count(*) FROM shopping_private.receipts'));
+      report.receipt_aliases = Number(scalar('SELECT count(*) FROM shopping_private.receipt_aliases'));
+      if (scalar(`SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND convalidated
+          AND conrelid = 'shopping_private.purchases'::regclass
+          AND confrelid = 'shopping_private.receipts'::regclass`) !== '1') {
+        throw new Error('Restore drill lost the link between purchases and receipts.');
+      }
+    }
     return report;
   } finally {
     if (containerStarted) {
@@ -139,7 +181,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
   const sslMode = source.searchParams.get('sslmode')
     || (/^(127\.0\.0\.1|localhost)$/.test(source.hostname) ? 'disable' : 'require');
   const libpqEnvironment = [
-    `PGHOST=${source.hostname}`,
+    `PGHOST=${/^(127\.0\.0\.1|localhost)$/.test(source.hostname) ? 'host.docker.internal' : source.hostname}`,
     `PGPORT=${source.port || '5432'}`,
     `PGUSER=${decodeURIComponent(source.username)}`,
     `PGPASSWORD=${decodeURIComponent(source.password)}`,
@@ -153,6 +195,14 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     IMAGE,
     'pg_dump', '--format=custom', '--no-owner', '--no-privileges',
     '--table=public.families', '--table=public.family_members', '--table=public.grocery_items',
+    '--table=shopping_private.create_receipts', '--table=shopping_private.account_deletions',
+    '--table=shopping_private.join_attempts',
+    '--table=shopping_private.schema_migrations',
+    '--table=shopping_private.shopping_lists', '--table=shopping_private.shopping_preferences',
+    '--table=shopping_private.spar_prices', '--table=shopping_private.store_prices',
+    '--table=shopping_private.recurring_items', '--table=shopping_private.purchases',
+    '--table=shopping_private.receipts', '--table=shopping_private.receipt_aliases',
+    '--table=shopping_private.receipt_ai_budget',
     '--file=/backup/application.dump',
   ], { capture: true });
   return dumpPath;

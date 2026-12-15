@@ -1,11 +1,12 @@
 import type { GroceryItem } from "@shared/schema";
-import { getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
+import { inspectGroceryQueue, resolveItemId } from "@/lib/offline-grocery-queue";
 
 export function applyQueuedGroceryMutations(
   familyId: string,
   items: GroceryItem[],
+  userId: string,
 ): GroceryItem[] {
-  return getQueuedGroceryMutations(familyId).reduce<GroceryItem[]>(
+  return inspectGroceryQueue(familyId, userId).ready.reduce<GroceryItem[]>(
     (currentItems, mutation) => {
       if (mutation.type === "add") {
         if (currentItems.some((item) => item.id === mutation.payload.tempId)) {
@@ -17,6 +18,9 @@ export function applyQueuedGroceryMutations(
           ...currentItems,
           {
             id: mutation.payload.tempId,
+            listId: mutation.payload.listId,
+            priceCents: mutation.payload.priceCents,
+            barcode: mutation.payload.barcode,
             name: mutation.payload.name,
             quantity: mutation.payload.quantity ?? null,
             unit: mutation.payload.unit ?? null,
@@ -34,9 +38,14 @@ export function applyQueuedGroceryMutations(
         ];
       }
 
+      // The POST may have finished while the user was editing a temporary row.
+      // Both a stale in-memory row and a refreshed server snapshot are valid.
+      const { id } = mutation.payload;
+      const remoteId = resolveItemId(familyId, userId, id);
+      const matches = (item: GroceryItem) => item.id === id || item.id === remoteId;
       if (mutation.type === "toggle") {
         return currentItems.map((item) =>
-          item.id === mutation.payload.id
+          matches(item)
             ? { ...item, completed: mutation.payload.completed }
             : item,
         );
@@ -44,13 +53,13 @@ export function applyQueuedGroceryMutations(
 
       if (mutation.type === "edit") {
         return currentItems.map((item) =>
-          item.id === mutation.payload.id
+          matches(item)
             ? { ...item, ...mutation.payload.updates }
             : item,
         );
       }
 
-      return currentItems.filter((item) => item.id !== mutation.payload.id);
+      return currentItems.filter((item) => !matches(item));
     },
     items,
   );

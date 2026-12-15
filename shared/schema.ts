@@ -1,12 +1,14 @@
 import { pgTable, text, serial, boolean, timestamp, uuid, unique, integer, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import { sql } from "drizzle-orm";
 
 // Families table
 export const families = pgTable("families", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   code: text("code").notNull().unique(), // 6-digit family code
+  codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }).notNull().default(sql`now() + interval '30 days'`),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   createdBy: uuid("created_by").notNull(), // user id from auth.users
 });
@@ -32,6 +34,9 @@ export const groceryItems = pgTable("grocery_items", {
   quantity: text("quantity"),
   unit: text("unit"),
   notes: text("notes"),
+  listId: text("list_id"),
+  priceCents: integer("price_cents"),
+  barcode: text("barcode"),
   completed: boolean("completed").notNull().default(false),
   addedBy: uuid("added_by").notNull(), // user id from auth.users
   addedByName: text("added_by_name"), // display-name snapshot at write time for Realtime
@@ -48,6 +53,9 @@ export const groceryItems = pgTable("grocery_items", {
     table.sortOrder,
     table.addedAt,
   ),
+  familyListIndex: index("grocery_items_family_list_idx").on(
+    table.familyId, table.listId, table.archivedAt, table.sortOrder,
+  ),
   historyIndex: index("grocery_items_history_idx").on(
     table.familyId,
     table.completedAt,
@@ -59,6 +67,7 @@ export const groceryItems = pgTable("grocery_items", {
 // Schemas for validation
 export const insertFamilySchema = createInsertSchema(families).omit({
   id: true,
+  codeExpiresAt: true,
   createdAt: true,
 });
 
@@ -81,7 +90,10 @@ export type Family = typeof families.$inferSelect;
 export type InsertFamily = z.infer<typeof insertFamilySchema>;
 export type FamilyMember = typeof familyMembers.$inferSelect;
 export type InsertFamilyMember = z.infer<typeof insertFamilyMemberSchema>;
-export type GroceryItem = typeof groceryItems.$inferSelect;
+// Older offline snapshots predate these optional shopping fields.
+type GroceryRow = typeof groceryItems.$inferSelect;
+type ShoppingFields = "listId" | "priceCents" | "barcode";
+export type GroceryItem = Omit<GroceryRow, ShoppingFields> & Partial<Pick<GroceryRow, ShoppingFields>>;
 export type InsertGroceryItem = z.infer<typeof insertGroceryItemSchema>;
 
 // Auth types
@@ -96,6 +108,7 @@ export interface UserFamilyMembership {
   familyId: string;
   familyName: string;
   familyCode: string;
+  codeExpiresAt?: string;
   role: string;
   joinedAt: string;
   memberCount: number;
