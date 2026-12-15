@@ -15,6 +15,7 @@ import { createListenOptions } from "./listen-options";
 import { expressMiddleware } from "../api/index.js";
 
 const app = express();
+app.post('/api/shopping/:familyId/receipt-scan', express.json({ limit: '4mb', inflate: false }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 
@@ -25,7 +26,7 @@ app.use((req, res, next) => {
 
   const originalResJson = res.json;
   res.json = function (bodyJson, ...args) {
-    if (app.get("env") === "development") capturedJsonResponse = bodyJson;
+    if (app.get("env") === "development" && !path.includes('/receipt-scan')) capturedJsonResponse = bodyJson;
     return originalResJson.apply(res, [bodyJson, ...args]);
   };
 

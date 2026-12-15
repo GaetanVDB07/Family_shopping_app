@@ -33,6 +33,7 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const token = getSessionToken?.();
   const headers: Record<string, string> = {};
@@ -46,7 +47,7 @@ export async function apiRequest(
   }
 
   const res = await fetch(url, {
-    signal: sessionRequests.signal,
+    signal: signal ? AbortSignal.any([signal, sessionRequests.signal]) : sessionRequests.signal,
     method,
     headers,
     body: data ? JSON.stringify(data) : undefined,

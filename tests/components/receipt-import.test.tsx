@@ -2,17 +2,20 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { ReceiptImport } from "@/components/receipt-import";
 import { readTicket } from "@/lib/ticket-reader";
+import { apiRequest } from "@/lib/queryClient";
 import { defaultShopping } from "@/lib/shopping-lists";
 
 vi.mock("@/lib/ticket-reader", () => ({ readTicket: vi.fn() }));
+vi.mock("@/lib/queryClient", () => ({ apiRequest: vi.fn() }));
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
-function openTicket() {
+function openTicket(aiReceipts = false) {
   const close = vi.fn();
   const onAction = vi.fn().mockResolvedValue(undefined);
   const retry = vi.fn();
@@ -22,10 +25,67 @@ function openTicket() {
     static revokeObjectURL = revoke;
   });
   const result = render(<ReceiptImport file={new File(["private"], "receipt.png", { type: "image/png" })}
-    shopping={{ ...defaultShopping, favoriteStores: ["ALDI", "SPAR"], sparStore: "spar-aalter" }}
+    familyId="demo" shopping={{ ...defaultShopping, aiReceipts, favoriteStores: ["ALDI", "SPAR"], sparStore: "spar-aalter" }}
     preferred="" onAction={onAction} onRetry={retry} onClose={close} online />);
   return { ...result, onAction, retry, revoke };
 }
+
+it("only submits the chosen top portion to Terra on explicit consent and saves a unit price after review", async () => {
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/jpeg;base64,crop");
+  vi.mocked(apiRequest).mockResolvedValueOnce({ json: async () => ({
+    day: "2025-01-19", chain: "ALDI", total: 630, lines: [{ name: "Gouda", cents: 315, quantity: 2 }],
+  }) } as Response);
+  const { onAction } = openTicket(true);
+  const image = await screen.findByAltText("Gekozen kasticket");
+  Object.defineProperties(image, { naturalWidth: { value: 800 }, naturalHeight: { value: 1200 } });
+  fireEvent.change(screen.getByRole("slider"), { target: { value: "75" } });
+  expect(apiRequest).not.toHaveBeenCalled();
+  expect(readTicket).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /Met OpenAI Terra/ }));
+  expect(await screen.findByLabelText("Prijs 1 in euro")).toHaveValue("3,15");
+  expect(screen.queryByText(/Ticketbedrag/)).toBeNull();
+  expect(drawImage).toHaveBeenCalledWith(image, 0, 0, 800, 900, 0, 0, 800, 900);
+  expect(apiRequest).toHaveBeenCalledWith("POST", "/api/shopping/demo/receipt-scan", { jpeg: "crop" }, expect.anything());
+  expect(onAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "1 prijs bewaren" }));
+  await screen.findByText("Prijzen bewaard");
+  expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ lines: [
+    { name: "Gouda", cents: 315, barcode: null, discounted: false },
+  ] }));
+});
+
+it("keeps local entry available after the budget runs out and requires review for missing AI totals", async () => {
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/jpeg;base64,crop");
+  vi.mocked(apiRequest).mockRejectedValueOnce({ status: 402 }).mockResolvedValueOnce({ json: async () => ({
+    day: "2025-01-19", chain: "ALDI", lines: [{ name: "Melk", cents: 109 }],
+  }) } as Response);
+  openTicket(true);
+  const image = await screen.findByAltText("Gekozen kasticket");
+  Object.defineProperties(image, { naturalWidth: { value: 800 }, naturalHeight: { value: 1200 } });
+  const scan = screen.getByRole("button", { name: /Met OpenAI Terra/ });
+  fireEvent.click(scan);
+  expect(await screen.findByText(/maandbudget/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Op dit toestel lezen" })).toBeEnabled();
+  expect(apiRequest).toHaveBeenCalledTimes(1);
+  fireEvent.click(scan);
+  const save = await screen.findByRole("button", { name: "1 prijs bewaren" });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Geen ticketbedrag herkend/ }));
+  expect(save).toBeEnabled();
+});
+
+it("can read locally without sending an AI request when Terra is enabled", async () => {
+  vi.mocked(readTicket).mockRejectedValueOnce(new Error("unreadable"));
+  openTicket(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Op dit toestel lezen" }));
+  await screen.findByText(/Foto niet leesbaar/);
+  expect(readTicket).toHaveBeenCalledOnce();
+  expect(apiRequest).not.toHaveBeenCalled();
+});
 
 it("keeps doubtful lines unchecked and the corrections intact when a save must be retried", async () => {
   vi.mocked(readTicket).mockResolvedValueOnce({
@@ -36,7 +96,13 @@ it("keeps doubtful lines unchecked and the corrections intact when a save must b
   onAction.mockRejectedValueOnce(new Error("network"));
   expect(await screen.findByText(/Ticketbedrag/)).toBeVisible();
   expect(screen.getByLabelText("Regel 2 bewaren")).not.toBeChecked();
+  const confirm = screen.getByRole("checkbox", { name: /geselecteerde prijzen gecontroleerd/ });
+  expect(screen.getByRole("button", { name: "1 prijs bewaren" })).toBeDisabled();
+  fireEvent.click(confirm);
   fireEvent.change(screen.getByLabelText("Prijs 1 in euro"), { target: { value: "1,29" } });
+  expect(confirm).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "1 prijs bewaren" })).toBeDisabled();
+  fireEvent.click(confirm);
   expect(onAction).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "1 prijs bewaren" }));
   expect(await screen.findByText(/Opslaan mislukt/)).toBeVisible();
@@ -49,6 +115,28 @@ it("keeps doubtful lines unchecked and the corrections intact when a save must b
   });
   unmount();
   expect(revoke).toHaveBeenCalledWith("blob:local-ticket");
+});
+
+it("reconciles an edited quantity but records only the unit price", async () => {
+  vi.mocked(readTicket).mockResolvedValueOnce({
+    chain: "ALDI", day: "2025-01-19", hasDiscount: false, truncated: false, total: 630,
+    lines: [{ name: "Gouda", cents: 315, quantity: 1 }],
+  });
+  const { onAction } = openTicket();
+  const input = await screen.findByLabelText("Aantal 1");
+  const save = screen.getByRole("button", { name: "1 prijs bewaren" });
+  expect(save).toBeDisabled();
+  fireEvent.change(input, { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /geselecteerde prijzen gecontroleerd/ }));
+  expect(save).toBeDisabled();
+  fireEvent.change(input, { target: { value: "2" } });
+  expect(screen.queryByText(/Ticketbedrag/)).toBeNull();
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await screen.findByText("Prijzen bewaard");
+  expect(onAction).toHaveBeenCalledWith(expect.objectContaining({
+    lines: [{ name: "Gouda", cents: 315, barcode: null, discounted: false }],
+  }));
 });
 
 it("offers a new photo or manual entry after recognition fails without saving", async () => {

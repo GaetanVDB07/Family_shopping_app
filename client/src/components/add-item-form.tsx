@@ -246,7 +246,7 @@ export function AddItemForm({
   };
 
   const optionalFieldClassName = `
-    px-4 py-3 text-sm border rounded-xl transition-all duration-200
+    min-w-0 px-3 py-2 text-base border rounded-xl transition-all duration-200
     focus:ring-2 focus:ring-primary focus:border-primary
     ${isFocused ? "border-primary/30" : "border-border"}
   `;
@@ -385,10 +385,10 @@ export function AddItemForm({
 
           {showDetails ? (
             <div className="space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-200">
-              <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <Input
                   type="text"
-                  placeholder="Aantal (optioneel), bijv. 2"
+                  placeholder="Aantal"
                   aria-label="Aantal (optioneel)"
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
@@ -402,7 +402,7 @@ export function AddItemForm({
                 />
                 <Input
                   type="text"
-                  placeholder="Eenheid (optioneel), bijv. L, stuks"
+                  placeholder="Eenheid"
                   aria-label="Eenheid (optioneel)"
                   value={unit}
                   onChange={(e) => setUnit(e.target.value)}
@@ -415,12 +415,12 @@ export function AddItemForm({
                 />
               </div>
               <Input inputMode="decimal" value={price} maxLength={8}
-                aria-label="Totaalprijs in euro" placeholder="Totaalprijs in euro (optioneel)"
+                aria-label="Totaalprijs in euro" placeholder="Totaalprijs in euro"
                 className={optionalFieldClassName} onChange={(e) => setPrice(e.target.value)}
                 disabled={isLoading || isSubmitting} />
               <Input
                 type="text"
-                placeholder="Notitie (optioneel), bijv. halfvolle melk"
+                placeholder="Notitie (optioneel)"
                 aria-label="Notitie (optioneel)"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}

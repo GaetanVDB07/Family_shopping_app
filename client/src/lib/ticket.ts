@@ -2,7 +2,8 @@ import { brusselsDate } from "@shared/product";
 import { chainName } from "@shared/retailers";
 import { parsePriceCents } from "./euro";
 
-export type TicketLine = { name: string; cents: number; warning?: string };
+import type { TicketLine } from "@shared/receipt";
+export type { TicketLine, Ticket } from "@shared/receipt";
 export type TicketRow = { text: string; confidence?: number };
 
 function saleDate(text: string) {
@@ -57,5 +58,3 @@ export function ticketLines(text: string) {
   const { day, lines } = parseTicket(text.slice(0, 20000).split(/\r?\n/).map(text => ({ text })));
   return { day, lines };
 }
-
-export type Ticket = ReturnType<typeof parseTicket>;

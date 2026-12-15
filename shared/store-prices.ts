@@ -17,6 +17,9 @@ export function familyStores(shopping: { favoriteStores: Retailer[]; sparStore?:
 }
 
 export type StoreOffer = ProductLookup["promotions"][number] & { name: string; brand: string; size: string };
+export const pricePageSize = 30;
+export interface PriceCursor { day: string; createdAt: string; id: string }
+export interface PricePage { prices: StorePrice[]; next: PriceCursor | null }
 export interface StorePrice {
   id: string;
   store: string;

@@ -73,7 +73,7 @@ export function ShoppingModeControls({
       <Button
         type="button" variant={shoppingMode ? "default" : "outline"}
         aria-pressed={shoppingMode}
-        className="rounded-full px-3"
+        className="rounded-full px-3 max-[340px]:aria-pressed:gap-1 max-[340px]:aria-pressed:px-2"
         onClick={() => setShoppingMode(!shoppingMode)}
       >
         {shoppingMode ? <X aria-hidden /> : <ShoppingBasket aria-hidden />}
@@ -83,7 +83,7 @@ export function ShoppingModeControls({
         <Button
           type="button" variant={wakeEnabled ? "default" : "outline"}
           aria-pressed={wakeEnabled} aria-label="Scherm aan houden"
-          className="rounded-full px-3" onClick={() => setWakeEnabled(!wakeEnabled)}
+          className="rounded-full px-3 max-[340px]:gap-1 max-[340px]:px-2" onClick={() => setWakeEnabled(!wakeEnabled)}
         >
           <Sun aria-hidden /> Scherm aan
         </Button>

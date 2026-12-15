@@ -99,6 +99,11 @@ for (const [theme, width] of [['light', 320], ['dark', 390]] as const) {
       await page.getByRole('textbox', { name: 'Voeg een item toe' }).fill('Yoghurt');
       await page.getByRole('button', { name: 'Meer details' }).tap();
       await checkAccessibility(page, 'Expanded add form');
+      const inputs = page.locator('form input:visible');
+      const tooSmall = await inputs.evaluateAll(fields => fields
+        .filter(field => parseFloat(getComputedStyle(field).fontSize) < 16)
+        .map(field => field.getAttribute('aria-label')));
+      expect(tooSmall, 'Mobile input text should stay readable on focus').toEqual([]);
     } finally {
       await admin.from('families').delete().eq('created_by', userId);
       await admin.auth.admin.deleteUser(userId);

@@ -12,6 +12,22 @@ const admin = createClient(supabaseUrl, serviceRoleKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
+test('signup explains email confirmation when no session is issued', async ({ page }) => {
+  await page.route('**/auth/v1/signup*', route => route.fulfill({ json: {
+    id: '5375f6c6-bc36-4db4-b4ac-a071a5b503ca', email: 'confirmation@example.invalid',
+    role: 'authenticated', aud: 'authenticated', identities: [], user_metadata: {}, app_metadata: {},
+  } }));
+  await page.goto('/');
+  await page.getByText(/Nog geen account/).tap();
+  await page.getByLabel('Naam', { exact: true }).fill('Test');
+  await page.getByLabel('Email').fill('confirmation@example.invalid');
+  await page.getByLabel('Wachtwoord', { exact: true }).fill('Signup-test-2026!');
+  await page.getByRole('button', { name: 'Account aanmaken' }).tap();
+  await expect(page.getByText(/Controleer je inbox/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Inloggen' })).toBeVisible();
+  await expect(page.getByLabel('Wachtwoord', { exact: true })).toHaveValue('');
+});
+
 test.describe.serial('mobile release flow', () => {
   const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const email = `release-${runId}@example.invalid`;
@@ -242,6 +258,26 @@ test.describe.serial('mobile release flow', () => {
     await expect(page.getByLabel('Product 1', { exact: true })).toHaveValue(/Appels/i, { timeout: 20000 });
     await expect(page.getByLabel('Prijs 1 in euro')).toHaveValue('3,50');
     await expect(storeSelect).toHaveValue('ALDI');
+    // A reduced viewport models a phone with the keyboard open.
+    const originalSize = page.viewportSize()!;
+    const receipt = page.getByRole('dialog');
+    const firstProduct = receipt.getByLabel('Product 1', { exact: true });
+    await firstProduct.tap();
+    await firstProduct.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await page.setViewportSize({ width: 320, height: 310 });
+    await expect(firstProduct).toBeInViewport({ ratio: 1 });
+    await receipt.getByRole('button', { name: 'Regel toevoegen' }).tap();
+    const product = receipt.getByLabel('Product 2', { exact: true });
+    await product.fill('Volkorenmeergranenbrood met zonnebloempitten');
+    await receipt.getByRole('button', { name: 'Controleer regel 2' }).tap();
+    await expect(product).toBeInViewport({ ratio: 1 });
+    await expect(receipt.getByLabel('Prijs 2 in euro')).toBeInViewport({ ratio: 1 });
+    expect(await receipt.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    const rowToggle = receipt.getByLabel('Regel 2 bewaren');
+    expect(await rowToggle.evaluate(el => el.closest('label')!.getBoundingClientRect().width)).toBeGreaterThanOrEqual(44);
+    await rowToggle.uncheck();
+    await expect(receipt.getByRole('button', { name: 'Controleer regel 2' })).toHaveCount(0);
+    await page.setViewportSize(originalSize);
     await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
     await scan.click();
     await page.getByLabel('Barcode', { exact: true }).fill('3428271160068');
