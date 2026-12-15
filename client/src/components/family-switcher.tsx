@@ -28,7 +28,7 @@ export function FamilySwitcher({ families, currentFamilyId, onSwitch }: FamilySw
         <button
           type="button"
           aria-label="Wissel van familie"
-          className="flex items-center gap-1.5 rounded text-sm opacity-75 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+          className="flex min-h-11 items-center gap-1.5 rounded text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >
           <Users className="w-3 h-3" />
           <span>{families.length} families</span>

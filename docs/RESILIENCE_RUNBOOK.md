@@ -10,7 +10,8 @@
 - When `VERCEL_TOKEN` is configured, the same workflow also checks recent
   structured runtime logs for elevated 401/500 rates and slow p95 responses.
 - `database-backup.yml` creates an AES-256-GCM encrypted logical backup of
-  `families`, `family_members`, and `grocery_items` every day. Before retention,
+  `families`, `family_members`, `grocery_items`, and the private create receipts and
+  account deletion jobs every day. Transient join counters are excluded. Before retention,
   it restores the dump into an isolated Postgres 17 container and validates row
   counts and foreign keys. Encrypted artifacts are retained for 14 days.
 
@@ -33,6 +34,11 @@ Required GitHub secrets:
    after any schema change.
 
 ## Production restore
+
+For version 1.12 or later, ensure the `shopping_private` schema exists before
+restoring a table-only dump. Review queued account deletions against the restored
+Auth state before resuming the keepalive job. Reapply the [database setup scripts](DEPLOYMENT.md#upgrade-to-1120)
+to restore grants, join counters and publications.
 
 Never point the restore-drill workflow at production. A production restoration
 requires explicit approval, a maintenance window, a fresh backup, and a written

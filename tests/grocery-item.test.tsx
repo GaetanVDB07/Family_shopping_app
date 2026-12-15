@@ -145,7 +145,7 @@ describe('GroceryItemComponent', () => {
     expect(onDelete).not.toHaveBeenCalled()
   })
 
-  it('keeps desktop delete available while placing the drag handle at the end', () => {
+  it('keeps delete available at every width while placing the drag handle at the end', () => {
     const onToggle = vi.fn()
     const onDelete = vi.fn()
     const onUpdate = vi.fn()
@@ -164,7 +164,8 @@ describe('GroceryItemComponent', () => {
     const deleteButton = screen.getByRole('button', { name: 'Milk verwijderen' })
     const dragHandle = screen.getByRole('button', { name: 'Milk verslepen' })
 
-    expect(deleteButton).toHaveClass('hidden', 'sm:inline-flex')
+    expect(deleteButton).not.toHaveClass('hidden')
+    expect(deleteButton).toHaveClass('min-h-11', 'min-w-11')
     expect(
       editButton.compareDocumentPosition(deleteButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()

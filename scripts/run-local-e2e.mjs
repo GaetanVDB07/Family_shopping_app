@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import pg from 'pg';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const SUPABASE_CLI_VERSION = '2.109.1';
@@ -34,7 +35,8 @@ function npx(args, options = {}) {
 }
 
 function supabase(args, options = {}) {
-  return npx(['--yes', `supabase@${SUPABASE_CLI_VERSION}`, ...args], options);
+  const workdir = process.env.LOCAL_E2E_WORKDIR;
+  return npx(['--yes', `supabase@${SUPABASE_CLI_VERSION}`, ...args, ...(workdir ? ['--workdir', workdir] : [])], options);
 }
 
 function parseEnv(output) {
@@ -79,7 +81,7 @@ if (!reuseLocalDatabase) {
 
 const env = {
   ...process.env,
-  NODE_ENV: 'development',
+  NODE_ENV: 'production',
   DATABASE_URL: local.DB_URL,
   SUPABASE_URL: local.API_URL,
   SUPABASE_ANON_KEY: local.ANON_KEY,
@@ -87,6 +89,7 @@ const env = {
   VITE_SUPABASE_URL: local.API_URL,
   VITE_SUPABASE_ANON_KEY: local.ANON_KEY,
   TEST_BASE_URL: 'http://127.0.0.1:5000',
+  E2E_PRODUCTION_BUILD: '1',
 };
 
 if (!reuseLocalDatabase) {
@@ -96,8 +99,21 @@ if (!reuseLocalDatabase) {
   console.log('Reusing the verified local database for a fast developer rerun...');
 }
 
+const database = new pg.Client({ connectionString: local.DB_URL });
+await database.connect();
+try {
+  for (const script of ['audit-backend', 'enable-rls', 'enable-realtime']) {
+    await database.query(readFileSync('scripts/' + script + '.sql', 'utf8'));
+  }
+  await database.query("NOTIFY pgrst, 'reload schema'");
+} finally {
+  await database.end();
+}
+
 console.log('Waiting for local Supabase Auth to become healthy...');
 await waitForLocalAuth(local.API_URL);
 
+console.log('Building the app against the local Supabase test project...');
+run(process.execPath, [process.env.npm_execpath, 'run', 'build'], { env });
 console.log('Running Playwright release flows...');
 npx(['--no-install', 'playwright', 'test'], { env });

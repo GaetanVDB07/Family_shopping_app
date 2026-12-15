@@ -31,7 +31,9 @@ export function registerServiceWorker({
     navigator.serviceWorker
       .register(`/sw.js?v=${encodeURIComponent(__APP_VERSION__)}`)
       .then((registration) => {
-        const checkForUpdates = () => void registration.update();
+        const checkForUpdates = () => {
+          if (navigator.onLine) void registration.update().catch(() => undefined);
+        };
         window.addEventListener("focus", checkForUpdates);
       })
       .catch((error) => {

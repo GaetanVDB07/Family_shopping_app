@@ -1,9 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import GroceryList from "@/pages/grocery-list";
 import type { GroceryItem } from "@shared/schema";
+import { getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
 
+let online = true;
 let mockItems: GroceryItem[] = [];
 const deleteMutate = vi.fn();
 const setLocation = vi.fn();
@@ -64,7 +66,7 @@ vi.mock("@/hooks/use-pull-to-refresh", () => ({
 }));
 
 vi.mock("@/hooks/use-online-status", () => ({
-  useOnlineStatus: () => true,
+  useOnlineStatus: () => online,
 }));
 
 vi.mock("@/hooks/use-websocket", () => ({
@@ -126,10 +128,14 @@ function swipeLeftOn(element: HTMLElement) {
 
 describe("GroceryList swipe-delete warning", () => {
   beforeEach(() => {
+    online = true;
     localStorage.clear();
     mockItems = [groceryItem({ id: 1, name: "Melk" })];
     vi.clearAllMocks();
+    vi.useFakeTimers();
   });
+
+  afterEach(() => { vi.useRealTimers(); });
 
   it("warns on the first swipe instead of deleting immediately", () => {
     render(<GroceryList />);
@@ -146,8 +152,65 @@ describe("GroceryList swipe-delete warning", () => {
     swipeLeftOn(screen.getByText("Melk"));
     fireEvent.click(screen.getByRole("button", { name: "Verwijderen" }));
 
+    expect(deleteMutate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Melk verwijderen" })).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(6000); });
     expect(deleteMutate).toHaveBeenCalledWith(1);
     expect(localStorage.getItem("swipe-delete-warning-shown-at:user-1")).not.toBeNull();
+  });
+
+  it("restores the row without sending a delete when Undo is pressed", () => {
+    render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ongedaan maken" }));
+    act(() => { vi.advanceTimersByTime(7000); });
+    expect(screen.getByText("Melk")).toBeInTheDocument();
+    expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("cancels a staged deletion on account unmount", () => {
+    const { unmount } = render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    unmount();
+    vi.advanceTimersByTime(7000);
+    expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("commits once on browser history navigation during Undo", () => {
+    render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    fireEvent(window, new PopStateEvent("popstate"));
+    act(() => { vi.advanceTimersByTime(7000); });
+    expect(deleteMutate).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("queues a delete when connectivity drops during Undo", () => {
+    const { rerender } = render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    online = false;
+    rerender(<GroceryList />);
+    act(() => { vi.advanceTimersByTime(6000); });
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toMatchObject([
+      { type: "delete", payload: { id: 1 } },
+    ]);
+    expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("restores the row if offline storage rejects a delete", () => {
+    online = false;
+    render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    const storage = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    try {
+      act(() => { vi.advanceTimersByTime(6000); });
+      expect(screen.getByText("Melk")).toBeVisible();
+      expect(getQueuedGroceryMutations("family-1", "user-1")).toHaveLength(0);
+      expect(deleteMutate).not.toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
   });
 
   it("does not delete when the warning is cancelled", () => {
@@ -159,21 +222,27 @@ describe("GroceryList swipe-delete warning", () => {
     expect(deleteMutate).not.toHaveBeenCalled();
   });
 
-  it("deletes immediately on swipe while suppression is active", () => {
+  it("stages deletion on swipe while suppression is active", () => {
     localStorage.setItem("swipe-delete-warning-shown-at:user-1", String(Date.now()));
     render(<GroceryList />);
 
     swipeLeftOn(screen.getByText("Melk"));
 
+    expect(deleteMutate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Melk verwijderen" })).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(6000); });
     expect(deleteMutate).toHaveBeenCalledWith(1);
     expect(screen.queryByText("Item verwijderen?")).not.toBeInTheDocument();
   });
 
-  it("deletes immediately via the trash button without a warning", () => {
+  it("stages deletion via the trash button without a warning", () => {
     render(<GroceryList />);
 
     fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
 
+    expect(deleteMutate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Melk verwijderen" })).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(6000); });
     expect(deleteMutate).toHaveBeenCalledWith(1);
     expect(screen.queryByText("Item verwijderen?")).not.toBeInTheDocument();
   });

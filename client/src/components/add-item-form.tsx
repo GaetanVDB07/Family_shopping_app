@@ -16,7 +16,7 @@ export const ADD_ITEM_INPUT_ID = "new-item-name";
 
 interface AddItemFormProps {
   onAddItem: (name: string, addedBy: string, options?: AddItemOptions) => Promise<void>;
-  onReactivateItem: (itemId: number) => void;
+  onReactivateItem: (itemId: number) => void | Promise<void>;
   isLoading: boolean;
   existingItems: GroceryItem[];
   historyItems?: GroceryItem[];
@@ -50,7 +50,7 @@ export function AddItemForm({
   const [quantity, setQuantity] = useState("");
   const [unit, setUnit] = useState("");
   const [notes, setNotes] = useState("");
-  const [addedBy, setAddedBy] = useState("Familie");
+  const [formHeight, setFormHeight] = useState(96);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
@@ -58,6 +58,15 @@ export function AddItemForm({
   const [showKeyboardHint, setShowKeyboardHint] = useState(false);
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setFormHeight(panel.offsetHeight));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
 
   const matchingExistingItems = useMemo<MatchingExistingItem[]>(() => {
     const query = name.trim().toLowerCase();
@@ -164,9 +173,17 @@ export function AddItemForm({
     unit.trim().length > 0 ||
     notes.trim().length > 0;
 
-  const showDetailsSection = showDetails || hasDetailValues;
-  const showDetailsToggle = name.trim().length > 0 || hasDetailValues;
+  const showDetailsToggle = showDetails || name.trim().length > 0 || hasDetailValues;
   const canSubmit = name.trim().length > 0;
+
+  const resetDraft = () => {
+    setName("");
+    setQuantity("");
+    setUnit("");
+    setNotes("");
+    setShowDetails(false);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -212,13 +229,8 @@ export function AddItemForm({
         options.notes = trimmedNotes;
       }
 
-      await onAddItem(trimmedName, addedBy, Object.keys(options).length > 0 ? options : undefined);
-      setName("");
-      setQuantity("");
-      setUnit("");
-      setNotes("");
-      setShowDetails(false);
-      inputRef.current?.focus();
+      await onAddItem(trimmedName, "Familie", Object.keys(options).length > 0 ? options : undefined);
+      resetDraft();
     } catch (error) {
       toastApiError(toast, error, "Er is iets misgegaan. Probeer het opnieuw.");
     } finally {
@@ -232,23 +244,33 @@ export function AddItemForm({
     ${isFocused ? "border-primary/30" : "border-border"}
   `;
 
-  const handleSelectExisting = (match: MatchingExistingItem) => {
-    setName("");
-    onReactivateItem(match.reactivateId);
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
+  const handleSelectExisting = async (match: MatchingExistingItem) => {
+    if (isSubmitting || isLoading) return;
+    setIsSubmitting(true);
+    try {
+      const request = onReactivateItem(match.reactivateId);
+      if (request) await request;
+      resetDraft();
+    } catch {
+      // The list mutation reports the error. Keep this draft intact for a retry.
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
+    <>
+    <div aria-hidden="true" style={{ height: formHeight + keyboardOffset + 12 }} />
     <div
+      ref={panelRef}
       className={`
-        fixed left-0 right-0 z-[60] max-h-[calc(100dvh-0.5rem)] overflow-y-auto overscroll-contain bg-background border-t border-border
+        fixed left-0 right-0 z-40 overflow-y-auto overscroll-contain bg-background border-t border-border
         max-w-md mx-auto transition-all duration-200 ease-out
-        ${isFocused || showDetailsSection || matchingExistingItems.length > 0 ? "shadow-2xl border-primary/20" : "shadow-lg"}
+        ${isFocused || showDetails || matchingExistingItems.length > 0 ? "shadow-2xl border-primary/20" : "shadow-lg"}
       `}
       style={{
         bottom: keyboardOffset,
+        maxHeight: `calc(100dvh - ${keyboardOffset}px - 0.5rem)`,
         paddingBottom: keyboardOffset > 0 ? "0.5rem" : "env(safe-area-inset-bottom)",
         boxShadow: "0 -4px 6px -1px rgba(0, 0, 0, 0.1)",
       }}
@@ -262,6 +284,7 @@ export function AddItemForm({
                 id={ADD_ITEM_INPUT_ID}
                 type="text"
                 placeholder="Voeg een item toe..."
+                aria-label="Voeg een item toe"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onFocus={() => setIsFocused(true)}
@@ -271,7 +294,7 @@ export function AddItemForm({
                   focus:ring-2 focus:ring-primary focus:border-primary
                   ${isFocused ? "border-primary/40" : "border-border"}
                 `}
-                disabled={isLoading}
+                disabled={isLoading || isSubmitting}
                 autoComplete="off"
                 autoCapitalize="words"
                 enterKeyHint="done"
@@ -317,7 +340,7 @@ export function AddItemForm({
                       event.preventDefault();
                     }}
                     onClick={() => handleSelectExisting(match)}
-                    className="min-h-11 px-3 py-2 text-sm bg-muted hover:bg-primary/10 rounded-full border border-border transition-colors"
+                    className="min-h-11 max-w-full [overflow-wrap:anywhere] px-3 py-2 text-sm bg-muted hover:bg-primary/10 rounded-2xl border border-border transition-colors"
                   >
                     {match.displayName}
                   </button>
@@ -327,7 +350,7 @@ export function AddItemForm({
           ) : null}
 
           {activeDuplicateItem ? (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+            <div role="status" className="break-words rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
               {activeDuplicateItem.name.trim()} staat al op de lijst
             </div>
           ) : null}
@@ -337,9 +360,9 @@ export function AddItemForm({
               type="button"
               onClick={() => setShowDetails((current) => !current)}
               className="min-h-11 flex items-center gap-1 text-sm font-medium text-primary hover:text-green-700 transition-colors"
-              aria-expanded={showDetailsSection}
+              aria-expanded={showDetails}
             >
-              {showDetailsSection ? (
+              {showDetails ? (
                 <>
                   <ChevronUp className="w-4 h-4" />
                   Minder details
@@ -353,12 +376,13 @@ export function AddItemForm({
             </button>
           ) : null}
 
-          {showDetailsSection ? (
+          {showDetails ? (
             <div className="space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-200">
               <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
                 <Input
                   type="text"
                   placeholder="Aantal (optioneel), bijv. 2"
+                  aria-label="Aantal (optioneel)"
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
                   onFocus={() => setIsFocused(true)}
@@ -372,6 +396,7 @@ export function AddItemForm({
                 <Input
                   type="text"
                   placeholder="Eenheid (optioneel), bijv. L, stuks"
+                  aria-label="Eenheid (optioneel)"
                   value={unit}
                   onChange={(e) => setUnit(e.target.value)}
                   onFocus={() => setIsFocused(true)}
@@ -385,6 +410,7 @@ export function AddItemForm({
               <Input
                 type="text"
                 placeholder="Notitie (optioneel), bijv. halfvolle melk"
+                aria-label="Notitie (optioneel)"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 onFocus={() => setIsFocused(true)}
@@ -406,5 +432,6 @@ export function AddItemForm({
         ) : null}
       </div>
     </div>
+    </>
   );
 }

@@ -1,7 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './use-auth';
 import { seedBootstrapGroceryItems } from '@/lib/bootstrap-cache';
+import { clearFamilySnapshot, readFamilySnapshot, saveFamilySnapshot } from '@/lib/family-snapshot';
+import { purgeGrocerySnapshots, purgeOfflineGroceryFamily } from '@/lib/offline-grocery-cache';
+import { queuedGroceryFamilies } from '@/lib/offline-grocery-queue';
 import type { AppBootstrapData } from '@shared/schema';
+
+type FamilyStatus = AppBootstrapData & { offline?: boolean };
 
 export function userFamiliesQueryKey(userId: string | null) {
   return ['/api/user/families', userId] as const;
@@ -11,9 +16,7 @@ export function useFamilyStatus() {
   const { user, session } = useAuth();
   const queryClient = useQueryClient();
   const userId = user?.id ?? null;
-  const preferredFamilyId = userId && 'localStorage' in globalThis
-    ? globalThis.localStorage.getItem(`currentFamilyId:${userId}`)
-    : null;
+  const queryKey = userFamiliesQueryKey(userId);
 
   const {
     data: bootstrapData,
@@ -21,49 +24,74 @@ export function useFamilyStatus() {
     isSuccess,
     error,
     refetch,
-  } = useQuery<AppBootstrapData>({
-    queryKey: userFamiliesQueryKey(userId),
-    queryFn: async () => {
+  } = useQuery<FamilyStatus>({
+    queryKey,
+    queryFn: async ({ signal }) => {
       if (!user || !session) {
         return { families: [], primaryFamilyId: null, groceryItems: [] };
       }
 
+      const previous = queryClient.getQueryData<FamilyStatus>(queryKey);
+      const preferredFamilyId = localStorage.getItem(`currentFamilyId:${user.id}`);
       const bootstrapUrl = preferredFamilyId
         ? `/api/bootstrap?familyId=${encodeURIComponent(preferredFamilyId)}`
         : '/api/bootstrap';
-      const response = await fetch(bootstrapUrl, {
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json() as AppBootstrapData;
-        if (data.primaryFamilyId) {
-          seedBootstrapGroceryItems(
-            queryClient,
-            data.primaryFamilyId,
-            data.groceryItems ?? [],
-          );
-        }
-        return {
-          families: data.families ?? [],
-          primaryFamilyId: data.primaryFamilyId ?? null,
-          groceryItems: data.groceryItems ?? [],
-        };
+      // Subsequent checks refresh membership only. The list owns resume/reconnect reads.
+      const offlineFallback = () => {
+        const families = readFamilySnapshot(user.id);
+        if (!families.length) throw new Error('Geen opgeslagen families beschikbaar.');
+        return { families, primaryFamilyId: null, groceryItems: [], offline: true };
+      };
+      if (!navigator.onLine) return offlineFallback();
+      let response: Response;
+      try {
+        response = await fetch(previous ? '/api/user/families' : bootstrapUrl, {
+          signal,
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return offlineFallback();
       }
-
-      throw new Error(
-        response.status === 401
-          ? 'Je sessie kon niet worden gecontroleerd'
-          : 'Families konden niet worden opgehaald',
-      );
+      if (response.status === 401 || response.status === 403) {
+        clearFamilySnapshot(user.id);
+        purgeGrocerySnapshots(user.id);
+        throw new Error('Je sessie kon niet worden gecontroleerd');
+      }
+      if (response.status >= 500) return offlineFallback();
+      if (!response.ok) throw new Error('Families konden niet worden opgehaald');
+      const body = await response.json();
+      signal.throwIfAborted();
+      const data: AppBootstrapData = previous
+        ? { families: body, primaryFamilyId: null, groceryItems: [] }
+        : body;
+      if (!Array.isArray(data.families) || data.families.some(f => typeof f?.familyId !== 'string' || !f.familyId)) {
+        throw new Error('Ongeldige familiegegevens');
+      }
+      const ids = new Set(data.families.map(f => f.familyId));
+      // Signing out or expiring a snapshot doesn't erase unsent operations.
+      // A fresh successful membership response can confirm revocations later.
+      const knownFamilies = queuedGroceryFamilies(user.id);
+      for (const family of previous?.families ?? readFamilySnapshot(user.id)) knownFamilies.add(family.familyId);
+      for (const familyId of Array.from(knownFamilies)) {
+        if (ids.has(familyId)) continue;
+        purgeOfflineGroceryFamily(familyId, user.id);
+        for (const resource of ['/api/grocery-items', '/api/family', '/api/family/details']) {
+          queryClient.removeQueries({ queryKey: [resource, familyId] });
+        }
+      }
+      saveFamilySnapshot(user.id, data.families);
+      if (data.primaryFamilyId && ids.has(data.primaryFamilyId)) {
+        seedBootstrapGroceryItems(queryClient, data.primaryFamilyId, data.groceryItems ?? [], user.id);
+      }
+      return data;
     },
     enabled: !!user && !!session,
     staleTime: 60_000,
     refetchOnWindowFocus: true,
-    retry: 1,
+    networkMode: 'always',
+    refetchOnReconnect: 'always',
+    retry: false,
   });
 
   const waitingForSession = Boolean(user && !session);
@@ -73,6 +101,7 @@ export function useFamilyStatus() {
   const primaryFamily = families[0] ?? null;
 
   return {
+    isOfflineMembership: bootstrapData?.offline === true,
     familyMembership: primaryFamily
       ? {
           id: primaryFamily.familyId,

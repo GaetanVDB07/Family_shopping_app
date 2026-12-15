@@ -41,6 +41,8 @@ vi.mock('drizzle-orm/node-postgres', () => ({
 }));
 
 type TestScenario = {
+  promotionMissing?: boolean;
+  currentInvite?: { id: string; codeExpiresAt: Date };
   membershipRole: 'admin' | 'member';
   counts: {
     otherAdmins: number;
@@ -145,7 +147,7 @@ function selectRowsFor(condition: any, isCountQuery: boolean) {
     (param) => typeof param === 'string' && /^\d{6}$/.test(param),
   );
   if (isFamilyCodeLookup) {
-    return [];
+    return testScenario.currentInvite ? [testScenario.currentInvite] : [];
   }
 
   const familyId = familyIdFromParams(params);
@@ -251,6 +253,10 @@ function createSelectBuilder(selectedFields?: unknown) {
     limit() {
       return Promise.resolve(this.rows);
     },
+    for(lock: string) {
+      fakeDb.locks.push(lock);
+      return this;
+    },
     then(resolve: any, reject: any) {
       return Promise.resolve(this.rows).then(resolve, reject);
     },
@@ -262,6 +268,8 @@ function createFakeDb() {
   const updateCalls: any[] = [];
 
   return {
+    locks: [] as string[],
+    execute: vi.fn(async () => ({ rows: [] as unknown[] })),
     deleteCalls: [] as unknown[][],
     insertCalls,
     updateCalls,
@@ -276,6 +284,7 @@ function createFakeDb() {
       values: (values: any) => {
         insertCalls.push(values);
         return {
+          onConflictDoNothing() { return this; },
           returning: vi.fn(async () => [{
             id: 'family-new',
             createdAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -289,7 +298,8 @@ function createFakeDb() {
         updateCalls.push(values);
         return {
           where: () => ({
-            returning: vi.fn(async () => [{ id: 'family-1', ...values }]),
+            returning: vi.fn(async () => values.role === 'admin' && testScenario.promotionMissing
+              ? [] : [{ id: 'family-1', ...values }]),
           }),
         };
       },
@@ -430,6 +440,43 @@ describe('family management scoping', () => {
 
     expect(res.statusCode).toBe(200);
     expect(fakeDb.deleteCalls.at(-1)).toEqual(expect.arrayContaining(['member-2', 'family-2']));
+    expect(fakeDb.transaction).toHaveBeenCalledOnce();
+    expect(fakeDb.locks).toEqual(['update']);
+    expect(fakeDb.updateCalls).toEqual([{
+      code: expect.stringMatching(/^\d{6}$/),
+      codeExpiresAt: expect.anything(),
+    }]);
+  });
+
+  it('lets admins renew an invite and prevents renewal by other members', async () => {
+    const body = { familyId: 'family-2' };
+    const renewed = await request('POST', '/api/family/renew-invite', body);
+    expect(renewed.statusCode).toBe(200);
+    expect(renewed.body).toMatchObject({ code: expect.stringMatching(/^\d{6}$/), codeExpiresAt: expect.anything() });
+    testScenario.membershipRole = 'member';
+    const denied = await request('POST', '/api/family/renew-invite', body);
+    expect(denied.statusCode).toBe(404);
+    expect(fakeDb.updateCalls).toHaveLength(1);
+  });
+
+  it('locks the invitation before checking expiry and inserting membership', async () => {
+    testScenario.currentInvite = { id: 'family-2', codeExpiresAt: new Date(0) };
+    fakeDb.execute.mockResolvedValueOnce({ rows: [{ attempts: 1 }] });
+    const expired = await request('POST', '/api/families/join', { code: '123456' });
+    expect(expired.statusCode).toBe(404);
+    expect(fakeDb.insertCalls).toHaveLength(0);
+    testScenario.currentInvite.codeExpiresAt = new Date(Date.now() + 60_000);
+    fakeDb.execute.mockResolvedValueOnce({ rows: [{ attempts: 2 }] });
+    const valid = await request('POST', '/api/families/join', { code: '123456' });
+    expect(valid.statusCode).toBe(200);
+    expect(fakeDb.insertCalls).toHaveLength(1);
+    expect(fakeDb.locks).toEqual(['update', 'update']);
+  });
+
+  it('omits email addresses from the grocery attribution response', async () => {
+    const res = await request('GET', '/api/family/family-1/member-names');
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ members: [{ userId: 'user-1', userName: 'User One' }] });
   });
 
   it('blocks removing the last admin from a family', async () => {
@@ -501,6 +548,18 @@ describe('family management scoping', () => {
     expect(res.statusCode).toBe(200);
     expect(fakeDb.updateCalls).toContainEqual({ role: 'member' });
     expect(fakeDb.updateCalls).toContainEqual({ role: 'admin' });
+    expect(fakeDb.locks).toEqual(['update']);
+    expect(fakeDb.updateCalls[0]).toEqual({ role: 'admin' });
+  });
+
+  it('keeps the existing administrator if the promotion updates no rows', async () => {
+    testScenario.promotionMissing = true;
+    const res = await request('POST', '/api/family/transfer-admin', {
+      familyId: 'family-2',
+      memberId: 'member-2',
+    });
+    expect(res.statusCode).toBe(409);
+    expect(fakeDb.updateCalls).toEqual([{ role: 'admin' }]);
   });
 
   it('blocks transfer when the user is not an admin', async () => {
@@ -606,7 +665,7 @@ describe('account deletion safeguards', () => {
     expect(supabaseAuthMocks.deleteUser).not.toHaveBeenCalled();
   });
 
-  it('returns 500 when Supabase auth user deletion fails (#80)', async () => {
+  it('returns 202 after committing the retry job when Supabase identity deletion fails', async () => {
     process.env.NODE_ENV = 'production';
     supabaseAuthMocks.deleteUser.mockResolvedValue({
       error: { message: 'Auth delete failed' },
@@ -614,11 +673,24 @@ describe('account deletion safeguards', () => {
 
     const res = await request('DELETE', '/api/user/account');
 
-    expect(res.statusCode).toBe(500);
+    expect(res.statusCode).toBe(202);
     expect(res.body).toMatchObject({
-      message: expect.stringContaining('sign-in could not be deleted'),
+      supabaseUserDeleted: false,
+      deletionPending: true,
+      membershipsRemoved: 1,
+      familiesDeleted: 1,
     });
     expect(fakeDb.deleteCalls.length).toBeGreaterThan(0);
+    expect(fakeDb.execute.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      supabaseAuthMocks.deleteUser.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('blocks new family creation while the identity is pending deletion', async () => {
+    fakeDb.execute.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{}] });
+    const res = await request('POST', '/api/families', { name: 'Test' });
+    expect(res.statusCode).toBe(403);
+    expect(fakeDb.insertCalls).toHaveLength(0);
   });
 
   it('allows deletion without service role in development (#80)', async () => {

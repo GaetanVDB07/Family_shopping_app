@@ -2,7 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { eq, and, count, inArray, asc, desc, max, isNull, or, isNotNull, ne } from "drizzle-orm";
+import { sql, eq, and, count, inArray, asc, desc, max, isNull, or, isNotNull, ne } from "drizzle-orm";
 import {
   generateFamilyCode,
   checkJoinRateLimit,
@@ -20,7 +20,13 @@ import {
   transferAdminRequestSchema,
   formatValidationError,
 } from "../shared/api-validation.js";
-import { sanitizeBodyForLog, sanitizeHeadersForLog } from "../shared/log-sanitize.js";
+
+// Driver errors may contain SQL parameters. Log only known diagnostic codes.
+function safeErrorCode(error) {
+  const code = error?.cause?.code ?? error?.code;
+  return typeof code === 'string' && /^(?:[0-9A-Z]{5}|ECONNRESET|ECONNREFUSED|ETIMEDOUT)$/.test(code)
+    ? code : undefined;
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -43,6 +49,13 @@ function requireFamilyId(familyId) {
   return parseRequestBody(familyIdRequestSchema, { familyId }).familyId;
 }
 
+function requireItemId(value) {
+  if (!/^[1-9]\d{0,9}$/.test(value) || Number(value) > 2147483647) {
+    throw new HttpError(400, 'Invalid grocery item ID');
+  }
+  return Number(value);
+}
+
 function isProduction() {
   return process.env.NODE_ENV === 'production';
 }
@@ -61,10 +74,6 @@ function assertCronAuthorized(req) {
   if (token !== secret) {
     throw new HttpError(401, 'Unauthorized');
   }
-}
-
-function isUniqueViolation(error) {
-  return error?.code === '23505';
 }
 
 // Import schema from shared directory
@@ -165,7 +174,9 @@ function instrumentApiResponse(req, res, requestStartedAt) {
   };
 }
 
-async function countFamilyAdmins(database, familyId, { excludeUserId } = {}) {
+/** @param {{ excludeUserId?: string }} [options] */
+async function countFamilyAdmins(database, familyId, options = {}) {
+  const { excludeUserId } = options;
   const conditions = [
     eq(familyMembers.familyId, familyId),
     eq(familyMembers.role, 'admin'),
@@ -183,7 +194,9 @@ async function countFamilyAdmins(database, familyId, { excludeUserId } = {}) {
   return Number(result?.value ?? 0);
 }
 
-async function countFamilyMembers(database, familyId, { excludeUserId } = {}) {
+/** @param {{ excludeUserId?: string }} [options] */
+async function countFamilyMembers(database, familyId, options = {}) {
+  const { excludeUserId } = options;
   const conditions = [eq(familyMembers.familyId, familyId)];
 
   if (excludeUserId) {
@@ -268,29 +281,33 @@ async function formatGroceryItemAddedBy(database, familyId, item, userFamily, us
   return addedBy;
 }
 
-function normalizeNotes(value) {
-  return normalizeOptionalText(value, 200);
-}
-
-function normalizeQuantity(value) {
-  return normalizeOptionalText(value, 20);
-}
-
-function normalizeUnit(value) {
-  return normalizeOptionalText(value, 20);
-}
-
-function normalizeOptionalText(value, maxLength) {
-  if (value === null || value === undefined) {
-    return null;
+async function resolveGroceryRows(database, familyId, rows) {
+  const userIds = [...new Set(rows.filter((row) => row.addedByName == null).map((row) => row.addedByUserId))];
+  if (!userIds.length) {
+    const noFallbacks = new Map();
+    return rows.map((row) => mapGroceryItemResponse(row, noFallbacks));
   }
 
-  const trimmed = String(value).trim();
-  if (trimmed.length === 0) {
-    return null;
-  }
+  const members = await database
+    .select({
+      userId: familyMembers.userId,
+      userName: familyMembers.userName,
+      userEmail: familyMembers.userEmail,
+    })
+    .from(familyMembers)
+    .where(and(
+      eq(familyMembers.familyId, familyId),
+      inArray(familyMembers.userId, userIds),
+    ));
 
-  return trimmed.slice(0, maxLength);
+  const nameByUserId = new Map(
+    members.map((member) => [
+      member.userId,
+      member.userName ?? member.userEmail?.split('@')[0] ?? member.userId,
+    ]),
+  );
+
+  return rows.map((row) => mapGroceryItemResponse(row, nameByUserId));
 }
 
 async function fetchGroceryItemsForFamily(database, familyId) {
@@ -318,31 +335,7 @@ async function fetchGroceryItemsForFamily(database, familyId) {
     ))
     .orderBy(asc(groceryItems.sortOrder), asc(groceryItems.addedAt));
 
-  if (rows.length === 0) {
-    return [];
-  }
-
-  const userIds = [...new Set(rows.map((row) => row.addedByUserId))];
-  const members = await database
-    .select({
-      userId: familyMembers.userId,
-      userName: familyMembers.userName,
-      userEmail: familyMembers.userEmail,
-    })
-    .from(familyMembers)
-    .where(and(
-      eq(familyMembers.familyId, familyId),
-      inArray(familyMembers.userId, userIds),
-    ));
-
-  const nameByUserId = new Map(
-    members.map((member) => [
-      member.userId,
-      member.userName ?? member.userEmail?.split('@')[0] ?? member.userId,
-    ]),
-  );
-
-  return rows.map((row) => mapGroceryItemResponse(row, nameByUserId));
+  return resolveGroceryRows(database, familyId, rows);
 }
 
 async function fetchGroceryHistoryForFamily(database, familyId, limit = 100) {
@@ -374,31 +367,7 @@ async function fetchGroceryHistoryForFamily(database, familyId, limit = 100) {
     .orderBy(desc(groceryItems.completedAt), desc(groceryItems.archivedAt), desc(groceryItems.addedAt))
     .limit(limit);
 
-  if (rows.length === 0) {
-    return [];
-  }
-
-  const userIds = [...new Set(rows.map((row) => row.addedByUserId))];
-  const members = await database
-    .select({
-      userId: familyMembers.userId,
-      userName: familyMembers.userName,
-      userEmail: familyMembers.userEmail,
-    })
-    .from(familyMembers)
-    .where(and(
-      eq(familyMembers.familyId, familyId),
-      inArray(familyMembers.userId, userIds),
-    ));
-
-  const nameByUserId = new Map(
-    members.map((member) => [
-      member.userId,
-      member.userName ?? member.userEmail?.split('@')[0] ?? member.userId,
-    ]),
-  );
-
-  return rows.map((row) => mapGroceryItemResponse(row, nameByUserId));
+  return resolveGroceryRows(database, familyId, rows);
 }
 
 // Database setup for serverless environment
@@ -422,7 +391,7 @@ async function getDatabase() {
       console.error(JSON.stringify({
         level: 'error',
         message: 'database_pool_error',
-        error: error.message,
+        code: safeErrorCode(error),
         region: process.env.VERCEL_REGION || null,
       }));
     });
@@ -530,7 +499,7 @@ async function authenticateUser(req) {
   const supabaseClient = getSupabaseClient();
   const { data, error } = await supabaseClient.auth.getClaims(token);
   const claims = data?.claims;
-  
+
   if (error || !claims?.sub) {
     throw new HttpError(401, 'Invalid or expired token');
   }
@@ -558,14 +527,13 @@ async function authenticateUser(req) {
 }
 
 // Helper function to generate unique family codes
-async function generateUniqueFamilyCode() {
-  const database = await getDatabase();
+async function generateUniqueFamilyCode(database) {
   let attempts = 0;
   const maxAttempts = 10;
 
   while (attempts < maxAttempts) {
     const code = generateFamilyCode();
-    
+
     // Check if code already exists
     const [existingFamily] = await database
       .select()
@@ -576,10 +544,10 @@ async function generateUniqueFamilyCode() {
     if (!existingFamily) {
       return code; // Found unique code
     }
-    
+
     attempts++;
   }
-  
+
   // If we couldn't generate a unique code after max attempts
   throw new Error('Unable to generate unique family code');
 }
@@ -587,7 +555,9 @@ async function generateUniqueFamilyCode() {
 // Main handler function
 async function handler(req, res) {
   const requestStartedAt = Date.now();
+  let isKeepalive = false;
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     applyCorsHeaders(req, res);
     instrumentApiResponse(req, res, requestStartedAt);
 
@@ -598,9 +568,10 @@ async function handler(req, res) {
 
     const { url, method } = req;
     const pathname = new URL(url, `http://${req.headers.host}`).pathname;
-    
+
     // Remove /api prefix if present
-    const apiPath = pathname.replace(/^\/api/, '');
+    const apiPath = pathname.replace(/^\/api(?=\/)/, '');
+    isKeepalive = apiPath === '/cron/keepalive';
 
     console.log(JSON.stringify({
       level: 'info',
@@ -625,14 +596,14 @@ async function handler(req, res) {
         }));
       });
     }
-    
+
     const routes = [
       {
         match: (path, mthd) => (path === '/ping' ? {} : null),
         handler: async (_req, res) => res.status(200).json({ ok: true }),
       },
       {
-        match: (path, mthd) => (path === '/cron/keepalive' ? {} : null),
+        match: (path, mthd) => (path === '/cron/keepalive' && mthd === 'GET' ? {} : null),
         handler: handleKeepalive,
       },
       {
@@ -671,7 +642,7 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/family/details/') && mthd === 'GET') {
+          if (/^\/family\/details\/[^/]+$/.test(path) && mthd === 'GET') {
             return { familyId: path.split('/')[3] };
           }
           return null;
@@ -684,7 +655,7 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/family/details/') && mthd === 'DELETE') {
+          if (/^\/family\/details\/[^/]+$/.test(path) && mthd === 'DELETE') {
             return { familyId: path.split('/')[3] };
           }
           return null;
@@ -697,7 +668,7 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/family/members/') && mthd === 'DELETE') {
+          if (/^\/family\/members\/[^/]+$/.test(path) && mthd === 'DELETE') {
             return { memberId: path.split('/')[3] };
           }
           return null;
@@ -706,12 +677,16 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/family/details/') && mthd === 'PATCH') {
+          if (/^\/family\/details\/[^/]+$/.test(path) && mthd === 'PATCH') {
             return { familyId: path.split('/')[3] };
           }
           return null;
         },
         handler: (req, res, params) => handleRenameFamily(req, res, params.familyId),
+      },
+      {
+        match: (path, mthd) => (path === '/family/renew-invite' && mthd === 'POST' ? {} : null),
+        handler: handleRenewInvite,
       },
       {
         match: (path, mthd) => (path === '/family/transfer-admin' && mthd === 'POST' ? {} : null),
@@ -748,7 +723,7 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/grocery-items/delete-all/') && mthd === 'DELETE') {
+          if (/^\/grocery-items\/delete-all\/[^/]+$/.test(path) && mthd === 'DELETE') {
             return { familyId: path.split('/')[3] };
           }
           return null;
@@ -757,7 +732,7 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/grocery-items/mark-all-completed/') && mthd === 'PATCH') {
+          if (/^\/grocery-items\/mark-all-completed\/[^/]+$/.test(path) && mthd === 'PATCH') {
             return { familyId: path.split('/')[3] };
           }
           return null;
@@ -766,7 +741,7 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/grocery-items/mark-all-pending/') && mthd === 'PATCH') {
+          if (/^\/grocery-items\/mark-all-pending\/[^/]+$/.test(path) && mthd === 'PATCH') {
             return { familyId: path.split('/')[3] };
           }
           return null;
@@ -779,8 +754,8 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/grocery-items/') && mthd === 'PATCH') {
-            return { itemId: path.split('/')[2] };
+          if (/^\/grocery-items\/[^/]+$/.test(path) && mthd === 'PATCH') {
+            return { itemId: requireItemId(path.split('/')[2]) };
           }
           return null;
         },
@@ -788,8 +763,8 @@ async function handler(req, res) {
       },
       {
         match: (path, mthd) => {
-          if (path.startsWith('/grocery-items/') && mthd === 'DELETE') {
-            return { itemId: path.split('/')[2] };
+          if (/^\/grocery-items\/[^/]+$/.test(path) && mthd === 'DELETE') {
+            return { itemId: requireItemId(path.split('/')[2]) };
           }
           return null;
         },
@@ -814,21 +789,15 @@ async function handler(req, res) {
 
     return res.status(404).json({ message: 'API route not found' });
   } catch (error) {
-    console.error('API Error:', error);
-    console.error('Error stack:', error.stack);
-    console.error('Request details:', {
-      method: req.method,
-      url: req.url,
-      headers: sanitizeHeadersForLog(req.headers),
-      body: sanitizeBodyForLog(req.body),
-    });
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
+    const code = safeErrorCode(error);
+    const invalidId = code === '22P02' || code === '22003';
+    const status = error instanceof HttpError ? error.status : invalidId ? 400 : 500;
+    if (status >= 500) {
+      console.error('API request failed', { requestId: getRequestId(req), method: req.method, code });
     }
-    return res.status(500).json({ 
-      message: 'Internal server error',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
-    });
+    const message = error instanceof HttpError ? error.message
+      : invalidId ? 'Invalid identifier' : 'Internal server error';
+    return res.status(status).json(isKeepalive ? { ok: false, message } : { message });
   }
 }
 
@@ -857,83 +826,61 @@ async function countUserFamilyMemberships(database, userId) {
   return Number(result?.count ?? 0);
 }
 
-async function handleGetUserFamily(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-
-    const familyMembership = await selectPrimaryFamilyMembership(database, user.id);
-
-    if (!familyMembership) {
-      return res.status(200).json({ family: null });
-    }
-
-    return res.status(200).json({
-      family: {
-        id: familyMembership.family.id,
-        name: familyMembership.family.name,
-        code: familyMembership.family.code,
-        role: familyMembership.member.role,
-        joinedAt: familyMembership.member.joinedAt,
-      }
-    });
-  } catch (error) {
-    console.error('Error fetching user family:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+function invitationForRole(role, code, codeExpiresAt) {
+  return role === 'admin' ? { code, codeExpiresAt } : { code: '' };
 }
 
-// Keepalive handler: runs a trivial DB query and a tiny Supabase request
-async function handleKeepalive(req, res) {
-  try {
-    assertCronAuthorized(req);
+async function handleGetUserFamily(req, res) {
+  const user = await authenticateUser(req);
+  const database = await getDatabase();
 
-    // Ensure DB client is initialized and touch Postgres
-    await getDatabase();
-    if (pool) {
-      await pool.query('select 1');
-    }
+  const familyMembership = await selectPrimaryFamilyMembership(database, user.id);
 
-    // Optionally touch Supabase (harmless head-count on a small table)
-    try {
-      const sb = getSupabaseClient();
-      // Use a lightweight query that doesn't require auth
-      await sb.from('grocery_items').select('id', { count: 'exact', head: true }).limit(1);
-    } catch (e) {
-      // Don't fail the keepalive if Supabase anon is not configured
-      console.warn('[keepalive] Supabase ping skipped/failed:', e?.message || e);
-    }
-
-    return res.status(200).json({ ok: true, message: 'keepalive ok' });
-  } catch (error) {
-    console.error('Keepalive error:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ ok: false, message: error.message });
-    }
-    return res.status(500).json({ ok: false, message: 'keepalive failed' });
+  if (!familyMembership) {
+    return res.status(200).json({ family: null });
   }
+
+  return res.status(200).json({
+    family: {
+      id: familyMembership.family.id,
+      name: familyMembership.family.name,
+      ...invitationForRole(familyMembership.member.role, familyMembership.family.code, familyMembership.family.codeExpiresAt),
+      role: familyMembership.member.role,
+      joinedAt: familyMembership.member.joinedAt,
+    }
+  });
+}
+
+// Verify the database and process outstanding account deletions.
+async function handleKeepalive(req, res) {
+  assertCronAuthorized(req);
+
+  // Ensure DB client is initialized and touch Postgres
+  const database = await getDatabase();
+  if (pool) {
+    await pool.query('select 1');
+  }
+
+  // Only an authenticated cron call may retry deletion, even in development.
+  if (process.env.CRON_SECRET) {
+    await database.execute(sql`DELETE FROM shopping_private.join_attempts WHERE resets_at < now()`);
+    const service = getSupabaseServiceClient();
+    if (service) await retryPendingAccountDeletions(database, service);
+    else if (isProduction()) throw new HttpError(503, 'Deletion retries not configured');
+  }
+
+  return res.status(200).json({ ok: true, message: 'keepalive ok' });
 }
 
 async function handleGetUserFamilies(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const databaseStartedAt = Date.now();
-    const database = await getDatabase();
-    logApiStage(req, 'database_ready', databaseStartedAt);
+  const user = await authenticateUser(req);
+  const databaseStartedAt = Date.now();
+  const database = await getDatabase();
+  logApiStage(req, 'database_ready', databaseStartedAt);
 
-    const userFamilies = await fetchUserFamilies(database, user.id, req);
+  const userFamilies = await fetchUserFamilies(database, user.id, req);
 
-    return res.status(200).json(userFamilies);
-  } catch (error) {
-    console.error('Error fetching user families:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Kon families niet ophalen' });
-  }
+  return res.status(200).json(userFamilies);
 }
 
 async function selectUserFamilyRows(database, userId, req) {
@@ -943,6 +890,7 @@ async function selectUserFamilyRows(database, userId, req) {
         familyId: families.id,
         familyName: families.name,
         familyCode: families.code,
+        codeExpiresAt: families.codeExpiresAt,
         createdAt: families.createdAt,
         createdBy: families.createdBy,
         role: familyMembers.role,
@@ -994,12 +942,12 @@ function mapUserFamilies(rows, memberCountByFamilyId) {
   return rows.map((row) => ({
       familyId: row.familyId,
       familyName: row.familyName,
-      familyCode: row.familyCode,
+      familyCode: row.role === 'admin' ? row.familyCode : '',
+      ...invitationForRole(row.role, row.familyCode, row.codeExpiresAt),
       role: row.role,
       joinedAt: row.joinedAt.toISOString(),
       id: row.familyId,
       name: row.familyName,
-      code: row.familyCode,
       createdAt: row.createdAt,
       createdBy: row.createdBy,
       memberCount: memberCountByFamilyId.get(row.familyId) ?? 0,
@@ -1017,599 +965,399 @@ async function fetchUserFamilies(database, userId, req) {
 }
 
 async function handleBootstrap(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const databaseStartedAt = Date.now();
-    const database = await getDatabase();
-    logApiStage(req, 'database_ready', databaseStartedAt);
+  const user = await authenticateUser(req);
+  const databaseStartedAt = Date.now();
+  const database = await getDatabase();
+  logApiStage(req, 'database_ready', databaseStartedAt);
 
-    const familyRows = await selectUserFamilyRows(database, user.id, req);
-    const requestedFamilyId = new URL(req.url, `http://${req.headers.host}`).searchParams.get('familyId');
-    const preferredFamilyId = requestedFamilyId ? requireFamilyId(requestedFamilyId) : null;
-    const primaryFamilyId = familyRows.some((row) => row.familyId === preferredFamilyId)
-      ? preferredFamilyId
-      : familyRows[0]?.familyId ?? null;
+  const familyRows = await selectUserFamilyRows(database, user.id, req);
+  const requestedFamilyId = new URL(req.url, `http://${req.headers.host}`).searchParams.get('familyId');
+  const preferredFamilyId = requestedFamilyId ? requireFamilyId(requestedFamilyId) : null;
+  const primaryFamilyId = familyRows.some((row) => row.familyId === preferredFamilyId)
+    ? preferredFamilyId
+    : familyRows[0]?.familyId ?? null;
 
-    const [memberCountByFamilyId, primaryGroceryItems] = await Promise.all([
-      fetchFamilyMemberCounts(database, familyRows.map((row) => row.familyId), req),
-      primaryFamilyId
-        ? (async () => {
-            const groceryItemsStartedAt = Date.now();
-            const items = await fetchGroceryItemsForFamily(database, primaryFamilyId);
-            logApiStage(req, 'primary_grocery_items_query', groceryItemsStartedAt, {
-              rowCount: items.length,
-            });
-            return items;
-          })()
-        : Promise.resolve([]),
-    ]);
+  const [memberCountByFamilyId, primaryGroceryItems] = await Promise.all([
+    fetchFamilyMemberCounts(database, familyRows.map((row) => row.familyId), req),
+    primaryFamilyId
+      ? (async () => {
+          const groceryItemsStartedAt = Date.now();
+          const items = await fetchGroceryItemsForFamily(database, primaryFamilyId);
+          logApiStage(req, 'primary_grocery_items_query', groceryItemsStartedAt, {
+            rowCount: items.length,
+          });
+          return items;
+        })()
+      : Promise.resolve([]),
+  ]);
 
-    return res.status(200).json({
-      families: mapUserFamilies(familyRows, memberCountByFamilyId),
-      primaryFamilyId,
-      groceryItems: primaryGroceryItems,
-    });
-  } catch (error) {
-    console.error('Error fetching bootstrap data:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Kon startgegevens niet ophalen' });
-  }
+  return res.status(200).json({
+    families: mapUserFamilies(familyRows, memberCountByFamilyId),
+    primaryFamilyId,
+    groceryItems: primaryGroceryItems,
+  });
 }
 
 async function handleCreateFamily(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const { name } = parseRequestBody(createFamilyRequestSchema, req.body);
+  const user = await authenticateUser(req);
+  const { name } = parseRequestBody(createFamilyRequestSchema, req.body);
 
-    const database = await getDatabase();
-    const code = await generateUniqueFamilyCode();
+  const database = await getDatabase();
+  const family = await database.transaction(async (tx) => {
+    await lockActiveAccount(tx, user.id);
+    const code = await generateUniqueFamilyCode(tx);
+    const [created] = await tx
+      .insert(families)
+      .values({
+        name,
+        code,
+        createdBy: user.id,
+      })
+      .returning();
 
-    const family = await database.transaction(async (tx) => {
-      const [created] = await tx
-        .insert(families)
-        .values({
-          name,
-          code,
-          createdBy: user.id,
-        })
-        .returning();
-
-      await tx
-        .insert(familyMembers)
-        .values({
-          familyId: created.id,
-          userId: user.id,
-          userEmail: user.email,
-          userName: user.name,
-          role: 'admin',
-        });
-
-      return created;
-    });
-
-    return res.status(201).json({ family });
-  } catch (error) {
-    console.error('Error creating family:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
-}
-
-async function handleJoinFamily(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const { code } = parseRequestBody(joinFamilyRequestSchema, req.body);
-    const normalizedCode = normalizeFamilyCode(code);
-
-    const rateLimit = checkJoinRateLimit(user.id);
-    if (!rateLimit.allowed) {
-      return res.status(429).json({
-        message: 'Too many join attempts. Please try again later.',
-        retryAfterMs: rateLimit.retryAfterMs,
-      });
-    }
-
-    const database = await getDatabase();
-
-    const [family] = await database
-      .select()
-      .from(families)
-      .where(eq(families.code, normalizedCode))
-      .limit(1);
-
-    if (!family) {
-      return res.status(404).json({ message: 'Family not found' });
-    }
-
-    const [existingMember] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(
-        eq(familyMembers.familyId, family.id),
-        eq(familyMembers.userId, user.id)
-      ))
-      .limit(1);
-
-    if (existingMember) {
-      return res.status(400).json({ message: 'Already a member of this family' });
-    }
-
-    await database
+    await tx
       .insert(familyMembers)
       .values({
-        familyId: family.id,
+        familyId: created.id,
         userId: user.id,
         userEmail: user.email,
         userName: user.name,
-        role: 'member',
+        role: 'admin',
       });
 
-    return res.status(200).json({ family });
-  } catch (error) {
-    console.error('Error joining family:', error);
-    if (isUniqueViolation(error)) {
-      return res.status(400).json({ message: 'Already a member of this family' });
-    }
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+    return created;
+  });
+
+  return res.status(201).json({ family });
+}
+
+async function handleJoinFamily(req, res) {
+  const user = await authenticateUser(req);
+  const { code } = parseRequestBody(joinFamilyRequestSchema, req.body);
+  const normalizedCode = normalizeFamilyCode(code);
+  if (!normalizedCode) throw new HttpError(400, 'Ongeldige familiecode');
+
+  const database = await getDatabase();
+  const rateLimit = await checkJoinRateLimit(database, user.id);
+  if (!rateLimit.allowed) {
+    return res.status(429).json({
+      message: 'Too many join attempts. Please try again later.',
+      retryAfterMs: rateLimit.retryAfterMs,
+    });
   }
+
+  const family = await database.transaction(async (tx) => {
+    await lockActiveAccount(tx, user.id);
+    // PostgreSQL rechecks the code after waiting for any concurrent rotation.
+    const [current] = await tx.select().from(families)
+      .where(eq(families.code, normalizedCode)).for('update');
+
+    if (!current || !(current.codeExpiresAt > new Date())) {
+      throw new HttpError(404, 'Family not found or invitation expired');
+    }
+
+    const [joined] = await tx.insert(familyMembers).values({
+      familyId: current.id,
+      userId: user.id,
+      userEmail: user.email,
+      userName: user.name,
+      role: 'member',
+    }).onConflictDoNothing().returning({ id: familyMembers.id });
+    if (!joined) {
+      throw new HttpError(400, 'Already a member of this family');
+    }
+    return { id: current.id, name: current.name, code: '' };
+  });
+
+  return res.status(200).json({ family });
+}
+
+function familyMemberDetails(members, role) {
+  if (role === 'admin') return members;
+  return members.map(({ userEmail, ...member }) => ({
+    ...member,
+    userName: member.userName?.trim() || userEmail?.split('@')[0] || 'Onbekend',
+  }));
 }
 
 async function handleGetFamilyDetails(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
+  const user = await authenticateUser(req);
+  const database = await getDatabase();
 
-    const userFamily = await selectPrimaryFamilyMembership(database, user.id);
+  const userFamily = await selectPrimaryFamilyMembership(database, user.id);
 
-    if (!userFamily) {
-      return res.status(404).json({ message: 'No family found' });
-    }
-
-    const allMembers = await database
-      .select()
-      .from(familyMembers)
-      .where(eq(familyMembers.familyId, userFamily.family.id));
-
-    return res.status(200).json({
-      id: userFamily.family.id,
-      name: userFamily.family.name,
-      code: userFamily.family.code,
-      members: allMembers,
-      userRole: userFamily.member.role,
-    });
-  } catch (error) {
-    console.error('Error fetching family details:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+  if (!userFamily) {
+    return res.status(404).json({ message: 'No family found' });
   }
+
+  const allMembers = await database
+    .select()
+    .from(familyMembers)
+    .where(eq(familyMembers.familyId, userFamily.family.id));
+
+  return res.status(200).json({
+    id: userFamily.family.id,
+    name: userFamily.family.name,
+    ...invitationForRole(userFamily.member.role, userFamily.family.code, userFamily.family.codeExpiresAt),
+    members: familyMemberDetails(allMembers, userFamily.member.role),
+    userRole: userFamily.member.role,
+  });
 }
 
 async function handleGetFamilyMemberNames(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-    const validatedFamilyId = requireFamilyId(familyId);
+  const user = await authenticateUser(req);
+  const database = await getDatabase();
+  const validatedFamilyId = requireFamilyId(familyId);
 
-    const [membership] = await database
-      .select({ userId: familyMembers.userId })
-      .from(familyMembers)
-      .where(and(
-        eq(familyMembers.userId, user.id),
-        eq(familyMembers.familyId, validatedFamilyId),
-      ))
-      .limit(1);
+  const [membership] = await database
+    .select({ userId: familyMembers.userId })
+    .from(familyMembers)
+    .where(and(
+      eq(familyMembers.userId, user.id),
+      eq(familyMembers.familyId, validatedFamilyId),
+    ))
+    .limit(1);
 
-    if (!membership) {
-      return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-    }
-
-    const members = await database
-      .select({
-        userId: familyMembers.userId,
-        userName: familyMembers.userName,
-        userEmail: familyMembers.userEmail,
-      })
-      .from(familyMembers)
-      .where(eq(familyMembers.familyId, validatedFamilyId));
-
-    return res.status(200).json({ members });
-  } catch (error) {
-    console.error('Error fetching family member names:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+  if (!membership) {
+    return res.status(403).json({ message: 'Access denied: Not a member of this family' });
   }
+
+  const members = await database
+    .select({
+      userId: familyMembers.userId,
+      userName: familyMembers.userName,
+      userEmail: familyMembers.userEmail,
+    })
+    .from(familyMembers)
+    .where(eq(familyMembers.familyId, validatedFamilyId));
+
+  return res.status(200).json({
+    members: members.map(({ userId, userName, userEmail }) => ({
+      userId,
+      userName: userName?.trim() || userEmail?.split('@')[0] || 'Onbekend',
+    })),
+  });
 }
 
 async function handleGetFamilyDetailsByID(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
+  const user = await authenticateUser(req);
+  const database = await getDatabase();
 
-    // Check if user is a member of the requested family
-    const [userFamily] = await database
-      .select({
-        family: families,
-        member: familyMembers,
-      })
-      .from(familyMembers)
-      .innerJoin(families, eq(familyMembers.familyId, families.id))
-      .where(and(
-        eq(familyMembers.userId, user.id),
-        eq(familyMembers.familyId, familyId)
-      ))
-      .limit(1);
+  // Check if user is a member of the requested family
+  const [userFamily] = await database
+    .select({
+      family: families,
+      member: familyMembers,
+    })
+    .from(familyMembers)
+    .innerJoin(families, eq(familyMembers.familyId, families.id))
+    .where(and(
+      eq(familyMembers.userId, user.id),
+      eq(familyMembers.familyId, familyId)
+    ))
+    .limit(1);
 
-    if (!userFamily) {
-      return res.status(404).json({ message: 'Family not found or access denied' });
-    }
-
-    const allMembers = await database
-      .select()
-      .from(familyMembers)
-      .where(eq(familyMembers.familyId, familyId));
-
-    return res.status(200).json({
-      id: userFamily.family.id,
-      name: userFamily.family.name,
-      code: userFamily.family.code,
-      members: allMembers,
-      userRole: userFamily.member.role,
-    });
-  } catch (error) {
-    console.error('Error fetching family details by ID:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+  if (!userFamily) {
+    return res.status(404).json({ message: 'Family not found or access denied' });
   }
+
+  const allMembers = await database
+    .select()
+    .from(familyMembers)
+    .where(eq(familyMembers.familyId, familyId));
+
+  return res.status(200).json({
+    id: userFamily.family.id,
+    name: userFamily.family.name,
+    ...invitationForRole(userFamily.member.role, userFamily.family.code, userFamily.family.codeExpiresAt),
+    members: familyMemberDetails(allMembers, userFamily.member.role),
+    userRole: userFamily.member.role,
+  });
+}
+
+// Lock the family before reading roles or counting admins. Every membership
+// change, including joins, takes this same lock until commit.
+async function withFamilyLock(familyId, userId, operation, adminOnly = true) {
+  const id = requireFamilyId(familyId);
+  const database = await getDatabase();
+  return database.transaction(async (tx) => {
+    const [family] = await tx.select({ id: families.id }).from(families)
+      .where(eq(families.id, id)).for('update');
+    if (!family) throw new HttpError(404, 'Family not found');
+
+    const [membership] = await tx.select().from(familyMembers).where(and(
+      eq(familyMembers.familyId, id),
+      eq(familyMembers.userId, userId),
+      adminOnly ? eq(familyMembers.role, 'admin') : undefined,
+    )).limit(1);
+    if (!membership) throw new HttpError(404, 'Family not found or not authorized');
+
+    return operation(tx, id, membership);
+  });
+}
+
+async function getTargetMember(tx, familyId, memberId) {
+  const [target] = await tx.select().from(familyMembers)
+    .where(and(eq(familyMembers.id, memberId), eq(familyMembers.familyId, familyId)))
+    .limit(1);
+  if (!target) throw new HttpError(404, 'Member not found');
+  return target;
+}
+
+async function rotateInvitation(tx, familyId) {
+  const code = await generateUniqueFamilyCode(tx);
+  const [invite] = await tx.update(families)
+    .set({ code, codeExpiresAt: sql`now() + interval '30 days'` })
+    .where(eq(families.id, familyId))
+    .returning({ code: families.code, codeExpiresAt: families.codeExpiresAt });
+  if (!invite) throw new HttpError(409, 'Family changed during invitation renewal');
+  return invite;
+}
+
+async function handleRenewInvite(req, res) {
+  const user = await authenticateUser(req);
+  const { familyId } = parseRequestBody(familyIdRequestSchema, req.body);
+  const invite = await withFamilyLock(familyId, user.id, rotateInvitation);
+  return res.status(200).json(invite);
 }
 
 async function handleDeleteFamily(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-    const validatedFamilyId = requireFamilyId(familyId);
-
-    const [userFamily] = await database
-      .select({
-        family: families,
-        member: familyMembers,
-      })
-      .from(familyMembers)
-      .innerJoin(families, eq(familyMembers.familyId, families.id))
-      .where(and(
-        eq(familyMembers.userId, user.id),
-        eq(familyMembers.familyId, validatedFamilyId),
-        eq(familyMembers.role, 'admin')
-      ))
-      .limit(1);
-
-    if (!userFamily) {
-      return res.status(404).json({ message: 'Family not found or not authorized' });
-    }
-
-    await database
-      .delete(families)
-      .where(eq(families.id, userFamily.family.id));
-
-    return res.status(200).json({ message: 'Family deleted successfully' });
-  } catch (error) {
-    console.error('Error deleting family:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+  const user = await authenticateUser(req);
+  await withFamilyLock(familyId, user.id, async (tx, id) => {
+    await tx.delete(families).where(eq(families.id, id));
+  });
+  return res.status(200).json({ message: 'Family deleted successfully' });
 }
 
 async function handleLeaveFamily(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const { familyId } = parseRequestBody(familyIdRequestSchema, req.body);
-    const database = await getDatabase();
-
-    const [membership] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)))
-      .limit(1);
-
-    if (!membership) {
-      return res.status(404).json({ message: 'No family membership found' });
+  const user = await authenticateUser(req);
+  const { familyId } = parseRequestBody(familyIdRequestSchema, req.body);
+  await withFamilyLock(familyId, user.id, async (tx, id, membership) => {
+    if (membership.role === 'admin' && !await countFamilyAdmins(tx, id, { excludeUserId: user.id })) {
+      throw new HttpError(403, 'Cannot leave family as the only admin. Transfer admin role or delete the family first.');
     }
-
-    if (membership.role === 'admin') {
-      const otherAdmins = await countFamilyAdmins(database, familyId, { excludeUserId: user.id });
-      if (otherAdmins === 0) {
-        return res.status(403).json({
-          message: 'Cannot leave family as the only admin. Transfer admin role or delete the family first.',
-        });
-      }
-    }
-
-    await database
-      .delete(familyMembers)
-      .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
-
-    return res.status(200).json({ message: 'Left family successfully' });
-  } catch (error) {
-    console.error('Error leaving family:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    await tx.delete(familyMembers).where(and(
+      eq(familyMembers.userId, user.id), eq(familyMembers.familyId, id),
+    ));
+    if (membership.role === 'admin') await rotateInvitation(tx, id);
+  }, false);
+  return res.status(200).json({ message: 'Left family successfully' });
 }
 
 async function handleRemoveFamilyMember(req, res, memberId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-    const requestUrl = new URL(req.url, `http://${req.headers.host}`);
-    const familyId = requestUrl.searchParams.get('familyId') || req.body?.familyId;
+  const user = await authenticateUser(req);
+  const requestUrl = new URL(req.url, `http://${req.headers.host}`);
+  const familyId = requestUrl.searchParams.get('familyId') || req.body?.familyId;
 
-    if (!familyId) {
-      return res.status(400).json({ message: 'Family ID is required' });
+  await withFamilyLock(familyId, user.id, async (tx, id) => {
+    const target = await getTargetMember(tx, id, memberId);
+    if (target.role === 'admin' && await countFamilyAdmins(tx, id) <= 1) {
+      throw new HttpError(403, 'Cannot remove the last admin from the family.');
     }
 
-    const [userFamily] = await database
-      .select({
-        family: families,
-        member: familyMembers,
-      })
-      .from(familyMembers)
-      .innerJoin(families, eq(familyMembers.familyId, families.id))
-      .where(and(
-        eq(familyMembers.userId, user.id),
-        eq(familyMembers.familyId, familyId),
-        eq(familyMembers.role, 'admin')
-      ))
-      .limit(1);
-
-    if (!userFamily) {
-      return res.status(404).json({ message: 'Family not found or not authorized' });
-    }
-
-    const [targetMember] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(eq(familyMembers.id, memberId), eq(familyMembers.familyId, familyId)))
-      .limit(1);
-
-    if (!targetMember) {
-      return res.status(404).json({ message: 'Member not found' });
-    }
-
-    if (targetMember.role === 'admin') {
-      const adminCount = await countFamilyAdmins(database, familyId);
-      if (adminCount <= 1) {
-        return res.status(403).json({
-          message: 'Cannot remove the last admin from the family.',
-        });
-      }
-    }
-
-    await database
-      .delete(familyMembers)
-      .where(and(eq(familyMembers.id, memberId), eq(familyMembers.familyId, familyId)));
-
-    return res.status(200).json({ message: 'Member removed successfully' });
-  } catch (error) {
-    console.error('Error removing family member:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    await tx.delete(familyMembers).where(and(
+      eq(familyMembers.id, memberId), eq(familyMembers.familyId, id),
+    ));
+    await rotateInvitation(tx, id);
+  });
+  return res.status(200).json({ message: 'Member removed successfully' });
 }
 
 async function handleRenameFamily(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const { name } = parseRequestBody(renameFamilyRequestSchema, req.body);
-    const validatedFamilyId = requireFamilyId(familyId);
-    const database = await getDatabase();
-
-    const [userFamily] = await database
-      .select({
-        family: families,
-        member: familyMembers,
-      })
-      .from(familyMembers)
-      .innerJoin(families, eq(familyMembers.familyId, families.id))
-      .where(and(
-        eq(familyMembers.userId, user.id),
-        eq(familyMembers.familyId, validatedFamilyId),
-        eq(familyMembers.role, 'admin')
-      ))
-      .limit(1);
-
-    if (!userFamily) {
-      return res.status(404).json({ message: 'Family not found or not authorized' });
-    }
-
-    const [updated] = await database
-      .update(families)
-      .set({ name })
-      .where(eq(families.id, validatedFamilyId))
-      .returning();
-
-    return res.status(200).json({ family: updated });
-  } catch (error) {
-    console.error('Error renaming family:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+  const user = await authenticateUser(req);
+  const { name } = parseRequestBody(renameFamilyRequestSchema, req.body);
+  const [family] = await withFamilyLock(familyId, user.id, (tx, id) =>
+    tx.update(families).set({ name }).where(eq(families.id, id)).returning(),
+  );
+  return res.status(200).json({ family });
 }
 
 async function handleTransferAdmin(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const { familyId, memberId } = parseRequestBody(transferAdminRequestSchema, req.body);
-    const database = await getDatabase();
+  const user = await authenticateUser(req);
+  const { familyId, memberId } = parseRequestBody(transferAdminRequestSchema, req.body);
+  await withFamilyLock(familyId, user.id, async (tx, id) => {
+    const target = await getTargetMember(tx, id, memberId);
+    if (target.userId === user.id) throw new HttpError(400, 'You are already the admin');
 
-    const [userFamily] = await database
-      .select({
-        family: families,
-        member: familyMembers,
-      })
-      .from(familyMembers)
-      .innerJoin(families, eq(familyMembers.familyId, families.id))
-      .where(and(
-        eq(familyMembers.userId, user.id),
-        eq(familyMembers.familyId, familyId),
-        eq(familyMembers.role, 'admin')
-      ))
-      .limit(1);
+    const [promoted] = await tx.update(familyMembers).set({ role: 'admin' }).where(and(
+      eq(familyMembers.id, memberId), eq(familyMembers.familyId, id),
+    )).returning({ id: familyMembers.id });
+    if (!promoted) throw new HttpError(409, 'The new administrator is no longer a member');
 
-    if (!userFamily) {
-      return res.status(404).json({ message: 'Family not found or not authorized' });
-    }
-
-    const [targetMember] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(eq(familyMembers.id, memberId), eq(familyMembers.familyId, familyId)))
-      .limit(1);
-
-    if (!targetMember) {
-      return res.status(404).json({ message: 'Member not found' });
-    }
-
-    if (targetMember.userId === user.id) {
-      return res.status(400).json({ message: 'You are already the admin' });
-    }
-
-    await database.transaction(async (tx) => {
-      await tx
-        .update(familyMembers)
-        .set({ role: 'member' })
-        .where(and(
-          eq(familyMembers.userId, user.id),
-          eq(familyMembers.familyId, familyId),
-        ));
-
-      await tx
-        .update(familyMembers)
-        .set({ role: 'admin' })
-        .where(and(
-          eq(familyMembers.id, memberId),
-          eq(familyMembers.familyId, familyId),
-        ));
-    });
-
-    return res.status(200).json({ message: 'Admin role transferred successfully' });
-  } catch (error) {
-    console.error('Error transferring admin role:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    const [demoted] = await tx.update(familyMembers).set({ role: 'member' }).where(and(
+      eq(familyMembers.userId, user.id), eq(familyMembers.familyId, id), eq(familyMembers.role, 'admin'),
+    )).returning({ id: familyMembers.id });
+    if (!demoted) throw new HttpError(409, 'The current administrator changed');
+    await rotateInvitation(tx, id);
+  });
+  return res.status(200).json({ message: 'Admin role transferred successfully' });
 }
 
 async function handleGetGroceryItems(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-    const requestUrl = new URL(req.url, `http://${req.headers.host}`);
-    const familyId = requestUrl.searchParams.get('familyId');
+  const user = await authenticateUser(req);
+  const database = await getDatabase();
+  const requestUrl = new URL(req.url, `http://${req.headers.host}`);
+  const familyId = requestUrl.searchParams.get('familyId');
 
-    const userFamily = await getUserFamilyMembership(database, user.id, familyId);
+  const userFamily = await getUserFamilyMembership(database, user.id, familyId);
 
-    if (!userFamily) {
-      return res.status(404).json({ message: 'No family found' });
-    }
-
-    const items = await fetchGroceryItemsForFamily(database, userFamily.familyId);
-
-    return res.status(200).json(items);
-  } catch (error) {
-    console.error('Error fetching grocery items:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+  if (!userFamily) {
+    return res.status(404).json({ message: 'No family found' });
   }
+
+  const items = await fetchGroceryItemsForFamily(database, userFamily.familyId);
+
+  return res.status(200).json(items);
 }
 
 async function handleGetGroceryItemsByFamily(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const databaseStartedAt = Date.now();
-    const database = await getDatabase();
-    logApiStage(req, 'database_ready', databaseStartedAt);
+  const user = await authenticateUser(req);
+  const databaseStartedAt = Date.now();
+  const database = await getDatabase();
+  logApiStage(req, 'database_ready', databaseStartedAt);
 
-    // Verify user is a member of the requested family
-    const membershipStartedAt = Date.now();
-    const [userFamilyMembership] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
-    logApiStage(req, 'membership_query', membershipStartedAt, {
-      found: Boolean(userFamilyMembership),
-    });
+  // Verify user is a member of the requested family
+  const membershipStartedAt = Date.now();
+  const [userFamilyMembership] = await database
+    .select()
+    .from(familyMembers)
+    .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
+  logApiStage(req, 'membership_query', membershipStartedAt, {
+    found: Boolean(userFamilyMembership),
+  });
 
-    if (!userFamilyMembership) {
-      return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-    }
-
-    const groceryItemsStartedAt = Date.now();
-    const items = await fetchGroceryItemsForFamily(database, familyId);
-    logApiStage(req, 'grocery_items_query', groceryItemsStartedAt, {
-      rowCount: items.length,
-    });
-
-    return res.status(200).json(items);
-  } catch (error) {
-    console.error('Error fetching grocery items by family:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+  if (!userFamilyMembership) {
+    return res.status(403).json({ message: 'Access denied: Not a member of this family' });
   }
+
+  const groceryItemsStartedAt = Date.now();
+  const items = await fetchGroceryItemsForFamily(database, familyId);
+  logApiStage(req, 'grocery_items_query', groceryItemsStartedAt, {
+    rowCount: items.length,
+  });
+
+  return res.status(200).json(items);
 }
 
 async function handleGetGroceryHistoryByFamily(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
+  const user = await authenticateUser(req);
+  const database = await getDatabase();
 
-    const [userFamilyMembership] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
+  const [userFamilyMembership] = await database
+    .select()
+    .from(familyMembers)
+    .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
 
-    if (!userFamilyMembership) {
-      return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-    }
-
-    const items = await fetchGroceryHistoryForFamily(database, familyId);
-
-    return res.status(200).json(items);
-  } catch (error) {
-    console.error('Error fetching grocery history by family:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+  if (!userFamilyMembership) {
+    return res.status(403).json({ message: 'Access denied: Not a member of this family' });
   }
+
+  const items = await fetchGroceryHistoryForFamily(database, familyId);
+
+  return res.status(200).json(items);
 }
 
-async function getUserFamilyMembership(database, userId, familyId) {
+async function getUserFamilyMembership(database, userId, familyId, lockMembership = false) {
   if (!familyId) {
     const membershipCount = await countUserFamilyMemberships(database, userId);
     if (membershipCount > 1) {
@@ -1621,12 +1369,13 @@ async function getUserFamilyMembership(database, userId, familyId) {
     ? and(eq(familyMembers.userId, userId), eq(familyMembers.familyId, familyId))
     : eq(familyMembers.userId, userId);
 
-  const [membership] = await database
+  const query = database
     .select()
     .from(familyMembers)
     .where(whereCondition)
     .orderBy(asc(familyMembers.joinedAt))
     .limit(1);
+  const [membership] = await (lockMembership ? query.for('share') : query);
 
   if (!membership && familyId) {
     throw new HttpError(403, 'Access denied: Not a member of this family');
@@ -1635,72 +1384,92 @@ async function getUserFamilyMembership(database, userId, familyId) {
   return membership;
 }
 
-async function handleCreateGroceryItem(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const { name, quantity, unit, notes, familyId } = parseRequestBody(
-      createGroceryItemRequestSchema,
-      req.body,
-    );
+async function insertGroceryItem(database, input, user, membership) {
+  const { name, quantity, unit, notes, completed = false } = input;
+  const { familyId } = membership;
+  const [{ maxSortOrder }] = await database
+    .select({ maxSortOrder: max(groceryItems.sortOrder) })
+    .from(groceryItems)
+    .where(and(eq(groceryItems.familyId, familyId), isNull(groceryItems.archivedAt)));
 
-    const database = await getDatabase();
-    const userFamily = await getUserFamilyMembership(database, user.id, familyId);
+  const addedByName = resolveMemberDisplayName(membership, user);
+  const [item] = await database.insert(groceryItems).values({
+    name, quantity, unit, notes, completed,
+    completedAt: completed ? new Date() : null,
+    addedBy: user.id,
+    addedByName,
+    familyId,
+    sortOrder: (maxSortOrder ?? -1) + 1,
+  }).returning();
+  return { ...item, addedBy: addedByName };
+}
 
-    if (!userFamily) {
-      return res.status(404).json({ message: 'No family found' });
-    }
+// Serialize writes within a family so a reorder sees a stable list and
+// concurrent inserts cannot pick the same sort position. Just like admin
+// actions, lock the family before checking membership. Respond after commit.
+async function withGroceryWrite(userId, familyId, operation) {
+  const database = await getDatabase();
+  return database.transaction(async (tx) => {
+    const id = familyId === undefined
+      ? (await getUserFamilyMembership(tx, userId))?.familyId
+      : requireFamilyId(familyId);
+    if (!id) throw new HttpError(404, 'No family found');
+    await tx.select({ id: families.id }).from(families)
+      .where(eq(families.id, id)).for('update');
+    const membership = await getUserFamilyMembership(tx, userId, id, true);
+    return operation(tx, membership);
+  });
+}
 
-    const [{ maxSortOrder }] = await database
-      .select({ maxSortOrder: max(groceryItems.sortOrder) })
-      .from(groceryItems)
-      .where(eq(groceryItems.familyId, userFamily.familyId));
-
-    const addedByName = resolveMemberDisplayName(userFamily, user);
-
-    const [item] = await database
-      .insert(groceryItems)
-      .values({
-        name,
-        quantity,
-        unit,
-        notes,
-        addedBy: user.id,
-        addedByName,
-        familyId: userFamily.familyId,
-        sortOrder: (maxSortOrder ?? -1) + 1,
-      })
-      .returning();
-
-    // Return the item with the user name instead of user ID
-    const itemWithUserName = {
-      ...item,
-      addedBy: addedByName,
-    };
-
-    return res.status(201).json(itemWithUserName);
-  } catch (error) {
-    console.error('Error creating grocery item:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+async function createOnce(tx, input, user, membership) {
+  const { clientMutationId } = input;
+  const { familyId } = membership;
+  // A concurrent retry waits for the winner to commit or roll back. The
+  // receipt and grocery item always commit together in this transaction.
+  const claim = await tx.execute(sql`
+    INSERT INTO shopping_private.create_receipts (user_id, family_id, mutation_id)
+    VALUES (${user.id}, ${familyId}, ${clientMutationId})
+    ON CONFLICT DO NOTHING
+    RETURNING mutation_id
+  `);
+  const scope = sql`user_id = ${user.id} AND family_id = ${familyId} AND mutation_id = ${clientMutationId}`;
+  if (!claim.rowCount) {
+    const { rows: [receipt] } = await tx.execute(sql`
+      SELECT item_id FROM shopping_private.create_receipts WHERE ${scope}
+    `);
+    const [existing] = await tx.select().from(groceryItems).where(and(
+      eq(groceryItems.id, receipt.item_id), eq(groceryItems.familyId, familyId),
+    )).limit(1);
+    if (!existing) return { id: receipt.item_id, deleted: true };
+    const addedBy = await formatGroceryItemAddedBy(tx, familyId, existing, membership, user);
+    return { ...existing, addedBy };
   }
+
+  const item = await insertGroceryItem(tx, input, user, membership);
+  await tx.execute(sql`
+    UPDATE shopping_private.create_receipts SET item_id = ${item.id} WHERE ${scope}
+  `);
+  return item;
+}
+
+async function handleCreateGroceryItem(req, res) {
+  const user = await authenticateUser(req);
+  const input = parseRequestBody(createGroceryItemRequestSchema, req.body);
+  const item = await withGroceryWrite(user.id, input.familyId, (tx, membership) =>
+    input.clientMutationId
+      ? createOnce(tx, input, user, membership)
+      : insertGroceryItem(tx, input, user, membership),
+  );
+  return res.status(item.deleted ? 200 : 201).json(item);
 }
 
 async function handleUpdateGroceryItem(req, res, itemId) {
-  try {
-    const user = await authenticateUser(req);
-    const { name, completed, quantity, unit, notes, familyId } = parseRequestBody(
-      updateGroceryItemRequestSchema,
-      req.body,
-    );
-    const database = await getDatabase();
-    const userFamily = await getUserFamilyMembership(database, user.id, familyId);
-
-    if (!userFamily) {
-      return res.status(404).json({ message: 'No family found' });
-    }
-
+  const user = await authenticateUser(req);
+  const { name, completed, quantity, unit, notes, familyId } = parseRequestBody(
+    updateGroceryItemRequestSchema,
+    req.body,
+  );
+  const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     const updates = {};
     if (name !== undefined) {
       updates.name = name;
@@ -1724,14 +1493,14 @@ async function handleUpdateGroceryItem(req, res, itemId) {
     }
 
     if (completed === false) {
-      const [existingItem] = await database
+      const [existingItem] = await tx
         .select({
           completed: groceryItems.completed,
           archivedAt: groceryItems.archivedAt,
         })
         .from(groceryItems)
         .where(and(
-          eq(groceryItems.id, Number.parseInt(itemId, 10)),
+          eq(groceryItems.id, itemId),
           eq(groceryItems.familyId, userFamily.familyId),
         ))
         .limit(1);
@@ -1744,293 +1513,211 @@ async function handleUpdateGroceryItem(req, res, itemId) {
       }
     }
 
-    const [item] = await database
+    const [item] = await tx
       .update(groceryItems)
       .set(updates)
       .where(and(
-  eq(groceryItems.id, Number.parseInt(itemId, 10)),
+        eq(groceryItems.id, itemId),
         eq(groceryItems.familyId, userFamily.familyId)
       ))
       .returning();
 
     if (!item) {
-      return res.status(404).json({ message: 'Item not found' });
+      throw new HttpError(404, 'Item not found');
     }
 
     const addedBy = await formatGroceryItemAddedBy(
-      database,
+      tx,
       userFamily.familyId,
       item,
       userFamily,
       user,
     );
 
-    return res.status(200).json({
+    return {
       ...item,
       addedBy,
       addedByName: resolveDenormalizedAddedByName(item.addedByName, addedBy),
-    });
-  } catch (error) {
-    console.error('Error updating grocery item:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    };
+  });
+  return res.status(200).json(result);
 }
 
-async function batchUpdateGrocerySortOrder(familyId, orderedIds) {
-  if (!pool) {
-    throw new Error('Database pool not initialized');
-  }
-
-  const sortOrders = orderedIds.map((_, index) => index);
-
-  await pool.query(
-    `UPDATE grocery_items AS gi
-     SET sort_order = reorder.new_order
-     FROM (
-       SELECT * FROM unnest($1::int[], $2::int[]) AS t(id, new_order)
-     ) AS reorder
-     WHERE gi.id = reorder.id
-       AND gi.family_id = $3::uuid
-       AND gi.completed = false`,
-    [orderedIds, sortOrders, familyId],
-  );
+async function batchUpdateGrocerySortOrder(tx, familyId, orderedIds) {
+  await tx.execute(sql`
+    UPDATE public.grocery_items AS gi
+    SET sort_order = reorder.position - 1
+    FROM unnest(${sql.param(orderedIds)}::int[]) WITH ORDINALITY AS reorder(id, position)
+    WHERE gi.id = reorder.id
+      AND gi.family_id = ${familyId}::uuid
+      AND gi.completed = false
+      AND gi.archived_at IS NULL
+      AND gi.sort_order IS DISTINCT FROM reorder.position - 1
+  `);
 }
 
 async function handleReorderGroceryItems(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const { familyId, orderedIds } = parseRequestBody(
-      reorderGroceryItemsRequestSchema,
-      req.body,
-    );
-    const database = await getDatabase();
-    const userFamily = await getUserFamilyMembership(database, user.id, familyId);
-
-    if (!userFamily) {
-      return res.status(404).json({ message: 'No family found' });
-    }
-
-    const pendingItems = await database
+  const user = await authenticateUser(req);
+  const { familyId, orderedIds } = parseRequestBody(
+    reorderGroceryItemsRequestSchema,
+    req.body,
+  );
+  const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
+    const pendingItems = await tx
       .select({ id: groceryItems.id })
       .from(groceryItems)
       .where(and(
         eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, false),
+        isNull(groceryItems.archivedAt),
       ));
 
     const pendingIds = new Set(pendingItems.map((item) => item.id));
     const orderedSet = new Set(orderedIds);
 
     if (orderedSet.size !== orderedIds.length) {
-      return res.status(400).json({ message: 'Dubbele item-ID\'s zijn niet toegestaan' });
+      throw new HttpError(400, 'Dubbele item-ID\'s zijn niet toegestaan');
     }
 
     if (orderedIds.length !== pendingIds.size) {
-      return res.status(400).json({ message: 'Alle openstaande items moeten worden meegestuurd' });
+      throw new HttpError(400, 'Alle openstaande items moeten worden meegestuurd');
     }
 
     for (const id of orderedIds) {
       if (!pendingIds.has(id)) {
-        return res.status(400).json({ message: 'Ongeldige item-ID\'s' });
+        throw new HttpError(400, 'Ongeldige item-ID\'s');
       }
     }
 
-    await batchUpdateGrocerySortOrder(userFamily.familyId, orderedIds);
+    await batchUpdateGrocerySortOrder(tx, userFamily.familyId, orderedIds);
 
-    const items = await fetchGroceryItemsForFamily(database, userFamily.familyId);
-    return res.status(200).json({ items });
-  } catch (error) {
-    console.error('Error reordering grocery items:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    const items = await fetchGroceryItemsForFamily(tx, userFamily.familyId);
+    return { items };
+  });
+  return res.status(200).json(result);
 }
 
 async function handleDeleteGroceryItem(req, res, itemId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-    const requestUrl = new URL(req.url, `http://${req.headers.host}`);
-    const familyId = requestUrl.searchParams.get('familyId') || req.body?.familyId;
-    const userFamily = await getUserFamilyMembership(database, user.id, familyId);
-
-    if (!userFamily) {
-      return res.status(404).json({ message: 'No family found' });
-    }
-
-    const parsedItemId = Number.parseInt(itemId, 10);
-    const [existingItem] = await database
+  const user = await authenticateUser(req);
+  const requestUrl = new URL(req.url, 'http://localhost');
+  const familyId = requestUrl.searchParams.get('familyId') ?? req.body?.familyId;
+  const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
+    const [existingItem] = await tx
       .select({
         id: groceryItems.id,
         completed: groceryItems.completed,
       })
       .from(groceryItems)
       .where(and(
-        eq(groceryItems.id, parsedItemId),
+        eq(groceryItems.id, itemId),
         eq(groceryItems.familyId, userFamily.familyId),
         isNull(groceryItems.archivedAt),
       ))
       .limit(1);
 
     if (!existingItem) {
-      return res.status(404).json({ message: 'Item not found' });
+      throw new HttpError(404, 'Item not found');
     }
 
     if (existingItem.completed) {
-      const [archivedItem] = await database
+      const [archivedItem] = await tx
         .update(groceryItems)
         .set({ archivedAt: new Date() })
         .where(and(
-          eq(groceryItems.id, parsedItemId),
+          eq(groceryItems.id, itemId),
           eq(groceryItems.familyId, userFamily.familyId),
         ))
         .returning();
 
-      return res.status(200).json({
+      return {
         message: 'Item archived successfully',
         archived: true,
         item: archivedItem,
-      });
+      };
     }
 
-    const deletedItems = await database
+    const deletedItems = await tx
       .delete(groceryItems)
       .where(and(
-        eq(groceryItems.id, parsedItemId),
+        eq(groceryItems.id, itemId),
         eq(groceryItems.familyId, userFamily.familyId),
       ))
       .returning();
 
     if (deletedItems.length === 0) {
-      return res.status(404).json({ message: 'Item not found' });
+      throw new HttpError(404, 'Item not found');
     }
 
-    return res.status(200).json({ message: 'Item deleted successfully', archived: false });
-  } catch (error) {
-    console.error('Error deleting grocery item:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    return { message: 'Item deleted successfully', archived: false };
+  });
+  return res.status(200).json(result);
 }
 
 async function handleDeleteAllGroceryItems(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-
-    // Verify user is a member of the requested family
-    const [userFamilyMembership] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
-
-    if (!userFamilyMembership) {
-      return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-    }
-
+  const user = await authenticateUser(req);
+  const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     const now = new Date();
 
-    const deletedPending = await database
+    const deletedPending = await tx
       .delete(groceryItems)
       .where(and(
-        eq(groceryItems.familyId, familyId),
+        eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, false),
         isNull(groceryItems.archivedAt),
       ))
-      .returning();
+      .returning({ id: groceryItems.id });
 
-    const archivedCompleted = await database
+    const archivedCompleted = await tx
       .update(groceryItems)
       .set({ archivedAt: now })
       .where(and(
-        eq(groceryItems.familyId, familyId),
+        eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, true),
         isNull(groceryItems.archivedAt),
       ))
-      .returning();
+      .returning({ id: groceryItems.id });
 
-    return res.status(200).json({
+    return {
       message: 'List cleared successfully',
       deletedCount: deletedPending.length,
       archivedCount: archivedCompleted.length,
-    });
-  } catch (error) {
-    console.error('Error deleting all grocery items:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    };
+  });
+  return res.status(200).json(result);
 }
 
 async function handleMarkAllItemsCompleted(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-
-    // Verify user is a member of the requested family
-    const [userFamilyMembership] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
-
-    if (!userFamilyMembership) {
-      return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-    }
-
+  const user = await authenticateUser(req);
+  const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     // Mark all items as completed for this family
     const now = new Date();
-    const updatedItems = await database
+    const updatedItems = await tx
       .update(groceryItems)
       .set({ completed: true, completedAt: now })
       .where(and(
-        eq(groceryItems.familyId, familyId),
+        eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, false),
         isNull(groceryItems.archivedAt),
       ))
       .returning();
 
-    return res.status(200).json({ 
+    return {
       message: 'All items marked as completed',
       updatedCount: updatedItems.length,
       items: updatedItems
-    });
-  } catch (error) {
-    console.error('Error marking all items as completed:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    };
+  });
+  return res.status(200).json(result);
 }
 
 async function handleMarkAllItemsPending(req, res, familyId) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-
-    // Verify user is a member of the requested family
-    const [userFamilyMembership] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
-
-    if (!userFamilyMembership) {
-      return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-    }
-
-    const addedByName = resolveMemberDisplayName(userFamilyMembership, user);
+  const user = await authenticateUser(req);
+  const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
+    const addedByName = resolveMemberDisplayName(userFamily, user);
 
     // Mark completed items as pending and record who put them back on the list
     const now = new Date();
-    const updatedItems = await database
+    const updatedItems = await tx
       .update(groceryItems)
       .set({
         completed: false,
@@ -2040,24 +1727,19 @@ async function handleMarkAllItemsPending(req, res, familyId) {
         addedByName,
       })
       .where(and(
-        eq(groceryItems.familyId, familyId),
+        eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, true),
         isNull(groceryItems.archivedAt),
       ))
       .returning();
 
-    return res.status(200).json({ 
+    return {
       message: 'All items marked as pending',
       updatedCount: updatedItems.length,
       items: updatedItems
-    });
-  } catch (error) {
-    console.error('Error marking all items as pending:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
-  }
+    };
+  });
+  return res.status(200).json(result);
 }
 
 // Express middleware adapter for development
@@ -2098,191 +1780,164 @@ function expressMiddleware(req, res, next) {
 
 // Cleanup duplicate items handler
 async function handleCleanupDuplicates(req, res) {
-  try {
-    if (isProduction()) {
-      return res.status(404).json({ message: 'API route not found' });
+  if (isProduction()) throw new HttpError(404, 'API route not found');
+  const user = await authenticateUser(req);
+  const { familyId } = parseRequestBody(cleanupDuplicatesRequestSchema, req.body);
+
+  const result = await withGroceryWrite(user.id, familyId, async (tx, membership) => {
+    if (membership.role !== 'admin') throw new HttpError(403, 'Only administrators can clean up duplicates');
+    // Keep the oldest pending copy. Never touch history, completed items,
+    // or similarly named items with different quantities, units or notes.
+    const items = await tx.select().from(groceryItems).where(and(
+      eq(groceryItems.familyId, familyId),
+      eq(groceryItems.completed, false),
+      isNull(groceryItems.archivedAt),
+    )).orderBy(asc(groceryItems.createdAt), asc(groceryItems.id));
+    const seen = new Set();
+    const duplicateIds = [];
+    for (const item of items) {
+      const key = JSON.stringify([item.name.toLowerCase(), item.quantity, item.unit, item.notes]);
+      if (seen.has(key)) duplicateIds.push(item.id);
+      else seen.add(key);
     }
-
-    const user = await authenticateUser(req);
-    const { familyId } = parseRequestBody(cleanupDuplicatesRequestSchema, req.body);
-
-    const database = await getDatabase();
-
-    const [membership] = await database
-      .select()
-      .from(familyMembers)
-      .where(and(
-        eq(familyMembers.userId, user.id),
-        eq(familyMembers.familyId, familyId),
-      ))
-      .limit(1);
-
-    if (!membership) {
-      return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-    }
-    
-    console.log(`🧹 Starting duplicate cleanup for family ${familyId}...`);
-    
-    const allItems = await database
-      .select()
-      .from(groceryItems)
+    const deleted = duplicateIds.length ? await tx.delete(groceryItems).where(and(
+      eq(groceryItems.familyId, familyId),
+      eq(groceryItems.completed, false),
+      isNull(groceryItems.archivedAt),
+      inArray(groceryItems.id, duplicateIds),
+    )).returning({ id: groceryItems.id }) : [];
+    const [remaining] = await tx.select({ count: count() }).from(groceryItems)
       .where(eq(groceryItems.familyId, familyId));
-    
-    console.log(`Found ${allItems.length} total items`);
-    
-    // Group by family and name to find duplicates
-    const familyGroups = {};
-    for (const item of allItems) {
-      const key = `${item.familyId}-${item.name.toLowerCase()}`;
-      if (!familyGroups[key]) {
-        familyGroups[key] = [];
-      }
-      familyGroups[key].push(item);
-    }
-    
-    let duplicatesFound = 0;
-    let duplicatesRemoved = 0;
-    
-    // Process each group
-    for (const items of Object.values(familyGroups)) {
-      if (items.length > 1) {
-        duplicatesFound += items.length - 1;
-        console.log(`Found ${items.length} duplicates of "${items[0].name}" in family ${items[0].familyId}`);
-        
-        // Keep the first item (oldest), delete the rest
-        const itemsToDelete = items.slice(1);
-        
-        for (const item of itemsToDelete) {
-          await database
-            .delete(groceryItems)
-            .where(eq(groceryItems.id, item.id));
-          duplicatesRemoved++;
-          console.log(`Deleted duplicate item ID ${item.id}: "${item.name}"`);
-        }
-      }
-    }
-    
-    const response = {
+    return {
       success: true,
-      message: `Cleanup complete`,
-      duplicatesFound,
-      duplicatesRemoved,
-      totalItemsAfter: allItems.length - duplicatesRemoved
+      message: 'Cleanup complete',
+      duplicatesFound: duplicateIds.length,
+      duplicatesRemoved: deleted.length,
+      totalItemsAfter: Number(remaining.count),
     };
-    
-    console.log('✅ Cleanup results:', response);
-    
-    return res.status(200).json(response);
-    
-  } catch (error) {
-    console.error('❌ Cleanup error:', error);
-    if (error instanceof HttpError || error?.status) {
-      return res.status(error.status || 500).json({ message: error.message });
-    }
-    return res.status(500).json({ 
-      success: false, 
-      message: 'Failed to cleanup duplicates', 
-      error: error.message 
-    });
+  });
+  return res.status(200).json(result);
+}
+
+// Account deletion, joining, and creating families share a per-user lock.
+// Once deletion commits, an old access token cannot establish new memberships.
+async function lockAccount(tx, userId) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`);
+}
+
+async function lockActiveAccount(tx, userId) {
+  await lockAccount(tx, userId);
+  const { rows } = await tx.execute(sql`
+    SELECT 1 FROM shopping_private.account_deletions WHERE user_id = ${userId}
+  `);
+  if (rows.length) throw new HttpError(403, 'Account deletion has already been requested');
+}
+
+async function finishAccountDeletion(database, client, userId) {
+  const { error } = await client.auth.admin.deleteUser(userId);
+  // A prior attempt may have succeeded before it could record completion.
+  if (error && error.code !== 'user_not_found') throw error;
+  await database.execute(sql`
+    UPDATE shopping_private.account_deletions SET completed_at = now() WHERE user_id = ${userId}
+  `);
+}
+
+async function retryPendingAccountDeletions(database, client) {
+  // Retain a short tombstone beyond the access-token lifetime, then drop it.
+  await database.execute(sql`
+    DELETE FROM shopping_private.account_deletions WHERE completed_at < now() - interval '7 days'
+  `);
+  const { rows } = await database.execute(sql`
+    UPDATE shopping_private.account_deletions SET last_attempt_at = now()
+    WHERE user_id IN (
+      SELECT user_id FROM shopping_private.account_deletions
+      WHERE completed_at IS NULL AND (last_attempt_at IS NULL OR last_attempt_at < now() - interval '5 minutes')
+      ORDER BY last_attempt_at NULLS FIRST, requested_at LIMIT 10 FOR UPDATE SKIP LOCKED
+    )
+    RETURNING user_id
+  `);
+  const results = await Promise.allSettled(rows.map(({ user_id }) =>
+    finishAccountDeletion(database, client, user_id),
+  ));
+  if (results.some(({ status }) => status === 'rejected')) {
+    throw new HttpError(503, 'Account deletion retry incomplete, remaining requests retained');
   }
 }
 
 async function handleDeleteAccount(req, res) {
-  try {
-    const user = await authenticateUser(req);
-    const database = await getDatabase();
-
-    const memberships = await database
-      .select({
-        membershipId: familyMembers.id,
-        familyId: familyMembers.familyId,
-        role: familyMembers.role,
-      })
-      .from(familyMembers)
-      .where(eq(familyMembers.userId, user.id));
-
-    for (const membership of memberships) {
-      if (membership.role !== 'admin') {
-        continue;
-      }
-
-      const otherAdmins = await countFamilyAdmins(database, membership.familyId, {
-        excludeUserId: user.id,
-      });
-      const otherMembers = await countFamilyMembers(database, membership.familyId, {
-        excludeUserId: user.id,
-      });
-
-      if (otherMembers > 0 && otherAdmins === 0) {
-        return res.status(409).json({
-          message: 'Cannot delete account while you are the only admin of a family with other members. Transfer admin role or remove other members first.',
-        });
-      }
-    }
-
-    if (isProduction() && !process.env.SUPABASE_SERVICE_ROLE_KEY) {
-      return res.status(503).json({
-        message: 'Account deletion is not available. Please contact support.',
-      });
-    }
-
-    const result = await database.transaction(async (tx) => {
-      let familiesDeleted = 0;
-
-      for (const membership of memberships) {
-        if (membership.role !== 'admin') {
-          continue;
-        }
-
-        const otherMembers = await countFamilyMembers(tx, membership.familyId, {
-          excludeUserId: user.id,
-        });
-
-        if (otherMembers === 0) {
-          await tx.delete(families).where(eq(families.id, membership.familyId));
-          familiesDeleted += 1;
-        }
-      }
-
-      const removedMemberships = await tx
-        .delete(familyMembers)
-        .where(eq(familyMembers.userId, user.id))
-        .returning({ familyId: familyMembers.familyId });
-
-      return {
-        familiesDeleted,
-        membershipsRemoved: removedMemberships.length,
-      };
-    });
-
-    let supabaseUserDeleted = false;
-    const supabaseServiceClient = getSupabaseServiceClient();
-    if (supabaseServiceClient) {
-      const { error } = await supabaseServiceClient.auth.admin.deleteUser(user.id);
-      if (error) {
-        console.error('Failed to delete Supabase user during account deletion:', error);
-        return res.status(500).json({
-          message: 'Your account data was removed but sign-in could not be deleted. Please contact support.',
-        });
-      }
-      supabaseUserDeleted = true;
-    } else {
-      console.warn('Supabase service role key not configured; skipped deleting user from Supabase.');
-    }
-
-    return res.status(200).json({
-      message: 'Account deleted successfully',
-      familiesDeleted: result.familiesDeleted,
-      membershipsRemoved: result.membershipsRemoved,
-      supabaseUserDeleted,
-    });
-  } catch (error) {
-    console.error('Error deleting account:', error);
-    if (error.status === 401) {
-      return res.status(401).json({ message: error.message });
-    }
-    return res.status(500).json({ message: 'Internal server error' });
+  const user = await authenticateUser(req);
+  const service = getSupabaseServiceClient();
+  if (isProduction() && !service) {
+    throw new HttpError(503, 'Account deletion is not available. Please contact support.');
   }
+
+  const database = await getDatabase();
+  const result = await database.transaction(async (tx) => {
+    await lockAccount(tx, user.id);
+    // Acquire family locks in deterministic order, then re-read membership
+    // roles in a new statement after concurrent departures/transfers commit.
+    await tx.execute(sql`
+      SELECT id FROM public.families WHERE id IN (
+        SELECT family_id FROM public.family_members WHERE user_id = ${user.id}
+      ) ORDER BY id FOR UPDATE
+    `);
+    const memberships = await tx.select({
+      familyId: familyMembers.familyId,
+      role: familyMembers.role,
+    }).from(familyMembers).where(eq(familyMembers.userId, user.id));
+
+    let familiesDeleted = 0;
+    for (const { familyId, role } of memberships) {
+      if (role !== 'admin') continue;
+      if (!await countFamilyMembers(tx, familyId, { excludeUserId: user.id })) {
+        await tx.delete(families).where(eq(families.id, familyId));
+        familiesDeleted += 1;
+      } else if (!await countFamilyAdmins(tx, familyId, { excludeUserId: user.id })) {
+        throw new HttpError(409, 'Cannot delete account while you are the only admin of a family with other members. Transfer admin role or remove other members first.');
+      } else {
+        await rotateInvitation(tx, familyId);
+      }
+    }
+
+    const removed = await tx.delete(familyMembers)
+      .where(eq(familyMembers.userId, user.id))
+      .returning({ familyId: familyMembers.familyId });
+
+    if (service) {
+      // Preserve shared shopping history without continuing to display the
+      // account name. Keep the existing UUID columns for referential history.
+      await tx.execute(sql`
+        UPDATE public.grocery_items SET added_by_name = 'Verwijderde gebruiker'
+        WHERE added_by = ${user.id}
+      `);
+      await tx.execute(sql`DELETE FROM shopping_private.create_receipts WHERE user_id = ${user.id}`);
+      await tx.execute(sql`
+        INSERT INTO shopping_private.account_deletions (user_id, last_attempt_at)
+        VALUES (${user.id}, now()) ON CONFLICT DO NOTHING
+      `);
+    }
+    return { familiesDeleted, membershipsRemoved: removed.length };
+  });
+
+  if (service) {
+    try {
+      await finishAccountDeletion(database, service, user.id);
+    } catch {
+      console.error('Supabase account deletion incomplete, queued for retry');
+      return res.status(202).json({
+        message: 'Your account data was removed. Sign-in deletion is pending and will be retried automatically.',
+        ...result,
+        supabaseUserDeleted: false,
+        deletionPending: true,
+      });
+    }
+  }
+
+  return res.status(200).json({
+    message: 'Account deleted successfully',
+    ...result,
+    supabaseUserDeleted: Boolean(service),
+  });
 }
 
 // Export for Vercel serverless function (production)

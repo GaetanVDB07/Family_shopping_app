@@ -1,15 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   checkJoinRateLimit,
   generateFamilyCode,
   isValidFamilyCode,
   normalizeFamilyCode,
-  resetJoinRateLimitState,
 } from "../shared/join-security.js";
-
-afterEach(() => {
-  resetJoinRateLimitState();
-});
 
 describe("generateFamilyCode", () => {
   it("returns a 6-digit numeric code", () => {
@@ -34,21 +29,16 @@ describe("family code validation", () => {
 });
 
 describe("checkJoinRateLimit", () => {
-  it("allows attempts within the limit", () => {
-    for (let i = 0; i < 20; i += 1) {
-      expect(checkJoinRateLimit("user-1", 1_000 + i).allowed).toBe(true);
-    }
-  });
-
-  it("blocks attempts over the limit", () => {
-    for (let i = 0; i < 20; i += 1) {
-      checkJoinRateLimit("user-2", 5_000 + i);
-    }
-
-    const blocked = checkJoinRateLimit("user-2", 5_020);
-    expect(blocked.allowed).toBe(false);
-    if (!blocked.allowed) {
-      expect(blocked.retryAfterMs).toBeGreaterThan(0);
-    }
+  it("uses a single atomic database statement and reports the database retry window", async () => {
+    const database = {
+      execute: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ attempts: 20, retry_ms: "1000" }] })
+        .mockResolvedValueOnce({ rows: [{ attempts: 21, retry_ms: "975" }] })
+        .mockResolvedValueOnce({ rows: [{ attempts: 1, retry_ms: "900000" }] }),
+    };
+    expect(await checkJoinRateLimit(database, "user-1")).toEqual({ allowed: true });
+    expect(await checkJoinRateLimit(database, "user-1")).toEqual({ allowed: false, retryAfterMs: 975 });
+    expect(await checkJoinRateLimit(database, "user-1")).toEqual({ allowed: true });
+    expect(database.execute).toHaveBeenCalledTimes(3);
   });
 });

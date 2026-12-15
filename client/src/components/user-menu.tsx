@@ -1,6 +1,6 @@
 import { useLocation } from "wouter";
 import { Home, Menu, Settings } from "lucide-react";
-import { useCurrentFamily } from "@/hooks/use-current-family";
+import type { UserFamilyMembership } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -10,9 +10,19 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-export function UserMenu() {
+interface UserMenuProps {
+  currentFamily: UserFamilyMembership | undefined;
+  isOfflineMembership: boolean;
+  beforeNavigate: () => void;
+}
+
+export function UserMenu({ currentFamily, isOfflineMembership, beforeNavigate }: UserMenuProps) {
   const [, setLocation] = useLocation();
-  const { currentFamilyId, currentFamily } = useCurrentFamily();
+  const currentFamilyId = currentFamily?.familyId;
+  const navigate = (path: string) => {
+    beforeNavigate();
+    setLocation(path);
+  };
 
   return (
     <DropdownMenu>
@@ -32,16 +42,16 @@ export function UserMenu() {
             {currentFamily?.familyName || "Boodschappen"}
           </div>
           <div className="text-xs text-muted-foreground">
-            {currentFamily?.role === "admin" ? "Admin" : "Lid"}
+            {isOfflineMembership ? "Offline" : currentFamily?.role === "admin" ? "Admin" : "Lid"}
           </div>
         </div>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => setLocation("/families")}>
+        <DropdownMenuItem onSelect={() => navigate("/families")}>
           <Home className="mr-2 h-4 w-4" />
           Alle families
         </DropdownMenuItem>
         {currentFamilyId ? (
-          <DropdownMenuItem onClick={() => setLocation(`/settings/${currentFamilyId}`)}>
+          <DropdownMenuItem onSelect={() => navigate(`/settings/${currentFamilyId}`)}>
             <Settings className="mr-2 h-4 w-4" />
             Instellingen
           </DropdownMenuItem>

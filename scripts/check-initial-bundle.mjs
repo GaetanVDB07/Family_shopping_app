@@ -21,6 +21,15 @@ const initialAssets = assetPaths.map((assetPath) => {
 });
 
 const totalGzipBytes = initialAssets.reduce((total, asset) => total + asset.gzipBytes, 0);
+const css = assetPaths
+  .filter(asset => asset.endsWith(".css"))
+  .map(asset => readFileSync(path.join(publicDir, asset), "utf8"))
+  .join("\n");
+for (const token of ["bg-primary/10", "border-primary/20", "bg-muted/60"]) {
+  if (!css.includes(token.replace("/", "\\/"))) {
+    throw new Error(`Missing production theme utility: ${token}`);
+  }
+}
 const maximumGzipBytes = 125 * 1024;
 const accidentallyPreloaded = initialAssets.filter((asset) =>
   /(?:sortable|dnd)/i.test(asset.assetPath),

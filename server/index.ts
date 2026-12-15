@@ -1,8 +1,10 @@
 import dotenv from 'dotenv';
 // Load environment variables based on NODE_ENV
 const envFile = process.env.NODE_ENV === 'production' ? '.env.production' : '.env.development';
-console.log(`Loading environment from: ${envFile}`);
-dotenv.config({ path: envFile });
+if (process.env.E2E_PRODUCTION_BUILD !== '1') {
+  console.log(`Loading environment from: ${envFile}`);
+  dotenv.config({ path: envFile });
+}
 
 import express, { type Request, type Response, type NextFunction } from "express";
 import { setupVite, serveStatic, log } from "./vite";

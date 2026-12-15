@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useState, useMemo, useCallback, R
 import { User, Session } from '@supabase/supabase-js';
 import supabase from '@/lib/supabase';
 import { setAuthTokenGetter } from '@/lib/queryClient';
+import { clearFamilySnapshot } from '@/lib/family-snapshot';
+import { purgeGrocerySnapshots } from '@/lib/offline-grocery-cache';
 
 interface AuthContextType {
   user: User | null;
@@ -24,32 +26,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
   useEffect(() => {
-    // Set up the token getter for the query client
-    setAuthTokenGetter(() => session?.access_token || null);
-  }, [session]);
-
-  useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+    let active = true;
+    let receivedAuthEvent = false;
+    let previousUserId: string | null = null;
+    const applySession = (next: Session | null) => {
+      if (!active) return;
+      const nextId = next?.user.id ?? null;
+      setAuthTokenGetter(() => next?.access_token ?? null, nextId);
+      if (previousUserId && previousUserId !== nextId) {
+        clearFamilySnapshot(previousUserId);
+        purgeGrocerySnapshots(previousUserId);
+        setIsPasswordRecovery(false);
+      }
+      previousUserId = nextId;
+      setSession(next);
+      setUser(next?.user ?? null);
       setLoading(false);
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!receivedAuthEvent) applySession(data.session);
+    }).catch(() => {
+      if (!receivedAuthEvent) applySession(null);
     });
 
     // Listen for auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, session) => {
+      (event, session) => {
+        receivedAuthEvent = true;
+        applySession(session);
         if (event === 'PASSWORD_RECOVERY') {
           setIsPasswordRecovery(true);
         }
-
-        setSession(session);
-        setUser(session?.user ?? null);
-        setLoading(false);
-      }
+      },
     );
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+      setAuthTokenGetter(() => null);
+    };
   }, []);
 
   const signUp = useCallback(async (email: string, password: string, name?: string) => {

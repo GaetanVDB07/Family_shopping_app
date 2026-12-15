@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = process.env.SUPABASE_URL;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-if (!supabaseUrl || !serviceRoleKey || !/127\.0\.0\.1|localhost/.test(supabaseUrl)) {
+if (!supabaseUrl || !serviceRoleKey || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(supabaseUrl)) {
   throw new Error('Release E2E tests require local Supabase and its service-role key.');
 }
 
@@ -38,6 +38,7 @@ test.describe.serial('mobile release flow', () => {
   });
 
   test('login, family setup, list changes, settings, and logout', async ({ page }) => {
+    test.setTimeout(90_000);
     const browserErrors: string[] = [];
     page.on('pageerror', (error) => browserErrors.push(error.message));
 
@@ -50,10 +51,7 @@ test.describe.serial('mobile release flow', () => {
     await page.getByLabel('Familie Naam').fill(familyName);
     await page.getByRole('button', { name: 'Familie Aanmaken' }).click();
 
-    await expect(page).toHaveURL(/\/families$/, { timeout: 8_000 });
-    await expect(page.getByRole('heading', { name: 'Mijn Families' })).toBeVisible();
-    await expect(page.getByText(familyName, { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Boodschappenlijst' }).click();
+    await expect(page).toHaveURL(/\/grocery-list\//, { timeout: 12_000 });
 
     await expect(page.getByRole('heading', { name: familyName })).toBeVisible();
     await page.getByPlaceholder('Voeg een item toe...').fill(itemName);
@@ -65,16 +63,68 @@ test.describe.serial('mobile release flow', () => {
       && /\/api\/grocery-items\/\d+$/.test(new URL(response.url()).pathname)
       && response.ok()
     ));
-    await page.getByRole('button', { name: `${itemName} afvinken` }).dispatchEvent('click');
+    await page.getByRole('button', { name: `${itemName} afvinken` }).tap();
     await toggleResponse;
     await expect(page).toHaveURL(/\/grocery-list\//);
     await expect(page.getByRole('button', { name: `${itemName} opnieuw kopen` })).toBeVisible();
+
+    if (process.env.E2E_PRODUCTION_BUILD) {
+      await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+      const familyId = new URL(page.url()).pathname.split('/').pop()!;
+      // Simulate an upgrade in a shared browser. Only an unattempted add
+      // explicitly owned by this account may be replayed automatically.
+      await page.evaluate(({ familyId, userId }) => {
+        const entry = {
+          type: 'add', familyId, attempts: 0, createdAt: new Date().toISOString(),
+          clientMutationId: crypto.randomUUID(),
+          payload: { name: 'Oude peren', tempId: -101, addedBy: userId, completed: false },
+        };
+        localStorage.setItem('grocery-mutation-queue:v1:' + familyId, JSON.stringify([
+          entry, { ...entry, clientMutationId: crypto.randomUUID(),
+            payload: { ...entry.payload, tempId: -102, name: 'Andere gebruiker', addedBy: crypto.randomUUID() } },
+        ]));
+      }, { familyId, userId });
+      await page.reload();
+      await expect(page.getByText('Oude peren', { exact: true })).toBeVisible();
+      await expect.poll(async () => {
+        const { data } = await admin.from('grocery_items').select('name')
+          .eq('family_id', familyId).in('name', ['Oude peren', 'Andere gebruiker']);
+        return data;
+      }).toEqual([{ name: 'Oude peren' }]);
+      await expect(page.getByText(itemName, { exact: true })).toBeVisible();
+      await page.context().setOffline(true);
+      await page.reload();
+      await expect(page.getByText(itemName, { exact: true })).toBeVisible();
+      const offlineItem = 'Offline appels';
+      await page.getByPlaceholder('Voeg een item toe...').fill(offlineItem);
+      await page.getByRole('button', { name: `Voeg ${offlineItem} toe` }).tap();
+      await expect(page.getByText(offlineItem, { exact: true })).toBeVisible();
+      const synced = page.waitForResponse(response =>
+        response.request().method() === 'POST' && response.url().endsWith('/api/grocery-items') && response.ok());
+      await page.context().setOffline(false);
+      await synced;
+      await expect(page.getByText(/Wij synchroniseren je wijzigingen/)).toHaveCount(0);
+      await page.reload();
+      await expect(page.getByText(offlineItem, { exact: true })).toHaveCount(1);
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 700 });
+        const progress = page.getByRole('progressbar').locator('../..');
+        await expect(progress).toHaveCSS('background-color', /rgba\(.+, 0\.1\)/);
+        const remove = page.getByRole('button', { name: `${offlineItem} verwijderen` });
+        await expect(remove).toBeInViewport({ ratio: 1 });
+        await remove.tap();
+        await page.getByRole('button', { name: 'Ongedaan maken' }).tap();
+        await expect(page.getByText(offlineItem, { exact: true })).toBeVisible();
+      }
+    }
 
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Instellingen' }).click();
     await expect(page.getByRole('heading', { name: 'Instellingen' })).toBeVisible();
     await page.getByRole('button', { name: 'Uitloggen' }).click();
     await expect(page.getByRole('button', { name: 'Inloggen' })).toBeVisible();
+    expect(await page.evaluate(() => Object.keys(localStorage)
+      .filter(key => /^(family-snapshot|grocery-items-cache):/.test(key)))).toEqual([]);
 
     expect(browserErrors).toEqual([]);
   });

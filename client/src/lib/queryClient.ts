@@ -3,8 +3,19 @@ import { parseApiErrorBody } from "./api-error";
 
 // We'll need to get the session token dynamically
 let getSessionToken: (() => string | null) | null = null;
+let activeUserId: string | null = null;
+let sessionRequests = new AbortController();
 
-export function setAuthTokenGetter(tokenGetter: () => string | null) {
+export function getActiveUserId() {
+  return activeUserId;
+}
+
+export function setAuthTokenGetter(tokenGetter: () => string | null, userId: string | null = null) {
+  if (userId !== activeUserId) {
+    sessionRequests.abort();
+    sessionRequests = new AbortController();
+    activeUserId = userId;
+  }
   getSessionToken = tokenGetter;
 }
 
@@ -35,6 +46,7 @@ export async function apiRequest(
   }
 
   const res = await fetch(url, {
+    signal: sessionRequests.signal,
     method,
     headers,
     body: data ? JSON.stringify(data) : undefined,
@@ -59,6 +71,7 @@ export const getQueryFn: <T>(options: {
     }
 
     const res = await fetch(queryKey[0] as string, {
+      signal: sessionRequests.signal,
       headers,
       credentials: "include",
     });
@@ -71,7 +84,7 @@ export const getQueryFn: <T>(options: {
     return await res.json();
   };
 
-export const queryClient = new QueryClient({
+export const createQueryClient = () => new QueryClient({
   defaultOptions: {
     queries: {
       queryFn: getQueryFn({ on401: "throw" }),

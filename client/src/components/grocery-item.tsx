@@ -189,10 +189,10 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   return (
     <div 
       className={cn(
-        "mb-3 border border-border rounded-xl shadow-sm transition-all duration-200 overflow-hidden relative",
+        "border border-border rounded-xl shadow-sm transition-all duration-200 overflow-hidden relative",
         "touch-manipulation select-none", // Better touch handling
         item.completed
-          ? "bg-muted/60 opacity-75"
+          ? "bg-muted/60"
           : "bg-card hover:shadow-md active:shadow-lg",
         isPressed && !isEditing && "scale-[0.98]",
         isDragging && "transition-none"
@@ -220,6 +220,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
             value={editName}
             onChange={(event) => setEditName(event.target.value)}
             placeholder="Itemnaam"
+            aria-label="Itemnaam"
             maxLength={200}
             autoFocus
             disabled={isSaving}
@@ -229,6 +230,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
               value={editQuantity}
               onChange={(event) => setEditQuantity(event.target.value)}
               placeholder="Hoeveelheid"
+              aria-label="Hoeveelheid"
               maxLength={20}
               disabled={isSaving}
             />
@@ -236,6 +238,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
               value={editUnit}
               onChange={(event) => setEditUnit(event.target.value)}
               placeholder="Eenheid"
+              aria-label="Eenheid"
               maxLength={20}
               disabled={isSaving}
             />
@@ -244,6 +247,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
             value={editNotes}
             onChange={(event) => setEditNotes(event.target.value)}
             placeholder="Notities"
+            aria-label="Notities"
             maxLength={200}
             disabled={isSaving}
             className="min-h-[72px] resize-none"
@@ -259,9 +263,9 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
           </div>
         </form>
       ) : (
-        <div className="p-3 sm:p-4">
+        <div className="p-2 sm:p-3">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-4">
+          <div className="flex min-w-0 flex-1 items-start gap-2 sm:gap-3">
             {/* Enhanced checkbox button */}
             <Button
               variant="ghost"
@@ -292,18 +296,12 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
                 {item.name}
               </span>
               {quantityLine ? (
-                <span className={cn(
-                  "text-sm mt-1 block break-words",
-                  item.completed ? "text-muted-foreground/70" : "text-muted-foreground"
-                )}>
+                <span className="text-sm mt-1 block break-words text-muted-foreground">
                   {quantityLine}
                 </span>
               ) : null}
               {item.notes ? (
-                <span className={cn(
-                  "text-sm mt-1 block break-words whitespace-pre-wrap",
-                  item.completed ? "text-muted-foreground/70" : "text-muted-foreground"
-                )}>
+                <span className="text-sm mt-1 block break-words whitespace-pre-wrap text-muted-foreground">
                   {item.notes}
                 </span>
               ) : null}
@@ -314,7 +312,10 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
             </div>
           </div>
           
-          <div className="flex flex-shrink-0 items-center gap-0.5 sm:gap-1">
+          <div className={cn(
+            "flex flex-shrink-0 items-center gap-0.5 sm:gap-1",
+            dragHandleProps && !item.completed && "max-[379px]:flex-col",
+          )}>
             {onUpdate ? (
               <Button
                 variant="ghost"
@@ -329,7 +330,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
             <Button
               variant="ghost"
               size="sm"
-              className="hidden sm:inline-flex p-2 rounded-lg transition-all duration-200 active:scale-95 text-red-500 hover:text-red-600 hover:bg-red-500/10"
+              className="min-h-11 min-w-11 p-2 rounded-lg transition-all duration-200 active:scale-95 text-red-600 dark:text-red-400 hover:text-red-600 hover:bg-red-500/10"
               onClick={() => onDelete(item, "button")}
               aria-label={`${item.name} verwijderen`}
             >
