@@ -61,9 +61,9 @@ async function readShopping(db: Database, familyId: string, userId: string) {
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
         ORDER BY observed_on DESC, created_at DESC)
-        FROM (SELECT * FROM shopping_private.spar_prices
-          WHERE family_id = m.family_id AND store = p.spar_store
-          ORDER BY observed_on DESC, created_at DESC LIMIT 300) recent), '[]') AS "sparPrices",
+        FROM (SELECT * FROM shopping_private.store_prices
+          WHERE family_id = m.family_id AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
+          ORDER BY observed_on DESC, created_at DESC LIMIT 300) recent), '[]') AS "storePrices",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
         FROM shopping_private.shopping_lists WHERE family_id = m.family_id), '[]') AS lists,
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'listId', list_id, 'quantity', quantity,
@@ -109,21 +109,22 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
               ? sql`shopping_preferences.spar_store` : sql`excluded.spar_store`}
         `);
         break;
-      case 'recordSparPrice': {
+      case 'recordStorePrice': {
         const current = await tx.execute(sql`
           SELECT 1 FROM shopping_private.shopping_preferences
-          WHERE family_id = ${familyId} AND spar_store = ${input.store} FOR SHARE
+          WHERE family_id = ${familyId}
+            AND ${input.store} = ANY(array_replace(favorite_stores, 'SPAR', coalesce(spar_store, 'SPAR'))) FOR SHARE
         `);
-        if (!current.rowCount) throw new HttpError(409, 'Controleer de gekozen SPAR-winkel.');
+        if (!current.rowCount) throw new HttpError(409, 'Controleer de gekozen winkel in de familie-instellingen.');
         await tx.execute(sql`
-          INSERT INTO shopping_private.spar_prices(family_id, store, name, barcode, cents, observed_on, source, discounted)
+          INSERT INTO shopping_private.store_prices(family_id, store, name, barcode, cents, observed_on, source, discounted)
           VALUES (${familyId}, ${input.store}, ${input.name}, ${input.barcode}, ${input.cents},
             ${input.day}, ${input.source}, ${input.discounted}) ON CONFLICT DO NOTHING
         `);
         break;
       }
-      case 'removeSparPrice':
-        await tx.execute(sql`DELETE FROM shopping_private.spar_prices WHERE family_id = ${familyId} AND id = ${input.id}`);
+      case 'removeStorePrice':
+        await tx.execute(sql`DELETE FROM shopping_private.store_prices WHERE family_id = ${familyId} AND id = ${input.id}`);
         break;
       case 'preferences':
         await tx.execute(sql`

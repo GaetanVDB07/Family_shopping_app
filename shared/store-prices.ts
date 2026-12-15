@@ -1,12 +1,23 @@
 import { brusselsDate, sameBarcode, type ProductLookup } from "./product.js";
+import { favoriteStores, type Retailer } from "./retailers.js";
 
 export const storePattern = /^spar-[a-z0-9-]{1,90}$/;
 export function sparName(store: string) {
   return "SPAR " + store.slice(5).split("-").map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" ");
 }
 
-export type SparOffer = ProductLookup["promotions"][number] & { name: string; brand: string; size: string };
-export interface SparPrice {
+export function familyStores(shopping: { favoriteStores: Retailer[]; sparStore?: string | null }) {
+  return favoriteStores(shopping.favoriteStores).map(chain => {
+    const branch = chain === "SPAR" ? shopping.sparStore : null;
+    return {
+      id: branch || chain, name: branch ? sparName(branch) : chain,
+      folder: chain === "SPAR" ? "/api/spar/promotions" : chain === "ALDI" ? "/api/aldi/promotions" : null,
+    };
+  });
+}
+
+export type StoreOffer = ProductLookup["promotions"][number] & { name: string; brand: string; size: string };
+export interface StorePrice {
   id: string;
   store: string;
   name: string;
@@ -23,7 +34,7 @@ export function recentPrice(day: string, today = brusselsDate()) {
 }
 
 // History is newest entry first. For the same observation day prefer a paid price.
-export function sparReference(prices: SparPrice[], store: string, barcode: string, today = brusselsDate()) {
+export function storeReference(prices: StorePrice[], store: string, barcode: string, today = brusselsDate()) {
   return prices.filter(p => p.store === store && sameBarcode(p.barcode, barcode) &&
     !p.discounted && recentPrice(p.day, today))
     .sort((a, b) => b.day.localeCompare(a.day) || Number(b.source === "receipt") - Number(a.source === "receipt"))[0];

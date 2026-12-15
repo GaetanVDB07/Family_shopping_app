@@ -10,7 +10,7 @@ const money = z.number().positive().max(9999.99).transform(value => Math.round(v
 
 export async function read(url: string, allowMissingProduct = false) {
   const response = await fetch(url, {
-    headers: { "User-Agent": "Shopy/1.16 (https://github.com/GaetanVDB07/Family_shopping_app)", Accept: "application/json" },
+    headers: { "User-Agent": "Shopy/1.17 (https://github.com/GaetanVDB07/Family_shopping_app)", Accept: "application/json" },
     redirect: "error", signal: AbortSignal.timeout(4000),
   });
   if (allowMissingProduct && response.status === 404) return { status: 0 };

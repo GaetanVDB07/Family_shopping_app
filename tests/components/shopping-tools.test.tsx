@@ -47,32 +47,75 @@ afterEach(() => {
 });
 
 describe("shopping tools", () => {
+  it("uses general price navigation when a family has no favorite shops", () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    setup();
+    click("Prijzen");
+    expect(screen.getByText("Waar doen jullie boodschappen?")).toBeVisible();
+    expect(screen.queryByText(/SPAR/)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("uses the only favorite for manual prices even without a folder or branch", async () => {
+    const onAction = vi.fn().mockResolvedValue(undefined);
+    render(<ShoppingTools items={[]} history={[]} listId={null} onAdd={vi.fn()} onAction={onAction} online
+      shopping={{ ...shopping, favoriteStores: ["Lidl"] }} />);
+    click("Prijzen");
+    expect(screen.getByText("Lidl")).toBeVisible();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Folder" })).toBeNull();
+    expect(screen.queryByText(/SPAR/)).toBeNull();
+    click("Invoeren");
+    fireEvent.click(screen.getByLabelText("Rekprijs"));
+    change("Product en verpakking", "Melk 1 l");
+    change(/Prijs voor één/, "1,23");
+    click("Prijs bevestigen");
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith(expect.objectContaining({
+      action: "recordStorePrice", source: "shelf", store: "Lidl", cents: 123,
+    })));
+    await screen.findByText(/Nog geen prijzen voor deze winkel/);
+  });
+
+  it("keeps scanned references per favorite and hides deactivated stores", () => {
+    render(<ShoppingTools items={[]} history={[]} listId={null} onAdd={vi.fn()} onAction={vi.fn()} online
+      shopping={{ ...shopping, favoriteStores: ["Colruyt", "ALDI"], storePrices: ["Lidl", "ALDI", "Colruyt"].map((store, i) =>
+        ({ store, id: store, source: "receipt", name: "Melk", cents: 110 + i, barcode: "12345670", day: brusselsDate(), discounted: false })) }} />);
+    click("Scan");
+    change("Barcode", "12345670");
+    expect(screen.queryByText("Lidl")).toBeNull();
+    click("Prijs overnemen van ALDI");
+    expect(screen.getByLabelText(/Totaalprijs/)).toHaveValue("1,11");
+    click("Prijs overnemen van Colruyt");
+    expect(screen.getByLabelText(/Totaalprijs/)).toHaveValue("1,12");
+  });
+
   it("keeps a ticket for one pack separate from a previous total for two litres", () => {
     const store = "spar-aalter";
     render(<ShoppingTools items={[]} history={[item]} listId={null} onAdd={vi.fn()} onAction={vi.fn()} online
-      shopping={{ ...shopping, sparStore: store, sparPrices: [
+      shopping={{ ...shopping, favoriteStores: ["SPAR"], sparStore: store, storePrices: [
         { id: "p", store, name: "Melk", source: "receipt", cents: 109, day: brusselsDate(),
           barcode: item.barcode ?? null, discounted: false },
       ] }} />);
     click("Scan");
     change("Barcode", item.barcode!);
-    expect(screen.getByText(/Richtprijs · SPAR Aalter/)).toBeVisible();
-    expect(screen.queryByRole("button", { name: "SPAR-prijs overnemen" })).toBeNull();
+    expect(screen.getByText("SPAR Aalter")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Prijs overnemen/ })).toBeNull();
     expect(screen.getByLabelText(/Totaalprijs/)).toHaveValue("");
   });
 
   it("keeps old and discounted amounts in history without suggesting them", () => {
     const store = "spar-aalter";
     render(<ShoppingTools items={[]} history={[]} listId={null} onAdd={vi.fn()} onAction={vi.fn()} online
-      shopping={{ ...shopping, sparStore: store, purchases: [
+      shopping={{ ...shopping, favoriteStores: ["SPAR"], sparStore: store, purchases: [
         { ...shopping.purchases[0], purchasedAt: "2020-01-01", barcode: item.barcode },
-      ], sparPrices: [
+      ], storePrices: [
         { id: "p", store, name: "Melk", source: "receipt", cents: 109, day: brusselsDate(),
           barcode: item.barcode ?? null, discounted: true },
       ] }} />);
     click("Scan");
     change("Barcode", item.barcode!);
-    expect(screen.getByText(/Prijsgeschiedenis · SPAR Aalter/)).toBeVisible();
+    expect(screen.getByText("Prijsgeschiedenis")).toBeVisible();
     expect(screen.queryByText(/Richtprijs/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Neem .* over/ })).toBeNull();
   });

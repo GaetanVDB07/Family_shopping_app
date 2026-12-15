@@ -142,24 +142,41 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Instellingen' }).click();
     await expect(page.getByRole('heading', { name: 'Instellingen' })).toBeVisible();
-    await page.route('**/api/spar/stores', route => route.fulfill({ json: ['spar-aalter'] }));
+    await page.route('**/api/spar/stores', route => route.fulfill({ json: [
+      'spar-aalter', 'spar-gent-leeuwstraat', 'spar-gent-joremaaie', 'spar-mechelen-lamot',
+    ] }));
     await page.route('**/api/spar/promotions', route => route.fulfill({ json: [
       { name: 'Koffie', store: 'SPAR', brand: '', size: '250 g', cents: 399, until: '2099-12-31', conditions: [] },
     ] }));
     for (const name of ['SPAR', 'ALDI']) {
       await page.getByRole('button', { name, exact: true }).click();
     }
-    await page.getByLabel(/gezinswinkel/).selectOption('spar-aalter');
+    const finder = page.getByLabel(/Vestiging zoeken/);
+    await finder.fill('Gent');
+    await expect(page.getByRole('button', { name: /^SPAR Gent/ })).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'SPAR Aalter' })).toHaveCount(0);
+    await finder.fill('aal');
+    await page.getByRole('button', { name: 'SPAR Aalter' }).click();
     await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
     await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'Lidl', exact: true })).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByLabel(/gezinswinkel/)).toHaveValue('spar-aalter');
+    await expect(page.getByText('SPAR Aalter', { exact: true })).toBeVisible();
+    await page.getByRole('region', { name: 'Vestiging' }).getByRole('button', { name: 'Wijzigen' }).click();
+    await page.getByLabel('Andere vestiging zoeken').fill('onbekendeplaats');
+    await expect(page.getByText(/Geen vestiging gevonden/)).toBeVisible();
+    await page.getByRole('region', { name: 'Vestiging' }).getByRole('button', { name: 'Annuleren' }).click();
+    await expect(page.getByText('SPAR Aalter', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Terug naar boodschappenlijst' }).click();
-    await page.getByRole('button', { name: 'SPAR', exact: true }).click();
-    await page.getByLabel('Zoek in de SPAR-folder').fill('koffie');
+    await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Prijzen', exact: true }).click();
+    const storeSelect = page.getByRole('combobox', { name: 'Winkel' });
+    await expect(storeSelect.locator('option')).toHaveCount(2);
+    await storeSelect.selectOption('spar-aalter');
+    await page.getByRole('button', { name: 'Folder' }).click();
+    await page.getByLabel('Zoek in de folder').fill('koffie');
     await expect(page.getByText('Koffie 250 g')).toBeVisible();
     await page.getByRole('button', { name: 'Invoeren' }).click();
     const photo = await page.evaluate(() => {
@@ -184,9 +201,9 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
     await scan.click();
     await page.getByLabel('Barcode', { exact: true }).fill('3428271160068');
-    await expect(page.getByText(/Richtprijs · SPAR Aalter/)).toBeVisible();
+    await expect(page.getByText('SPAR Aalter')).toBeVisible();
     await expect(page.getByLabel(/Totaalprijs/)).toHaveValue('');
-    await page.getByRole('button', { name: 'SPAR-prijs overnemen' }).click();
+    await page.getByRole('button', { name: 'Prijs overnemen van SPAR Aalter' }).click();
     await expect(page.getByLabel(/Totaalprijs/)).toHaveValue('1,59');
     await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
     await page.getByRole('button', { name: 'Menu openen' }).click();

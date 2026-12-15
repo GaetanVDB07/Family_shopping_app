@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { colors, icons } from "./shopping.js";
 import { barcodePattern, brusselsDate } from "./product.js";
-import { storePattern } from "./spar.js";
+import { storePattern } from "./store-prices.js";
 import { retailers } from "./retailers.js";
 
 const FAMILY_ID = z.string().trim().min(1, "Familie-ID is verplicht").max(64);
@@ -18,13 +18,13 @@ export const shoppingActionSchema = z.discriminatedUnion("action", [
       .refine(stores => new Set(stores).size === stores.length, "Kies elke winkel maar één keer"),
   }).refine(input => !input.sparStore || input.stores.includes("SPAR")),
   z.strictObject({
-    action: z.literal("recordSparPrice"), store: z.string().regex(storePattern),
+    action: z.literal("recordStorePrice"), store: z.union([z.enum(retailers), z.string().regex(storePattern)]),
     name: z.string().trim().min(1).max(100), barcode: z.string().regex(barcodePattern).nullable(),
     cents: z.int().positive().max(999999), source: z.enum(["receipt", "shelf"]),
     day: z.iso.date().refine(value => value >= "1900-01-01" && value <= brusselsDate()),
     discounted: z.boolean(),
   }),
-  z.strictObject({ action: z.literal("removeSparPrice"), id: z.uuid() }),
+  z.strictObject({ action: z.literal("removeStorePrice"), id: z.uuid() }),
   z.strictObject({ action: z.literal("createList"), name: z.string().trim().min(1).max(60)
     .refine(name => name.toLowerCase() !== "boodschappen", "De standaardlijst heet al Boodschappen") }),
   z.strictObject({

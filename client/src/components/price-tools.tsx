@@ -1,11 +1,12 @@
 import { useCallback, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { Camera, Plus, Trash2 } from "lucide-react";
 import { barcodePattern, brusselsDate } from "@shared/product";
-import { recentPrice, sparName, type SparOffer, type SparPrice } from "@shared/spar";
+import { recentPrice, familyStores, type StoreOffer, type StorePrice } from "@shared/store-prices";
 import { apiRequest } from "@/lib/queryClient";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
-import { readTicket } from "@/lib/spar-ticket";
+import { readTicket } from "@/lib/ticket";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { CameraReader } from "./barcode-scanner";
@@ -15,21 +16,21 @@ import type { ShoppingToolsProps } from "./shopping-tools";
 const date = (day: string) => day.split("-").reverse().join("/");
 const matches = (value: string, search: string) => value.toLowerCase().includes(search.trim().toLowerCase());
 
-function Offers({ onAdd, listId }: ShoppingToolsProps) {
+function Offers({ onAdd, listId, folder }: ShoppingToolsProps & { folder: string }) {
   const [search, setSearch] = useState("");
   const [count, setCount] = useState(10);
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<string[]>([]);
   const [error, setError] = useState(false);
   const today = brusselsDate();
-  const query = useQuery<SparOffer[]>({
-    queryKey: ["/api/spar/promotions", today],
-    queryFn: async () => (await apiRequest("GET", "/api/spar/promotions")).json(),
+  const query = useQuery<StoreOffer[]>({
+    queryKey: [folder, today],
+    queryFn: async () => (await apiRequest("GET", folder)).json(),
     staleTime: 15 * 60000, retry: false,
   });
   const results = query.data?.filter(p => p.until >= today && matches([p.brand, p.name, p.size].join(" "), search)) ?? [];
   return <section className="grid min-w-0 gap-3">
-    <Input type="search" aria-label="Zoek in de SPAR-folder" placeholder="Zoek een product of merk"
+    <Input type="search" aria-label="Zoek in de folder" placeholder="Zoek een product of merk"
       value={search} onChange={event => { setSearch(event.target.value); setCount(10); }} />
     <p className="text-xs text-muted-foreground">Algemene folder via <a href="https://www.prijsprofeet.be"
       className="underline" target="_blank" rel="noreferrer">PrijsProfeet</a>. Controleer de voorwaarden in je winkel.
@@ -68,7 +69,7 @@ function Offers({ onAdd, listId }: ShoppingToolsProps) {
 function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onAction"> & {
   store: string; onSaved: () => void;
 }) {
-  const [source, setSource] = useState<SparPrice["source"]>("receipt");
+  const [source, setSource] = useState<StorePrice["source"]>("receipt");
   const [ticket, setTicket] = useState<Awaited<ReturnType<typeof readTicket>>>();
   const [reading, setReading] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -94,13 +95,13 @@ function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onA
     if (!ready || !cents) return;
     setBusy(true); setError(""); setSaved("");
     try {
-      await onAction({ action: "recordSparPrice", name: name.trim(), store, barcode: barcode || null,
+      await onAction({ action: "recordStorePrice", name: name.trim(), store, barcode: barcode || null,
         source, day, cents, discounted });
       if (ticket?.lines.length && source === "receipt") {
         setSaved(name + " bewaard. Kies eventueel nog een regel.");
         resetProduct();
       } else onSaved();
-    } catch { setError("Opslaan mislukt. Controleer je verbinding en de gezinswinkel."); }
+    } catch { setError("Opslaan mislukt. Controleer je verbinding en de gekozen winkel."); }
     finally { setBusy(false); }
   }}>
     <fieldset disabled={busy || reading} className="grid min-w-0 gap-3">
@@ -165,17 +166,17 @@ function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onA
   </form>;
 }
 
-function History({ shopping, onAction }: ShoppingToolsProps) {
+function History({ shopping, onAction, store }: ShoppingToolsProps & { store: string }) {
   const [search, setSearch] = useState("");
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
   const [count, setCount] = useState(10);
-  const prices = (shopping.sparPrices ?? []).filter(p => matches(p.name + " " + (p.barcode ?? ""), search));
+  const prices = (shopping.storePrices ?? []).filter(p => p.store === store && matches(p.name + " " + (p.barcode ?? ""), search));
   return <section className="grid min-w-0 gap-3">
     <Input type="search" placeholder="Naam of barcode" aria-label="Gezinsprijzen zoeken" value={search}
       onChange={e => { setSearch(e.target.value); setCount(10); }} />
     <p className="text-xs text-muted-foreground">Bij het scannen telt de nieuwste gewone prijs van dezelfde barcode tot 30 dagen terug.
-      Bij gelijke datum gaat het ticket voor. Je ziet hier de laatste 300 prijzen.</p>
+      Bij gelijke datum gaat het ticket voor. We doorzoeken de laatste 300 prijzen van jullie favoriete winkels.</p>
     {error && <p role="alert">Verwijderen mislukt. Probeer opnieuw.</p>}
     {!prices.length && <p>{search ? "Geen prijs gevonden." : "Nog geen prijzen voor deze winkel. Kies Invoeren om er een te bewaren."}</p>}
     {prices.slice(0, count).map(p => <div key={p.id} className="flex items-center gap-2 border-b pb-2">
@@ -189,7 +190,7 @@ function History({ shopping, onAction }: ShoppingToolsProps) {
       {remove === p.id ? <div className="grid">
         <Button size="sm" variant="destructive" onClick={async () => {
           setError(false);
-          try { await onAction({ action: "removeSparPrice", id: p.id }); setRemove(""); }
+          try { await onAction({ action: "removeStorePrice", id: p.id }); setRemove(""); }
           catch { setError(true); }
         }}>Verwijder</Button>
         <Button size="sm" variant="ghost" onClick={() => setRemove("")}>Annuleer</Button>
@@ -200,21 +201,43 @@ function History({ shopping, onAction }: ShoppingToolsProps) {
   </section>;
 }
 
-export function SparTools(props: ShoppingToolsProps) {
-  const [tab, setTab] = useState("Folder");
-  const store = props.shopping.sparStore;
-  if (!props.online) return <p>Ga online om de SPAR-folder en jullie prijzen te bekijken.</p>;
+export function PriceTools(props: ShoppingToolsProps) {
+  const [tab, setTab] = useState("Overzicht");
+  const [selected, setSelected] = useState("");
+  const stores = familyStores(props.shopping);
+  const store = stores.find(s => s.id === selected) ?? stores[0];
+  const settings = props.familyId && <Link className="text-sm font-medium underline underline-offset-4"
+    href={"/settings/" + props.familyId}>Favoriete winkels bekijken</Link>;
+  if (!props.online) return <p>Ga online om jullie winkelprijzen te bekijken.</p>;
+  if (!store) return <section className="grid gap-3 rounded-xl bg-muted p-4 text-sm">
+    <h3 className="font-semibold">Waar doen jullie boodschappen?</h3>
+    <p>De familiebeheerder kan in Instellingen jullie favoriete winkels kiezen. Daarna kan iedereen prijzen bijhouden.</p>
+    {settings}
+  </section>;
+  const tabs = store.folder ? ["Overzicht", "Invoeren", "Folder"] : ["Overzicht", "Invoeren"];
+  const active = tabs.includes(tab) ? tab : "Overzicht";
+
   return <div className="grid min-w-0 gap-3 text-sm">
-    <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
-      {["Folder", "Prijzen", "Invoeren"].map(name => <Button key={name}
-        className="min-w-0 px-1 text-xs" variant={tab === name ? "default" : "ghost"}
-        aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</Button>)}
+    {stores.length === 1 ? <h3 className="font-semibold">{store.name}</h3> :
+      <label className="grid min-w-0 gap-1 font-medium">Winkel
+        <select className="h-11 w-full min-w-0 rounded-lg border bg-background px-3 text-base" value={store.id}
+          onChange={event => {
+            const next = stores.find(s => s.id === event.target.value);
+            if (!next?.folder && tab === "Folder") setTab("Overzicht");
+            setSelected(event.target.value);
+          }}>
+          {stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      </label>}
+    <div className="flex gap-1 rounded-xl bg-muted p-1">
+      {tabs.map(name => <Button key={name}
+        className="min-w-0 flex-1 px-1 text-xs" variant={active === name ? "default" : "ghost"}
+        aria-pressed={active === name} onClick={() => setTab(name)}>{name}</Button>)}
     </div>
-    {tab === "Folder" ? <Offers {...props} /> : !store ?
-      <p>Laat de beheerder bij Instellingen → Favoriete winkels SPAR aanvinken en jullie vestiging kiezen.</p> : <>
-        <h3 className="font-semibold">{sparName(store)}</h3>
-        {tab === "Prijzen" ? <History {...props} /> :
-          <RecordPrice store={store} onAction={props.onAction} onSaved={() => setTab("Prijzen")} />}
-      </>}
+    {active === "Folder" && store.folder ? <Offers key={store.id} {...props} folder={store.folder} /> :
+      active === "Invoeren" ? <RecordPrice key={store.id} store={store.id} onAction={props.onAction}
+        onSaved={() => setTab("Overzicht")} /> :
+        <History key={store.id} {...props} store={store.id} />}
+    {active === "Overzicht" && settings}
   </div>;
 }
