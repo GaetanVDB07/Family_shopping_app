@@ -1,19 +1,25 @@
 import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { groceryItems } from '../../shared/schema.js';
-import { cleanupDuplicatesRequestSchema, reorderGroceryItemsRequestSchema } from '../../shared/api-validation.js';
+import { bulkListRequestSchema, cleanupDuplicatesRequestSchema, reorderGroceryItemsRequestSchema } from '../../shared/api-validation.js';
+import { listFilter, requestedList, updatePurchases } from './shopping.js';
 import { authenticateUser } from './auth.js';
 import type { Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
 import { fetchGroceryItemsForFamily, resolveMemberDisplayName } from './grocery-read.js';
 import { HttpError, isProduction, parseRequestBody, type ApiRequest, type ApiResponse } from './http.js';
 
-async function batchUpdateGrocerySortOrder(tx: Transaction, familyId: string, orderedIds: number[]) {
+function bulkList(req: ApiRequest) {
+  return requestedList(req, parseRequestBody(bulkListRequestSchema, req.body).listId);
+}
+
+async function batchUpdateGrocerySortOrder(tx: Transaction, familyId: string, orderedIds: number[], listId: string | null) {
   await tx.execute(sql`
     UPDATE public.grocery_items AS gi
     SET sort_order = reorder.position - 1
     FROM unnest(${sql.param(orderedIds)}::int[]) WITH ORDINALITY AS reorder(id, position)
     WHERE gi.id = reorder.id
       AND gi.family_id = ${familyId}::uuid
+      AND ${listId ? sql`gi.list_id = ${listId}` : sql`gi.list_id IS NULL`}
       AND gi.completed = false
       AND gi.archived_at IS NULL
       AND gi.sort_order IS DISTINCT FROM reorder.position - 1
@@ -22,16 +28,18 @@ async function batchUpdateGrocerySortOrder(tx: Transaction, familyId: string, or
 
 export async function handleReorderGroceryItems(req: ApiRequest, res: ApiResponse) {
   const user = await authenticateUser(req);
-  const { familyId, orderedIds } = parseRequestBody(
+  const { familyId, orderedIds, listId: bodyList } = parseRequestBody(
     reorderGroceryItemsRequestSchema,
     req.body,
   );
+  const listId = requestedList(req, bodyList);
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     const pendingItems = await tx
       .select({ id: groceryItems.id })
       .from(groceryItems)
       .where(and(
         eq(groceryItems.familyId, userFamily.familyId),
+        listFilter(listId),
         eq(groceryItems.completed, false),
         isNull(groceryItems.archivedAt),
       ));
@@ -53,7 +61,7 @@ export async function handleReorderGroceryItems(req: ApiRequest, res: ApiRespons
       }
     }
 
-    await batchUpdateGrocerySortOrder(tx, userFamily.familyId, orderedIds);
+    await batchUpdateGrocerySortOrder(tx, userFamily.familyId, orderedIds, listId);
 
     const items = await fetchGroceryItemsForFamily(tx, userFamily.familyId);
     return { items };
@@ -63,12 +71,14 @@ export async function handleReorderGroceryItems(req: ApiRequest, res: ApiRespons
 
 export async function handleDeleteAllGroceryItems(req: ApiRequest, res: ApiResponse, familyId: string) {
   const user = await authenticateUser(req);
+  const listId = bulkList(req);
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     const now = new Date();
 
     const deletedPending = await tx
       .delete(groceryItems)
       .where(and(
+        listFilter(listId),
         eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, false),
         isNull(groceryItems.archivedAt),
@@ -79,11 +89,14 @@ export async function handleDeleteAllGroceryItems(req: ApiRequest, res: ApiRespo
       .update(groceryItems)
       .set({ archivedAt: now })
       .where(and(
+        listFilter(listId),
         eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, true),
         isNull(groceryItems.archivedAt),
       ))
-      .returning({ id: groceryItems.id });
+      .returning({ id: groceryItems.id, priceCents: groceryItems.priceCents });
+
+    await updatePurchases(tx, familyId, archivedCompleted.filter(row => row.priceCents != null).map(row => row.id), 'archive');
 
     return {
       message: 'List cleared successfully',
@@ -96,6 +109,7 @@ export async function handleDeleteAllGroceryItems(req: ApiRequest, res: ApiRespo
 
 export async function handleMarkAllItemsCompleted(req: ApiRequest, res: ApiResponse, familyId: string) {
   const user = await authenticateUser(req);
+  const listId = bulkList(req);
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     // Mark all items as completed for this family
     const now = new Date();
@@ -103,12 +117,14 @@ export async function handleMarkAllItemsCompleted(req: ApiRequest, res: ApiRespo
       .update(groceryItems)
       .set({ completed: true, completedAt: now })
       .where(and(
+        listFilter(listId),
         eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, false),
         isNull(groceryItems.archivedAt),
       ))
       .returning();
 
+    await updatePurchases(tx, familyId, updatedItems.filter(row => row.priceCents != null).map(row => row.id), 'record');
     return {
       message: 'All items marked as completed',
       updatedCount: updatedItems.length,
@@ -120,6 +136,7 @@ export async function handleMarkAllItemsCompleted(req: ApiRequest, res: ApiRespo
 
 export async function handleMarkAllItemsPending(req: ApiRequest, res: ApiResponse, familyId: string) {
   const user = await authenticateUser(req);
+  const listId = bulkList(req);
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     const addedByName = resolveMemberDisplayName(userFamily, user);
 
@@ -135,12 +152,14 @@ export async function handleMarkAllItemsPending(req: ApiRequest, res: ApiRespons
         addedByName,
       })
       .where(and(
+        listFilter(listId),
         eq(groceryItems.familyId, userFamily.familyId),
         eq(groceryItems.completed, true),
         isNull(groceryItems.archivedAt),
       ))
       .returning();
 
+    await updatePurchases(tx, familyId, updatedItems.filter(row => row.priceCents != null).map(row => row.id), 'undo');
     return {
       message: 'All items marked as pending',
       updatedCount: updatedItems.length,
@@ -154,13 +173,15 @@ export async function handleMarkAllItemsPending(req: ApiRequest, res: ApiRespons
 export async function handleCleanupDuplicates(req: ApiRequest, res: ApiResponse) {
   if (isProduction()) throw new HttpError(404, 'API route not found');
   const user = await authenticateUser(req);
-  const { familyId } = parseRequestBody(cleanupDuplicatesRequestSchema, req.body);
+  const { familyId, listId: bodyList } = parseRequestBody(cleanupDuplicatesRequestSchema, req.body);
+  const listId = requestedList(req, bodyList);
 
   const result = await withGroceryWrite(user.id, familyId, async (tx, membership) => {
     if (membership.role !== 'admin') throw new HttpError(403, 'Only administrators can clean up duplicates');
     // Keep the oldest pending copy. Never touch history, completed items,
     // or similarly named items with different quantities, units or notes.
     const items = await tx.select().from(groceryItems).where(and(
+      listFilter(listId),
       eq(groceryItems.familyId, familyId),
       eq(groceryItems.completed, false),
       isNull(groceryItems.archivedAt),
@@ -168,18 +189,19 @@ export async function handleCleanupDuplicates(req: ApiRequest, res: ApiResponse)
     const seen = new Set<string>();
     const duplicateIds = [];
     for (const item of items) {
-      const key = JSON.stringify([item.name.toLowerCase(), item.quantity, item.unit, item.notes]);
+      const key = JSON.stringify([item.name.toLowerCase(), item.quantity, item.unit, item.notes, item.priceCents, item.barcode]);
       if (seen.has(key)) duplicateIds.push(item.id);
       else seen.add(key);
     }
     const deleted = duplicateIds.length ? await tx.delete(groceryItems).where(and(
+      listFilter(listId),
       eq(groceryItems.familyId, familyId),
       eq(groceryItems.completed, false),
       isNull(groceryItems.archivedAt),
       inArray(groceryItems.id, duplicateIds),
     )).returning({ id: groceryItems.id }) : [];
     const [remaining] = await tx.select({ count: count() }).from(groceryItems)
-      .where(eq(groceryItems.familyId, familyId));
+      .where(and(eq(groceryItems.familyId, familyId), listFilter(listId)));
     return {
       success: true,
       message: 'Cleanup complete',

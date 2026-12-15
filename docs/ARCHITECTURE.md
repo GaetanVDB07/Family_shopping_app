@@ -131,7 +131,7 @@ flowchart LR
 | **Client state** | TanStack Query | `client/src/lib/queryClient.ts` |
 | **Auth (client)** | Supabase JS SDK | `client/src/lib/supabase.ts` |
 | **Live updates** | Supabase Realtime (`postgres_changes`) | `client/src/hooks/use-websocket.ts` |
-| **API** | Single JavaScript handler | `api/index.ts` |
+| **API** | Shared TypeScript router and domain modules | `api/index.ts`, `server/api/` |
 | **Local server** | Express + Vite middleware | `server/index.ts` |
 | **Production host** | Vercel static build + serverless Node | `vercel.json` |
 | **ORM / validation** | Drizzle + Zod | `shared/schema.ts`, `api/index.ts` |
@@ -172,7 +172,7 @@ sequenceDiagram
 
 1. **Client** — `AuthProvider` in `client/src/hooks/use-auth.tsx` handles sign-up, sign-in, sign-out, and session state via the Supabase client.
 2. **API calls** — TanStack Query attaches the Supabase access token as `Authorization: Bearer …` on every request.
-3. **Server validation** — `authenticateUser()` in `api/index.ts` calls `supabase.auth.getUser(token)` using `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
+3. **Server validation** — `authenticateUser()` in `server/api/auth.ts` calls `supabase.auth.getUser(token)` using `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 4. **Account deletion** — optional `SUPABASE_SERVICE_ROLE_KEY` enables `auth.admin.deleteUser`.
 5. **User IDs** — stored as UUIDs referencing Supabase `auth.users` (`created_by`, `user_id`, `added_by` in `shared/schema.ts`).
 
@@ -224,7 +224,10 @@ Key config files:
 
 ## 6. Database model
 
-Schema is defined in `shared/schema.ts`. Changes are applied with `npm run db:push` (Drizzle Kit), not migration files.
+The public Drizzle model lives in `shared/schema.ts`. Run `npm run db:migrate`
+to apply the checked SQL files in `migrations/`. The server also uses the
+private schema for operational records, named lists, preferences, recurring
+groceries and purchase history. The original list has a null list ID.
 
 ```mermaid
 erDiagram
@@ -253,15 +256,18 @@ erDiagram
     boolean completed
     uuid added_by
     uuid family_id FK
+    text list_id FK
+    int price_cents
+    text barcode
     timestamp created_at
   }
 ```
 
 ### Runtime database connection
 
-- **Active path** — `pg.Client` + `drizzle-orm/node-postgres` in `api/index.ts`
-- **Schema push** — `drizzle.config.ts` reads `DATABASE_URL` and targets `./shared/schema.ts`
-- **Hosting** — PostgreSQL via Supabase (or Neon-compatible connection string)
+- **Active path** — `pg.Pool` and `drizzle-orm/node-postgres` in `server/api/database.ts`
+- **Migrations** — `scripts/migrate.mjs` uses an explicitly supplied `DATABASE_URL`
+- **Hosting** — PostgreSQL 15 or newer with Supabase Auth and Realtime
 
 ---
 
@@ -311,7 +317,8 @@ flowchart LR
   Keep --> ProdURL["PROD_BASE_URL"]
 ```
 
-`develop` is protected: direct pushes are blocked (including for admins), PRs must come from `feature/*`, `fix/*`, or `automation/sync-main-*` branches, and no manual approval is required to merge.
+Use feature or fix branches for changes to `develop`. The branch policy
+also recognizes automated main syncs and Dependabot-authored updates.
 
 ### Workflows
 
@@ -319,7 +326,7 @@ flowchart LR
 |----------|---------|--------------|
 | `ci.yml` | PRs to `develop`/`main`, push to `develop` | `npm run check` + `npm test` |
 | `version-bump.yml` | PRs to `develop`/`main` | Enforces version bump rules via `scripts/check-version-bump.mjs` |
-| `branch-policy.yml` | PRs to `develop` | Requires source branch `feature/*`, `fix/*`, or `automation/sync-main-*` |
+| `branch-policy.yml` | PRs to `develop` | Checks the source branch and the Dependabot exception |
 | `sync-main-to-develop.yml` | Push to `main` | Merges `main` back into `develop` (direct push or auto-PR) |
 | `keepalive.yml` | Daily cron | Pings production keepalive endpoint |
 
@@ -346,17 +353,22 @@ Routing is defined in `client/src/App.tsx` using Wouter.
 
 ## 10. API surface
 
-All endpoints live in `api/index.ts`. The Express adapter (`expressMiddleware`) and Vercel handler (`export default handler`) both delegate to the same route logic.
+The Express adapter and Vercel handler share the router in `api/index.ts`
+and the domain handlers under `server/api/`.
 
 Representative endpoints:
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/ping` | Health check |
-| GET | `/api/families` | List user's families |
+| GET | `/api/user/families` | List user's families |
+| GET | `/api/bootstrap` | Load memberships and the preferred family's groceries |
+| POST | `/api/client-errors` | Report a bounded, authenticated error category |
 | POST | `/api/families` | Create a family |
 | POST | `/api/families/join` | Join by 6-digit code |
-| GET | `/api/families/:id/grocery-items` | List items for a family |
+| GET | `/api/grocery-items/:familyId` | List active items across the family's lists |
+| GET | `/api/shopping/:familyId` | Read list names, preferences, recurring items and purchases |
+| POST | `/api/shopping/:familyId` | Create lists, update admin preferences or change weekly suggestions |
 | POST | `/api/grocery-items` | Add an item |
 | PATCH | `/api/grocery-items/:id` | Update an item |
 | DELETE | `/api/grocery-items/:id` | Delete an item |

@@ -691,9 +691,41 @@ describe('grocery item family scoping', () => {
     expect(fakeDb.execute).toHaveBeenCalledOnce();
     const statement = new PgDialect().sqlToQuery(fakeDb.execute.mock.calls[0][0]);
     expect(statement.sql).toContain('unnest');
+    expect(statement.sql).toContain('gi.list_id IS NULL');
     expect(statement.sql).toContain('IS DISTINCT FROM');
     expect(statement.params).toEqual([[3, 1], 'family-1']);
     expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
+  it('scopes both parts of clear and reorder to the same named list', async () => {
+    const listId = 'c0d47a4d-b029-40c5-aeea-92788be1fe03';
+    const reorder = await request('PATCH', '/api/grocery-items/reorder', {
+      familyId: 'family-1', orderedIds: [3, 1], listId,
+    });
+    expect(reorder.statusCode).toBe(200);
+    const statement = new PgDialect().sqlToQuery(fakeDb.execute.mock.calls[0][0]);
+    expect(statement.sql).toContain('gi.list_id =');
+    expect(statement.params).toEqual([[3, 1], 'family-1', listId]);
+    const cleared = await request('DELETE', '/api/grocery-items/delete-all/family-1?listId=' + listId);
+    expect(cleared.statusCode).toBe(200);
+    expect(fakeDb.updateWhereParams).toContain(listId);
+    expect(fakeDb.deleteWhereParams).toContain(listId);
+  });
+
+  it('rejects invalid and conflicting list selections before changing any rows', async () => {
+    const path = '/api/grocery-items/mark-all-completed/family-1?listId=';
+    expect((await request('PATCH', path + 'bad')).statusCode).toBe(400);
+    expect((await request('PATCH', path + 'c0d47a4d-b029-40c5-aeea-92788be1fe03', { listId: null })).statusCode).toBe(400);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
+  it('disallows creating grocery rows for a list outside the family', async () => {
+    fakeDb.execute.mockResolvedValueOnce({ rowCount: 0 });
+    const response = await request('POST', '/api/grocery-items', {
+      familyId: 'family-1', listId: 'c0d47a4d-b029-40c5-aeea-92788be1fe03', name: 'Kaas',
+    });
+    expect(response.statusCode).toBe(404);
+    expect(fakeDb.insert).not.toHaveBeenCalled();
   });
 
   it.each([

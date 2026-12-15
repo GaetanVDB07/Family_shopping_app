@@ -1,0 +1,124 @@
+import { eq, isNull, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { groceryItems } from '../../shared/schema.js';
+import type { ShoppingData } from '../../shared/shopping.js';
+import { listIdSchema, shoppingActionSchema } from '../../shared/api-validation.js';
+import { authenticateUser } from './auth.js';
+import { getDatabase, type Database, type Transaction } from './database.js';
+import { withGroceryWrite } from './grocery-lock.js';
+import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from './http.js';
+
+export function listFilter(listId: string | null | undefined) {
+  return listId ? eq(groceryItems.listId, listId) : isNull(groceryItems.listId);
+}
+
+export function requestedList(req: ApiRequest, bodyList?: string | null) {
+  const params = new URL(req.url, 'http://localhost').searchParams;
+  if (!params.has('listId')) return bodyList ?? null;
+  const id = parseRequestBody(listIdSchema, params.get('listId'));
+  if (bodyList !== undefined && bodyList !== id) throw new HttpError(400, 'Tegenstrijdige lijsten');
+  return id;
+}
+
+export async function assertShoppingList(tx: Database, familyId: string, listId?: string | null) {
+  if (!listId) return;
+  const result = await tx.execute(sql`
+    SELECT id FROM shopping_private.shopping_lists WHERE family_id = ${familyId} AND id = ${listId}
+  `);
+  if (!result.rowCount) throw new HttpError(404, 'Lijst niet gevonden');
+}
+
+// Use the same transaction as the grocery write, including bulk checkoffs.
+// A line represents the full item price, independent of free-form quantity.
+export async function updatePurchases(tx: Database, familyId: string, ids: number[], action: 'record' | 'undo' | 'archive') {
+  if (!ids.length) return;
+  const scope = sql`family_id = ${familyId} AND item_id = ANY(${sql.param(ids)}::integer[])`;
+  if (action === 'archive') {
+    await tx.execute(sql`UPDATE shopping_private.purchases SET item_id = NULL WHERE ${scope}`);
+  } else if (action === 'undo') {
+    await tx.execute(sql`DELETE FROM shopping_private.purchases WHERE ${scope}`);
+  } else {
+    await tx.execute(sql`
+      INSERT INTO shopping_private.purchases (family_id, item_id, list_id, name, price_cents, purchased_at)
+      SELECT family_id, id, list_id, name, price_cents, coalesce(completed_at AT TIME ZONE 'UTC', now())
+      FROM public.grocery_items
+      WHERE family_id = ${familyId} AND id = ANY(${sql.param(ids)}::integer[])
+        AND completed AND archived_at IS NULL AND price_cents IS NOT NULL
+      ON CONFLICT (family_id, item_id) DO UPDATE SET
+        name = excluded.name, price_cents = excluded.price_cents
+    `);
+  }
+}
+
+// Membership and private data are selected in the same statement so that a
+// removal between requests cannot expose a second, unguarded query.
+async function readShopping(db: Database, familyId: string, userId: string) {
+  const { rows } = await db.execute<ShoppingData & Record<string, unknown>>(sql`
+    SELECT coalesce(p.color, 'teal') AS color, coalesce(p.icon, 'home') AS icon, p.budget_cents AS "budgetCents",
+      coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
+        FROM shopping_private.shopping_lists WHERE family_id = m.family_id), '[]') AS lists,
+      coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'listId', list_id, 'quantity', quantity,
+        'unit', unit, 'priceCents', price_cents, 'lastAddedAt', last_added_at) ORDER BY last_added_at, name)
+        FROM shopping_private.recurring_items WHERE family_id = m.family_id), '[]') AS recurring,
+      coalesce((SELECT json_agg(json_build_object('name', name, 'listId', list_id, 'priceCents', price_cents,
+        'purchasedAt', purchased_at) ORDER BY purchased_at DESC)
+        FROM shopping_private.purchases WHERE family_id = m.family_id
+          AND purchased_at >= date_trunc('month', now()) - interval '12 months'), '[]') AS purchases
+    FROM public.family_members m
+    LEFT JOIN shopping_private.shopping_preferences p ON p.family_id = m.family_id
+    WHERE m.family_id = ${familyId} AND m.user_id = ${userId}
+  `);
+  if (!rows.length) throw new HttpError(403, 'Geen toegang tot deze familie');
+  return rows[0];
+}
+
+export async function handleShopping(req: ApiRequest, res: ApiResponse, id: string) {
+  const user = await authenticateUser(req);
+  const familyId = parseRequestBody(z.uuid(), id);
+  if (req.method === 'GET') return res.status(200).json(await readShopping(await getDatabase(), familyId, user.id));
+
+  const input = parseRequestBody(shoppingActionSchema, req.body);
+  const data = await withGroceryWrite(user.id, familyId, async (tx: Transaction, membership) => {
+    switch (input.action) {
+      case 'createList': {
+        const created = await tx.execute(sql`
+          INSERT INTO shopping_private.shopping_lists(family_id, name)
+          VALUES (${familyId}, ${input.name}) ON CONFLICT DO NOTHING
+        `);
+        if (!created.rowCount) throw new HttpError(409, 'Er bestaat al een lijst met deze naam');
+        break;
+      }
+      case 'preferences':
+        if (membership.role !== 'admin') throw new HttpError(403, 'Alleen beheerders kunnen gezinsvoorkeuren aanpassen');
+        await tx.execute(sql`
+          INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, budget_cents)
+          VALUES (${familyId}, ${input.color}, ${input.icon}, ${input.budgetCents})
+          ON CONFLICT (family_id) DO UPDATE SET
+            color = excluded.color, icon = excluded.icon, budget_cents = excluded.budget_cents
+        `);
+        break;
+      case 'subscribe': {
+        const result = await tx.execute(sql`
+          INSERT INTO shopping_private.recurring_items(family_id, list_id, name, quantity, unit, price_cents)
+          SELECT family_id, list_id, name, quantity, unit, price_cents FROM public.grocery_items
+          WHERE id = ${input.itemId} AND family_id = ${familyId}
+          ON CONFLICT (family_id, list_id, lower(name)) DO UPDATE SET
+            quantity = excluded.quantity, unit = excluded.unit, price_cents = excluded.price_cents, last_added_at = now()
+        `);
+        if (!result.rowCount) throw new HttpError(404, 'Artikel niet gevonden');
+        break;
+      }
+      case 'unsubscribe':
+      case 'added': {
+        const scope = sql`family_id = ${familyId} AND id = ${input.id}`;
+        const result = await tx.execute(input.action === 'unsubscribe'
+          ? sql`DELETE FROM shopping_private.recurring_items WHERE ${scope}`
+          : sql`UPDATE shopping_private.recurring_items SET last_added_at = now() WHERE ${scope}`);
+        if (!result.rowCount) throw new HttpError(404, 'Terugkerend artikel niet gevonden');
+        break;
+      }
+    }
+    return readShopping(tx, familyId, user.id);
+  });
+  return res.status(200).json(data);
+}

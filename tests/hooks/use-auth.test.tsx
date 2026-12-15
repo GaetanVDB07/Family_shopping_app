@@ -49,11 +49,15 @@ describe('AuthProvider', () => {
     expect(getActiveUserId()).toBe('user-1');
     localStorage.setItem('family-snapshot:v1:user-1', 'saved picker');
     localStorage.setItem('grocery-items-cache:v2:user-1:family', 'saved list');
+    localStorage.setItem('shopping-lists:user-1:family', 'saved store names');
+    localStorage.setItem('shopping-lists:user-2:family', 'other store names');
     enqueueGroceryMutation('family', { type: 'delete', payload: { id: 8 } }, 'user-1');
     act(() => changeSession('SIGNED_IN', { access_token: 'second', user: { id: 'user-2' } }));
     expect(getActiveUserId()).toBe('user-2');
     expect(localStorage.getItem('family-snapshot:v1:user-1')).toBeNull();
     expect(localStorage.getItem('grocery-items-cache:v2:user-1:family')).toBeNull();
+    expect(localStorage.getItem('shopping-lists:user-1:family')).toBeNull();
+    expect(localStorage.getItem('shopping-lists:user-2:family')).toBe('other store names');
     expect(getQueuedGroceryMutations('family', 'user-2')).toEqual([]);
     expect(getQueuedGroceryMutations('family', 'user-1')).toHaveLength(1);
     act(() => changeSession('SIGNED_OUT', null));

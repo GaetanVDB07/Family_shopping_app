@@ -18,6 +18,9 @@ export function applyQueuedGroceryMutations(
           ...currentItems,
           {
             id: mutation.payload.tempId,
+            listId: mutation.payload.listId,
+            priceCents: mutation.payload.priceCents,
+            barcode: mutation.payload.barcode,
             name: mutation.payload.name,
             quantity: mutation.payload.quantity ?? null,
             unit: mutation.payload.unit ?? null,

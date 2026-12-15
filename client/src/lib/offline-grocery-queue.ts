@@ -1,9 +1,9 @@
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 
-export type GroceryValues = Pick<GroceryItem, "name" | "quantity" | "unit" | "notes" | "completed">;
+export type GroceryValues = Pick<GroceryItem, "name" | "quantity" | "unit" | "notes" | "completed" | "priceCents" | "barcode" | "listId">;
 
-export function groceryValues({ name, quantity, unit, notes, completed }: GroceryValues): GroceryValues {
-  return { name, quantity, unit, notes, completed };
+export function groceryValues({ name, quantity, unit, notes, completed, priceCents, barcode, listId }: GroceryValues): GroceryValues {
+  return { name, quantity, unit, notes, completed, priceCents, barcode, listId };
 }
 
 export function changedValues(before: GroceryValues, after: Partial<GroceryValues>): Partial<GroceryValues> {
@@ -14,11 +14,11 @@ export function changedValues(before: GroceryValues, after: Partial<GroceryValue
 export function expectedValues(before: GroceryValues, updates?: Partial<GroceryValues>) {
   return {
     archivedAt: null,
-    ...Object.fromEntries(Object.entries(before).filter(([key]) => !updates || key in updates)),
+    ...Object.fromEntries(Object.entries(before).filter(([key]) => key !== "listId" && (!updates || key in updates))),
   };
 }
 
-type QueuedAdd = Pick<InsertGroceryItem, "name" | "quantity" | "unit" | "notes" | "addedBy"> & {
+type QueuedAdd = Pick<InsertGroceryItem, "name" | "quantity" | "unit" | "notes" | "addedBy" | "listId" | "priceCents" | "barcode"> & {
   tempId: number;
   completed: boolean;
   addedByName?: string | null;

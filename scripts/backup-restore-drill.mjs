@@ -122,6 +122,10 @@ async function restoreAndVerify(dumpPath) {
           where table_schema = 'public' and table_name = 'families' and column_name = 'code_expires_at'),
         'operational_tables', (select count(*) from information_schema.tables
           where table_schema = 'shopping_private' and table_name in ('create_receipts', 'account_deletions')),
+        'requires_shopping', exists (select 1 from information_schema.columns
+          where table_schema = 'public' and table_name = 'grocery_items' and column_name = 'list_id'),
+        'shopping_tables', (select count(*) from information_schema.tables where table_schema = 'shopping_private'
+          and table_name in ('shopping_lists', 'shopping_preferences', 'recurring_items', 'purchases')),
         'foreign_keys', (select count(*) from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace)
       );`,
     ], { capture: true });
@@ -130,6 +134,9 @@ async function restoreAndVerify(dumpPath) {
     if (report.foreign_keys < 2) throw new Error('Restore drill did not preserve expected foreign keys.');
     if (report.requires_receipts && report.operational_tables !== 2) {
       throw new Error('Restore drill did not preserve offline receipts and account deletion jobs.');
+    }
+    if (report.requires_shopping && report.shopping_tables !== 4) {
+      throw new Error('Restore drill did not preserve all four shopping tables.');
     }
     return report;
   } finally {
@@ -164,6 +171,8 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     '--table=shopping_private.create_receipts', '--table=shopping_private.account_deletions',
     '--table=shopping_private.join_attempts',
     '--table=shopping_private.schema_migrations',
+    '--table=shopping_private.shopping_lists', '--table=shopping_private.shopping_preferences',
+    '--table=shopping_private.recurring_items', '--table=shopping_private.purchases',
     '--file=/backup/application.dump',
   ], { capture: true });
   return dumpPath;

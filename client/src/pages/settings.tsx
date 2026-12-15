@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { clearFamilySnapshot } from "@/lib/family-snapshot";
+import { readLists } from "@/lib/shopping-lists";
 import { purgeAllOfflineData, purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
 import { toastApiError } from "@/lib/api-error";
 import { useAuth } from "@/hooks/use-auth";
@@ -69,6 +70,10 @@ export function SettingsPage() {
   const family = allFamilies.find((entry) => entry.familyId === familyId);
   const groceryQuery = useGroceryItems(family?.familyId);
   const groceryItems = groceryQuery.data;
+  const { selected, lists } = user && family
+    ? readLists(user.id, family.familyId)
+    : { selected: null, lists: [] };
+  const listName = lists.find(list => list.id === selected)?.name;
   const canShare = !!family && !isOfflineMembership && groceryQuery.hasData &&
     !groceryQuery.isError && !groceryQuery.isOfflineData && !groceryQuery.isFetching;
   const [preferences, setPreferences] = useState<CheckoffFeedbackPreferences>(
@@ -83,8 +88,11 @@ export function SettingsPage() {
     [allFamilies],
   );
   const exportText = useMemo(
-    () => formatGroceryListForExport(groceryItems, family?.familyName),
-    [family?.familyName, groceryItems],
+    () => formatGroceryListForExport(
+      groceryItems.filter(item => (item.listId ?? null) === selected),
+      listName ? `${family?.familyName} · ${listName}` : family?.familyName,
+    ),
+    [family?.familyName, groceryItems, listName, selected],
   );
 
   const leaveFamilyMutation = useMutation({
@@ -164,38 +172,34 @@ export function SettingsPage() {
   const backLocation = familyId ? `/grocery-list/${familyId}` : "/families";
 
   return (
-    <div className="mx-auto min-h-screen min-h-[100dvh] max-w-md bg-background shadow-lg">
-      <header
-        className="sticky top-0 z-50 flex items-center gap-3 bg-primary px-4 pb-4 text-white shadow-md"
-        style={{ paddingTop: "max(16px, env(safe-area-inset-top))" }}
-      >
+    <div className="page-panel">
+      <header className="page-top">
         <Button
           variant="ghost"
           size="icon"
-          className="shrink-0 text-white hover:bg-white/20"
+          className="shrink-0 rounded-full border bg-card"
           onClick={() => setLocation(backLocation)}
           aria-label="Terug naar boodschappenlijst"
         >
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold">Instellingen</h1>
-          <p className="truncate text-sm text-white">
+          <h1 className="text-xl font-bold tracking-tight">Instellingen</h1>
+          <p className="truncate text-sm text-muted-foreground">
             {family?.familyName || "Boodschappen"}
           </p>
         </div>
       </header>
 
-      <main className="space-y-4 p-4 pb-[max(24px,env(safe-area-inset-bottom))]">
+      <main className="page-body space-y-3 px-3 py-4 pb-[max(24px,env(safe-area-inset-bottom))] sm:px-4">
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <Sun className="h-5 w-5 text-primary" />
+          <CardHeader className="p-4 pb-3">
+            <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 text-base">
+              <Sun className="family-ink h-5 w-5" />
               Weergave
             </CardTitle>
-            <CardDescription>Kies hoe de app eruitziet.</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="p-4 pt-0">
             <div className="grid grid-cols-3 gap-2" role="group" aria-label="Kleurthema">
               {THEME_OPTIONS.map((option) => {
                 const Icon = option.icon;
@@ -205,7 +209,7 @@ export function SettingsPage() {
                     key={option.value}
                     type="button"
                     variant={selected ? "default" : "outline"}
-                    className="h-auto min-h-16 flex-col gap-1 px-2 py-2"
+                    className="h-auto min-h-16 min-w-0 flex-col gap-1 px-1 py-2"
                     onClick={() => setTheme(option.value)}
                     aria-pressed={selected}
                   >
@@ -219,14 +223,13 @@ export function SettingsPage() {
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <Vibrate className="h-5 w-5 text-primary" />
+          <CardHeader className="p-4 pb-3">
+            <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 text-base">
+              <Vibrate className="family-ink h-5 w-5" />
               Afvink-feedback
             </CardTitle>
-            <CardDescription>Bepaal wat je voelt en hoort bij het afvinken.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-1">
+          <CardContent className="p-4 pt-0 space-y-1">
             <div className="flex min-h-16 items-center justify-between gap-4 border-b py-3">
               <Label htmlFor="haptic-feedback" className="flex min-w-0 items-center gap-3">
                 <Vibrate className="h-5 w-5 shrink-0 text-muted-foreground" />
@@ -259,14 +262,16 @@ export function SettingsPage() {
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <MessageCircle className="h-5 w-5 text-primary" />
+          <CardHeader className="p-4 pb-3">
+            <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 text-base">
+              <MessageCircle className="family-ink h-5 w-5" />
               Lijst delen
             </CardTitle>
-            <CardDescription>Deel de openstaande boodschappen met iemand anders.</CardDescription>
+            <CardDescription className="[overflow-wrap:anywhere]">
+              Deel alleen de openstaande boodschappen van {listName || "de standaardlijst"}.
+            </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-2 min-[380px]:grid-cols-2">
+          <CardContent className="grid p-4 pt-0 gap-2 min-[380px]:grid-cols-2">
             {!canShare && (
               <p className="col-span-full text-sm text-muted-foreground" role="status">
                 {groceryQuery.isFetching ? "Lijst wordt geladen…" : "Delen kan zodra je lijst online is bijgewerkt."}
@@ -288,9 +293,9 @@ export function SettingsPage() {
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <Users className="h-5 w-5 text-primary" />
+          <CardHeader className="p-4 pb-3">
+            <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 text-base">
+              <Users className="family-ink h-5 w-5" />
               Familie
             </CardTitle>
             <CardDescription className="break-words">
@@ -299,7 +304,7 @@ export function SettingsPage() {
                 : `Je bent ${isAdmin ? "admin" : "lid"} van ${family?.familyName || "deze familie"}.`}
             </CardDescription>
           </CardHeader>
-          {!isOfflineMembership && <CardContent>
+          {!isOfflineMembership && <CardContent className="p-4 pt-0">
             {isAdmin && familyId ? (
               <Button className="w-full" onClick={() => setLocation(`/family-management/${familyId}`)}>
                 <Settings className="h-4 w-4" />
@@ -315,11 +320,11 @@ export function SettingsPage() {
         </Card>
 
         <Card className="border-destructive/20">
-          <CardHeader>
-            <CardTitle className="text-lg">Account</CardTitle>
+          <CardHeader className="p-4 pb-3">
+            <CardTitle role="heading" aria-level={2} className="text-base">Account</CardTitle>
             <CardDescription>Beheer je sessie en accountgegevens.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="p-4 pt-0 space-y-2">
             <Button variant="outline" className="w-full" onClick={() => void handleSignOut()}>
               <LogOut className="h-4 w-4" />
               Uitloggen

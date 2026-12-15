@@ -1,6 +1,7 @@
 import type { GroceryItem } from "@shared/schema";
 import { clearFamilySnapshot } from "./family-snapshot";
 import { purgeQueuedGroceryMutations } from "./offline-grocery-queue";
+import { listCacheKey } from "./shopping-lists";
 
 function cachePrefix(userId: string) {
   return `grocery-items-cache:v2:${encodeURIComponent(userId)}:`;
@@ -20,19 +21,25 @@ function removeSnapshot(key: string) {
 
 export function purgeGrocerySnapshots(userId: string) {
   const prefix = cachePrefix(userId);
+  const lists = listCacheKey(userId, "");
   try {
-    for (let i = localStorage.length - 1; i >= 0; i--) {
+    // Storage.key() order can change as soon as the number of keys changes.
+    // Collect first so removing a grocery snapshot never skips a list name.
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(prefix) || key?.startsWith("grocery-items-cache:v1:")) {
-        removeSnapshot(key);
+      if (key?.startsWith(prefix) || key?.startsWith("grocery-items-cache:v1:") || key?.startsWith(lists)) {
+        keys.push(key);
       }
     }
+    keys.forEach(removeSnapshot);
   } catch {
     // The browser may have disabled persistent storage.
   }
 }
 
 export function purgeOfflineGroceryFamily(familyId: string, userId: string) {
+  removeSnapshot(listCacheKey(userId, familyId));
   removeSnapshot(cacheKey(familyId, userId));
   purgeQueuedGroceryMutations(familyId, userId);
 }
@@ -77,6 +84,9 @@ function parseCachedItem(value: unknown): GroceryItem | null {
 
   return {
     id: item.id,
+    ...(typeof item.listId === "string" && { listId: item.listId }),
+    ...(item.priceCents === null || typeof item.priceCents === "number" ? { priceCents: item.priceCents } : {}),
+    ...(typeof item.barcode === "string" && { barcode: item.barcode }),
     name: item.name,
     quantity: typeof item.quantity === "string" ? item.quantity : null,
     unit: typeof item.unit === "string" ? item.unit : null,

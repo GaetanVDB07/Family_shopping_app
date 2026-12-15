@@ -5,7 +5,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { ShoppingCart, Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
+import { WelcomeMark } from '@/components/welcome-mark';
 import { maxLengthInputProps } from '@/lib/api-error';
 import { useToast } from '@/hooks/use-toast';
 
@@ -21,18 +22,14 @@ function AuthShell({
   children: ReactNode;
 }) {
   return (
-    <main className="min-h-screen bg-background flex items-center justify-center p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <div className="flex justify-center mb-4">
-            <div className="bg-primary text-white p-3 rounded-full">
-              <ShoppingCart className="w-8 h-8" />
-            </div>
-          </div>
-          <h1 className="text-2xl font-semibold leading-tight tracking-tight">{title}</h1>
-          <CardDescription>{description}</CardDescription>
+    <main className="entry-screen">
+      <Card className="entry-panel">
+        <CardHeader className="px-5 pb-5 pt-4 sm:px-7">
+          <WelcomeMark />
+          <h1 className="text-2xl font-bold leading-tight tracking-tight">{title}</h1>
+          <CardDescription className="leading-relaxed">{description}</CardDescription>
         </CardHeader>
-        <CardContent>{children}</CardContent>
+        <CardContent className="px-5 pb-4 sm:px-7">{children}</CardContent>
       </Card>
     </main>
   );
@@ -62,6 +59,7 @@ function PasswordField({
         <Input
           id={id}
           className="pr-12"
+          autoComplete={id === 'password' && !hint ? 'current-password' : 'new-password'}
           type={showPassword ? 'text' : 'password'}
           placeholder="••••••••"
           value={value}
@@ -142,8 +140,8 @@ export default function AuthPage() {
   };
 
   const descriptions: Record<AuthMode, string> = {
-    login: 'Log in op je account',
-    signup: 'Maak een nieuw account aan',
+    login: 'Log in om samen boodschappen toe te voegen en af te vinken.',
+    signup: 'Maak een account aan om je eigen lijst te starten of die van je familie te openen.',
     forgot: 'We sturen je een link om je wachtwoord te resetten',
   };
 
@@ -155,6 +153,7 @@ export default function AuthPage() {
             <Label htmlFor="name">Naam</Label>
             <Input
               id="name"
+              autoComplete="given-name"
               type="text"
               placeholder="Je voornaam"
               value={name}
@@ -169,6 +168,9 @@ export default function AuthPage() {
           <Label htmlFor="email">Email</Label>
           <Input
             id="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            spellCheck={false}
             type="email"
             placeholder="je@email.com"
             value={email}
@@ -194,7 +196,7 @@ export default function AuthPage() {
             <Button
               type="button"
               variant="link"
-              className="h-auto p-0 text-sm"
+              className="family-ink min-h-11 p-0 text-sm"
               onClick={() => switchMode('forgot')}
             >
               Wachtwoord vergeten?
@@ -214,7 +216,7 @@ export default function AuthPage() {
           </Alert>
         )}
 
-        <Button type="submit" className="w-full" disabled={loading}>
+        <Button type="submit" className="h-12 w-full text-base font-semibold" disabled={loading}>
           {loading
             ? 'Bezig...'
             : mode === 'login'
@@ -225,7 +227,7 @@ export default function AuthPage() {
         </Button>
       </form>
 
-      <div className="mt-6 text-center space-y-2">
+      <div className="mt-4 border-t pt-2 text-center">
         {mode === 'forgot' ? (
           <Button variant="link" onClick={() => switchMode('login')} className="text-sm">
             Terug naar inloggen
@@ -234,7 +236,7 @@ export default function AuthPage() {
           <Button
             variant="link"
             onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
-            className="h-auto min-h-11 max-w-full whitespace-normal text-sm"
+            className="family-ink h-auto min-h-11 max-w-full whitespace-normal px-0 text-sm"
           >
             {mode === 'login'
               ? 'Nog geen account? Maak er een aan'

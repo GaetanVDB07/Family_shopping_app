@@ -1,0 +1,95 @@
+import type { GroceryItem } from "@shared/schema";
+import type { ShoppingData } from "@shared/shopping";
+
+type Purchases = ShoppingData["purchases"];
+
+export function itemKey(name: string) {
+  return name.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-BE");
+}
+
+const departments: [string, RegExp][] = [
+  ["Huishouden", /\b(?:wasmiddel|waspoeder|afwas\w*|vaatwas\w*|schoonmaak\w*|vuilniszak\w*|wc[- ]?papier|toiletpapier|keukenrol\w*|batterij\w*|vuilzak\w*|poets\w*)\b/],
+  ["Verzorging", /\b(?:shampoo|zeep|douchegel|tandpasta|deo(?:dorant)?|luiers?|maandverband|tandenborstel\w*)\b/],
+  ["Diepvries", /\b(?:diepvries\w*|ijs(?:jes?|creme)?|roomijs|pizza\w*|friet(?:jes|en)?)\b/],
+  ["Dranken", /\b(?:\w*sap|water|spuitwater|mineraalwater|cola|limonade|frisdrank\w*|bier\w*|wijn|koffie\w*|thee|ijsthee)\b/],
+  ["Voorraadkast", /\b(?:pasta|spaghetti|penne|macaroni|rijst|pindakaas|tomaten(?:puree|saus)|bouillon|soep|noedels?|noodles?|zout|peper|suiker|azijn|bloem|meel|olie|olijfolie|mayonaise|mayo|ketchup|mosterd|jam|confituur|muesli|havermout|ontbijtgranen|granola|wraps?)\b/],
+  ["Snoep en snacks", /\b(?:chips|chocolade\w*|koek\w*|snoep\w*|noten|pinda.s|popcorn|crackers?)\b/],
+  ["Brood en gebak", /\b(?:\w*brood(?:jes?|en)?|pistolets?|croissants?|stokbroden|sandwich\w*|baguette|bagels?|taart\w*|toast)\b/],
+  ["Zuivel en eieren", /\b(?:\w*melk|\w*kaas|eieren|ei|boter|margarine|yogh?urt|plattekaas|kwark|skyr|vla|room|slagroom|kookroom|feta|mozzarella|brie)\b/],
+  ["Vlees, vis en vega", /\b(?:kip\w*|gehakt|rund\w*|varkens\w*|biefstuk|steak|vlees\w*|worst\w*|ham|spek\w*|salami|vis\w*|zalm|tonijn|garnalen|scampi\w*|tofu|tempeh|vega\w*|burgers?)\b/],
+  ["Groente en fruit", /\b(?:aardappel\w*|patat\w*|wortel\w*|tomaat\w*|\w*tomaten|komkommer\w*|sla|veldsla|ijsbergsla|spinazie|broccoli|bloemkool|courgette\w*|paprika\w*|avocado\w*|ui|uien|ajuin\w*|prei|knoflook|look|champignon\w*|bonen|boontjes|witloof|witlof|selder\w*|pompoen\w*|groente\w*|fruit|appel\w*|peer|peren|banaan|bananen|kiwi\w*|aardbei\w*|bessen|blauwe bessen|frambo\w*|citroen\w*|druif|druiven|mandarijn\w*|sinaasappel\w*|mango\w*|ananas|meloen)\b/],
+];
+
+export function categoryFor(name: string) {
+  const clean = itemKey(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return departments.find(([, match]) => match.test(clean))?.[0] ?? "Overig";
+}
+
+function localDay(value: Date) {
+  return Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()) / 86_400_000;
+}
+
+export function isDue(lastAddedAt: string | null, now = new Date()) {
+  return !lastAddedAt || localDay(now) - localDay(new Date(lastAddedAt)) >= 7;
+}
+
+export function suggestions(items: GroceryItem[], history: GroceryItem[], purchases: Purchases, listId: string | null) {
+  const pending = new Set(items.filter(item => !item.completed).map(item => itemKey(item.name)));
+  const byName = new Map<string, { item: GroceryItem; frequency: number; time: number }>();
+  const purchaseCounts = new Map<string, number>();
+  for (const purchase of purchases) {
+    if (purchase.listId !== listId) continue;
+    const key = itemKey(purchase.name);
+    purchaseCounts.set(key, (purchaseCounts.get(key) ?? 0) + 1);
+  }
+  for (const item of history) {
+    if ((item.listId ?? null) !== listId) continue;
+    const key = itemKey(item.name);
+    if (pending.has(key)) continue;
+    const time = new Date(item.completedAt ?? item.archivedAt ?? item.addedAt).getTime();
+    const previous = byName.get(key);
+    byName.set(key, {
+      item: previous && previous.time > time ? previous.item : item,
+      frequency: (previous?.frequency ?? 0) + 1,
+      time: Math.max(previous?.time ?? 0, time),
+    });
+  }
+  // An item can appear in both datasets. Use the higher count rather than
+  // counting the same purchase twice.
+  for (const [key, entry] of byName) {
+    entry.frequency = Math.max(entry.frequency, purchaseCounts.get(key) ?? 0);
+  }
+  return Array.from(byName.values()).sort((a, b) => b.frequency - a.frequency || b.time - a.time);
+}
+
+export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = new Date()) {
+  const months = [-2, -1, 0].map(offset => ({
+    date: new Date(now.getFullYear(), now.getMonth() + offset, 1),
+    cents: 0,
+  }));
+  const prices = new Map<string, { cents: number; at: number }>();
+  for (const purchase of purchases) {
+    const date = new Date(purchase.purchasedAt);
+    const month = months.find(m => m.date.getMonth() === date.getMonth() && m.date.getFullYear() === date.getFullYear());
+    if (month) month.cents += purchase.priceCents;
+    const key = itemKey(purchase.name);
+    if ((prices.get(key)?.at ?? 0) < date.getTime()) {
+      prices.set(key, { cents: purchase.priceCents, at: date.getTime() });
+    }
+  }
+  let total = 0;
+  let estimated = 0;
+  let unknown = 0;
+  let remaining = 0;
+  for (const item of items) {
+    const cents = item.priceCents ?? prices.get(itemKey(item.name))?.cents;
+    if (cents == null) {
+      unknown++;
+      continue;
+    }
+    if (item.priceCents == null) estimated++;
+    total += cents;
+    if (!item.completed) remaining += cents;
+  }
+  return { total, remaining, estimated, unknown, months };
+}

@@ -6,7 +6,8 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Users, Plus, Key, LogOut } from 'lucide-react';
+import { Plus, Key, LogOut } from 'lucide-react';
+import { WelcomeMark } from '@/components/welcome-mark';
 import { useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import { normalizeJoinCodeInput } from '@/lib/family-code';
@@ -70,7 +71,7 @@ export default function FamilySetup() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${session?.access_token}`,
         },
-        body: JSON.stringify({ name: familyName }),
+        body: JSON.stringify({ name: familyName.trim() }),
       });
 
       if (!response.ok) {
@@ -130,42 +131,31 @@ export default function FamilySetup() {
   };
 
   return (
-    <div className="min-h-screen min-h-[100dvh] bg-background flex items-start justify-center p-3 py-4 sm:items-center sm:p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="p-4 text-center sm:p-6">
-          <div className="flex justify-center mb-4">
-            <div className="bg-primary text-white p-3 rounded-full">
-              <Users className="w-8 h-8" />
-            </div>
-          </div>
-          <h1 className="text-2xl font-semibold leading-none tracking-tight">Familie Setup</h1>
-          <CardDescription>
-            Maak een nieuwe familie aan of sluit je aan bij een bestaande familie
+    <main className="entry-screen">
+      <Card className="entry-panel">
+        <CardHeader className="p-4 sm:px-7">
+          <WelcomeMark />
+          <h1 className="text-2xl font-bold leading-tight tracking-tight">Familie Setup</h1>
+          <CardDescription className="leading-relaxed">
+            {activeTab === "join"
+              ? "Met je uitnodigingscode krijg je toegang tot de lijsten van je familie."
+              : "Begin met je eigen lijst. Je kunt later familieleden uitnodigen met je familiecode."}
           </CardDescription>
-          <div className="flex flex-col gap-2 mt-4 pt-4 border-t min-[380px]:flex-row min-[380px]:items-center min-[380px]:justify-between">
-            <span className="min-w-0 break-words text-sm text-muted-foreground">
-              Ingelogd als: {getUserDisplayName(user)}
-            </span>
-            <Button variant="ghost" className="min-h-11 self-center min-[380px]:self-auto" onClick={handleSignOut}>
-              <LogOut className="w-4 h-4 mr-2" />
-              Uitloggen
-            </Button>
-          </div>
         </CardHeader>
-        <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+        <CardContent className="p-4 pt-0 sm:px-7">
+          <Tabs value={activeTab} onValueChange={tab => { setError(""); setActiveTab(tab); }} className="w-full">
             <TabsList className="grid h-auto min-h-11 w-full grid-cols-2">
-              <TabsTrigger value="create" className="min-w-0 px-2 text-xs min-[380px]:text-sm">
-                <Plus className="w-4 h-4 mr-1 min-[380px]:mr-2" />
+              <TabsTrigger value="create" disabled={loading || !!success} className="min-h-11 min-w-0 px-1 text-xs min-[380px]:text-sm">
+                <Plus className="mr-1 hidden h-4 w-4 min-[350px]:block" />
                 Nieuwe Familie
               </TabsTrigger>
-              <TabsTrigger value="join" className="min-w-0 px-2 text-xs min-[380px]:text-sm">
-                <Key className="w-4 h-4 mr-1 min-[380px]:mr-2" />
+              <TabsTrigger value="join" disabled={loading || !!success} className="min-h-11 min-w-0 px-1 text-xs min-[380px]:text-sm">
+                <Key className="mr-1 hidden h-4 w-4 min-[350px]:block" />
                 Familie Joinen
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="create" className="space-y-4">
+            <TabsContent value="create" className="mt-5">
               <form onSubmit={handleCreateFamily} className="space-y-4">
                 <div className="space-y-2">
                   <Label htmlFor="familyName">Familie Naam</Label>
@@ -179,17 +169,17 @@ export default function FamilySetup() {
                     {...maxLengthInputProps(100, toast)}
                   />
                   <p className="text-sm text-muted-foreground">
-                    Deze naam zien andere familieleden
+                    Iedereen in je familie ziet deze naam.
                   </p>
                 </div>
 
-                <Button type="submit" className="w-full" disabled={loading}>
+                <Button type="submit" className="h-12 w-full font-semibold" disabled={loading || !familyName.trim() || !!success}>
                   {loading ? 'Bezig...' : 'Familie Aanmaken'}
                 </Button>
               </form>
             </TabsContent>
 
-            <TabsContent value="join" className="space-y-4">
+            <TabsContent value="join" className="mt-5">
               <form onSubmit={handleJoinFamily} className="space-y-4">
                 <div className="space-y-2">
                   <Label htmlFor="familyCode">Familie Code</Label>
@@ -197,6 +187,7 @@ export default function FamilySetup() {
                     id="familyCode"
                     type="text"
                     inputMode="numeric"
+                    className="text-center font-mono text-lg tracking-[0.3em]"
                     pattern="[0-9]{6}"
                     placeholder="123456"
                     value={familyCode}
@@ -205,11 +196,11 @@ export default function FamilySetup() {
                     required
                   />
                   <p className="text-sm text-muted-foreground">
-                    Vraag de 6-cijferige code aan een familielid
+                    Vraag de beheerder om de code van zes cijfers.
                   </p>
                 </div>
 
-                <Button type="submit" className="w-full" disabled={loading}>
+                <Button type="submit" className="h-12 w-full font-semibold" disabled={loading || familyCode.length !== 6 || !!success}>
                   {loading ? 'Bezig...' : 'Bij Familie Voegen'}
                 </Button>
               </form>
@@ -229,8 +220,17 @@ export default function FamilySetup() {
               </AlertDescription>
             </Alert>
           )}
+          <div className="mt-5 flex items-center justify-between gap-2 border-t pt-2">
+            <span className="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              Ingelogd als: {getUserDisplayName(user)}
+            </span>
+            <Button variant="ghost" className="shrink-0 px-2" onClick={handleSignOut}>
+              <LogOut className="h-4 w-4" />
+              Uitloggen
+            </Button>
+          </div>
         </CardContent>
       </Card>
-    </div>
+    </main>
   );
 }

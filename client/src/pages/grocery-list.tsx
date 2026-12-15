@@ -13,6 +13,12 @@ import { useFamilyMemberNames } from "@/hooks/use-family-member-names";
 import { applyMemberNamesToGroceryItems } from "@/lib/family-member-names";
 import { GroceryItemComponent, GroceryItemDeleteSource, GroceryItemEditValues } from "@/components/grocery-item";
 import { AddItemForm, ADD_ITEM_INPUT_ID } from "@/components/add-item-form";
+import { ListPicker, familyIcons } from "@/components/list-picker";
+import { ShoppingModeControls, useShoppingMode } from "@/components/shopping-mode";
+import { useShopping } from "@/hooks/use-shopping";
+import { usePresence } from "@/hooks/use-presence";
+import { categoryFor } from "@/lib/shopping-insights";
+const ShoppingTools = lazy(() => import("@/components/shopping-tools"));
 const SortableGroceryList = lazy(() =>
   import("@/components/sortable-grocery-list").then((module) => ({
     default: module.SortableGroceryList,
@@ -93,20 +99,29 @@ export default function GroceryList() {
   const {
     data: sourceItems, isLoading, refetch, isOfflineData, isError, isAccessDenied, hasData,
   } = useGroceryItems(familyId);
-  const readFailed = isAccessDenied || isError || (hasData === false && !isLoading);
+  const groceryError = isAccessDenied || isError || (hasData === false && !isLoading);
+  const online = isOnline && !isOfflineData && !groceryError;
+  const mode = useShoppingMode();
+  const lists = useShopping(user?.id ?? "", familyId ?? "", online);
+  const readFailed = groceryError || lists.revoked;
+  const { shopping, listId } = lists;
+  const listQuery = listId ? "?listId=" + encodeURIComponent(listId) : "";
+  const FamilyIcon = familyIcons[shopping.icon] ?? ShoppingCart;
+  const others = usePresence(online && !lists.revoked ? familyId : undefined, listId);
+  const [toolsUsed, setToolsUsed] = useState(false);
   const { memberNames } = useFamilyMemberNames(isOnline && !readFailed ? familyId : null);
   const { data: historyItems = [] } = useGroceryHistory(familyId, {
-    enabled: historySuggestionsActive && isOnline && !isOfflineData && !readFailed,
+    enabled: (toolsUsed || historySuggestionsActive) && online,
   });
   const items = useMemo(() => {
     const seen = new Set(pendingDeletes.map((entry) => entry.id));
     const visible = sourceItems.filter((item) => {
-      if (item.familyId !== familyId || item.archivedAt || seen.has(item.id)) return false;
+      if (item.familyId !== familyId || (item.listId ?? null) !== listId || item.archivedAt || seen.has(item.id)) return false;
       seen.add(item.id);
       return true;
     });
     return sortGroceryItems(applyMemberNamesToGroceryItems(visible, memberNames));
-  }, [sourceItems, familyId, pendingDeletes, memberNames]);
+  }, [sourceItems, familyId, listId, pendingDeletes, memberNames]);
 
   const itemsRef = useRef(items);
   const historyItemsRef = useRef(historyItems);
@@ -196,6 +211,13 @@ export default function GroceryList() {
       });
     });
     void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
+    // Unpriced edits do not change the spending ledger. A price removal
+    // still needs to refresh it, even when the new price is null.
+    const priced = new Set(cached?.filter(row => row.priceCents != null).map(row => row.id));
+    if (changes.some(change => typeof change === "number" ? priced.has(change)
+      : change.priceCents != null || priced.has(change.id))) {
+      void queryClient.invalidateQueries({ queryKey: ["/api/shopping", familyId] });
+    }
   };
 
   const bufferChange = (change: GroceryChange) => {
@@ -205,7 +227,7 @@ export default function GroceryList() {
   };
   const confirmItem = (item: GroceryItem) => saveConfirmed([item]);
   useWebSocket({
-    familyId: isAccessDenied || isOfflineMembership ? null : familyId,
+    familyId: isAccessDenied || lists.revoked || isOfflineMembership ? null : familyId,
     onResync: resume,
     onItemAdded: bufferChange,
     onItemUpdated: bufferChange,
@@ -318,14 +340,16 @@ export default function GroceryList() {
   // Delete all items mutation
   const deleteAllItemsMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("DELETE", `/api/grocery-items/delete-all/${familyId}`);
+      const response = await apiRequest("DELETE", `/api/grocery-items/delete-all/${familyId}${listQuery}`);
       return response.json();
     },
-    onMutate: () => optimisticallyUpdate(() => []),
+    onMutate: () => optimisticallyUpdate(rows => rows.filter(row => (row.listId ?? null) !== listId)),
     onSuccess: (response) => {
       setShowDeleteAllDialog(false);
       if (familyId && user && getActiveUserId() === user.id) {
-        setCachedGroceryItems(familyId, [], user.id);
+        const cached = getCachedGroceryItems(familyId, user.id) ?? [];
+        setCachedGroceryItems(familyId, cached.filter(row => (row.listId ?? null) !== listId), user.id);
+        void refetch();
       }
       void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
       const archivedCount = response.archivedCount ?? 0;
@@ -348,10 +372,10 @@ export default function GroceryList() {
   // Mark all items as completed mutation
   const markAllCompletedMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("PATCH", `/api/grocery-items/mark-all-completed/${familyId}`);
+      const response = await apiRequest("PATCH", `/api/grocery-items/mark-all-completed/${familyId}${listQuery}`);
       return response.json();
     },
-    onMutate: () => optimisticallyUpdate(rows => rows.map(row => ({ ...row, completed: true }))),
+    onMutate: () => optimisticallyUpdate(rows => rows.map(row => (row.listId ?? null) === listId ? { ...row, completed: true } : row)),
     onSuccess: (response) => saveConfirmed(response.items),
     onError: (err, _variables, rollback) => {
       rollback?.();
@@ -362,10 +386,10 @@ export default function GroceryList() {
   // Mark all items as pending mutation
   const markAllPendingMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("PATCH", `/api/grocery-items/mark-all-pending/${familyId}`);
+      const response = await apiRequest("PATCH", `/api/grocery-items/mark-all-pending/${familyId}${listQuery}`);
       return response.json();
     },
-    onMutate: () => optimisticallyUpdate(rows => rows.map(row => ({ ...row, completed: false }))),
+    onMutate: () => optimisticallyUpdate(rows => rows.map(row => (row.listId ?? null) === listId ? { ...row, completed: false } : row)),
     onSuccess: (response) => saveConfirmed(response.items),
     onError: (err, _variables, rollback) => {
       rollback?.();
@@ -376,7 +400,7 @@ export default function GroceryList() {
   // Reorder items mutation
   const reorderItemsMutation = useMutation({
     mutationFn: async (orderedIds: number[]) => {
-      const response = await apiRequest("PATCH", "/api/grocery-items/reorder", { familyId, orderedIds });
+      const response = await apiRequest("PATCH", "/api/grocery-items/reorder", { familyId, orderedIds, ...(listId && { listId }) });
       return response.json() as Promise<{ items: GroceryItem[] }>;
     },
     onMutate: (orderedIds) => optimisticallyUpdate(rows => {
@@ -424,10 +448,10 @@ export default function GroceryList() {
   const handleAddItem = useCallback(async (
     name: string,
     addedBy: string,
-    options?: { notes?: string; quantity?: string; unit?: string },
+    options?: { notes?: string; quantity?: string; unit?: string; priceCents?: number | null; barcode?: string | null },
   ) => {
     try {
-      if (queueAddItem(name, options)) return;
+      if (queueAddItem(name, listId ? { ...options, listId } : options)) return;
     } catch {
       // The form shows the message and retains the user's draft.
       throw new Error(offlineWriteError);
@@ -435,13 +459,16 @@ export default function GroceryList() {
 
     await addItemMutation.mutateAsync({ 
       name, 
+      ...(listId && { listId }),
+      ...(options?.priceCents != null && { priceCents: options.priceCents }),
+      ...(options?.barcode && { barcode: options.barcode }),
       quantity: options?.quantity ?? null,
       unit: options?.unit ?? null,
       notes: options?.notes ?? null,
       completed: false,
       addedBy: user?.id || "" // Use current user's ID
     });
-  }, [addItemMutation, queueAddItem, user?.id]);
+  }, [addItemMutation, queueAddItem, user?.id, listId]);
 
   const handleReactivateItem = useCallback(async (id: number) => {
     const activeItem = itemsRef.current.find((entry) => entry.id === id);
@@ -451,15 +478,17 @@ export default function GroceryList() {
       return;
     }
 
-    try {
-      if (activeItem && queueToggleItem(activeItem)) return;
-    } catch (error) {
-      notifyOfflineWriteError();
-      throw error;
+    if (activeItem) {
+      if (!activeItem.completed) return;
+      // Selecting a previous purchase creates a fresh line. Unchecking the
+      // original instead would also remove its entry from monthly spending.
+      return handleAddItem(activeItem.name, "Familie", {
+        quantity: activeItem.quantity ?? undefined, unit: activeItem.unit ?? undefined,
+        notes: activeItem.notes ?? undefined, priceCents: activeItem.priceCents, barcode: activeItem.barcode,
+      });
     }
-
-    await reactivate({ id, completed: false, fromHistory: !activeItem });
-  }, [queueToggleItem, reactivate, notifyOfflineWriteError, isBlocked]);
+    if ((historyItem?.listId ?? null) === listId) await reactivate({ id, completed: false, fromHistory: true });
+  }, [handleAddItem, listId, reactivate, isBlocked]);
 
   const handleToggleItem = useCallback((id: number) => {
     const item = itemsRef.current.find((entry) => entry.id === id);
@@ -587,7 +616,16 @@ export default function GroceryList() {
   }, [isOfflineData, isOnline, reorderItemsMutation]);
 
   const canBulkEdit = isOnline && !isOfflineData && !pendingDeletes.length && !queuedMutationCount && !conflicts.length;
-  const canReorderItems = canBulkEdit && !searchQuery;
+  const canReorderItems = canBulkEdit && !searchQuery && !mode.shoppingMode;
+  const departments = useMemo(() => {
+    const groups = new Map<string, GroceryItem[]>();
+    if (mode.shoppingMode) for (const item of filteredItems.pending) {
+      const label = categoryFor(item.name);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label)!.push(item);
+    }
+    return Array.from(groups);
+  }, [filteredItems.pending, mode.shoppingMode]);
 
   useEffect(() => {
     if (!canReorderItems) {
@@ -644,14 +682,14 @@ export default function GroceryList() {
       <main className="mx-auto max-w-md space-y-4 p-6 text-center">
         <h1 className="text-xl font-semibold">{currentFamily?.familyName}</h1>
         <p role="alert">
-          {isAccessDenied
+          {isAccessDenied || lists.revoked
             ? "Je hebt geen toegang meer tot deze lijst."
             : !isOnline
               ? "Je bent offline. Er is nog geen opgeslagen lijst voor deze familie."
               : "De boodschappenlijst kon niet worden geladen."}
         </p>
         <div className="flex flex-wrap justify-center gap-2">
-          {!isAccessDenied && (
+          {!isAccessDenied && !lists.revoked && (
             <Button className="min-h-11" onClick={() => void (isOnline ? resume() : refetchFamilies())}>Opnieuw proberen</Button>
           )}
           <Button className="min-h-11" variant="outline" onClick={() => setLocation("/families")}>
@@ -663,7 +701,7 @@ export default function GroceryList() {
   }
 
   return (
-    <div className="max-w-md mx-auto bg-background min-h-screen min-h-[100dvh] shadow-lg relative">
+    <div data-family-color={shopping.color} className="max-w-md mx-auto bg-background min-h-screen min-h-[100dvh] shadow-lg relative">
       {/* Pull to refresh indicator */}
       {shouldShowIndicator && (
         <div 
@@ -686,7 +724,7 @@ export default function GroceryList() {
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-            <ShoppingCart className="h-6 w-6 shrink-0" />
+            <FamilyIcon aria-hidden className="h-6 w-6 shrink-0" />
             <div className="min-w-0">
               <h1 className="line-clamp-2 break-words text-lg font-semibold leading-tight sm:text-xl">
                 {currentFamily?.familyName || 'Familie Boodschappenlijst'}
@@ -759,6 +797,34 @@ export default function GroceryList() {
         )}
       </header>
 
+      <section aria-label="Lijst en winkelmodus" className="space-y-1 px-3 py-2 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          {!mode.shoppingMode && <div className="min-w-0 flex-1">
+            <ListPicker shopping={shopping} listId={listId} admin={currentFamily?.role === "admin"}
+              online={online && !lists.error} act={lists.act} select={id => {
+                finishDeletes();
+                setSearchQuery(""); setIsReorderMode(false);
+                lists.select(id);
+              }} />
+          </div>}
+          <ShoppingModeControls {...mode} />
+        </div>
+        {others > 0 && <p role="status" className="px-2 text-xs font-medium text-muted-foreground">
+          {others === 1 ? "1 ander gezinslid winkelt mee" : others + " andere gezinsleden winkelen mee"}
+        </p>}
+        {lists.error && online && <button className="min-h-11 text-sm underline" onClick={() => void lists.retry()}>
+          Lijsten opnieuw laden
+        </button>}
+        {!mode.shoppingMode && <div onClickCapture={() => setToolsUsed(true)}>
+          <Suspense fallback={<Skeleton className="h-12 w-full rounded-xl" />}>
+            <ShoppingTools key={listId ?? "default"} items={items} history={historyItems} listId={listId} shopping={shopping}
+              onAdd={input => handleAddItem(input.name, "Familie", {
+                quantity: input.quantity ?? undefined, unit: input.unit ?? undefined, notes: input.notes ?? undefined,
+                priceCents: input.priceCents, barcode: input.barcode,
+              })} onAction={lists.act} online={online && !lists.error} />
+          </Suspense>
+        </div>}
+      </section>
       {legacyQueueNotice && (
         <p role="status" className="border-b bg-muted px-4 py-3 text-sm sm:px-6">{legacyQueueNotice}</p>
       )}
@@ -822,7 +888,7 @@ export default function GroceryList() {
               />
             </div>
           </div>
-          <DropdownMenu>
+          {!mode.shoppingMode && <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="min-h-11 rounded-lg px-3">
                 <MoreVertical className="w-4 h-4 mr-2" />
@@ -854,17 +920,21 @@ export default function GroceryList() {
                 Wis alles
               </DropdownMenuItem>
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu>}
         </div>
       )}
 
-      <main>
+      <main className={mode.shoppingMode ? "pb-8" : undefined}>
         {items.length === 0 && pendingDeletes.length ? null : items.length === 0 ? (
           <div className="p-8 text-center text-muted-foreground sm:p-12">
             <ShoppingCart className="w-20 h-20 mx-auto mb-6 text-muted-foreground/60" />
-            <h3 className="text-xl font-medium mb-3">Geen boodschappen</h3>
-            <p className="text-base mb-6">Voeg je eerste item toe om te beginnen</p>
-            <Button onClick={focusAddItemInput}>
+            <h2 className="text-xl font-semibold mb-3 text-foreground">Geen boodschappen</h2>
+            <p className="text-base mb-6">Voeg je eerste item toe om te beginnen. Iedereen in je familie ziet de lijst meteen.</p>
+            <Button onClick={() => {
+              if (!mode.shoppingMode) return focusAddItemInput();
+              mode.setShoppingMode(false);
+              requestAnimationFrame(focusAddItemInput);
+            }}>
               <Plus className="w-4 h-4 mr-2" />
               Voeg je eerste item toe
             </Button>
@@ -878,7 +948,7 @@ export default function GroceryList() {
                   <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
                     Nog te kopen ({filteredItems.pending.length})
                   </h2>
-                  {filteredItems.pending.length > 1 && !searchQuery ? (
+                  {filteredItems.pending.length > 1 && !searchQuery && !mode.shoppingMode ? (
                     <Button
                       type="button"
                       variant={isReorderMode ? "secondary" : "ghost"}
@@ -893,7 +963,13 @@ export default function GroceryList() {
                     </Button>
                   ) : null}
                 </div>
-                {isReorderMode && canReorderItems ? (
+                {mode.shoppingMode ? departments.map(([label, rows]) => (
+                  <section key={label} className="mb-5 space-y-2">
+                    <h3 className="family-ink font-semibold">{label}</h3>
+                    {rows.map(item => <GroceryItemComponent key={item.id} item={item} shoppingMode
+                      onToggle={handleToggleItem} onDelete={handleDeleteItem} onUpdate={handleUpdateItem} />)}
+                  </section>
+                )) : isReorderMode && canReorderItems ? (
                   <Suspense
                     fallback={
                       <div className="space-y-2" aria-busy="true" aria-label="Lijst laden">
@@ -945,6 +1021,7 @@ export default function GroceryList() {
                   <div className="space-y-2">
                     {filteredItems.completed.map((item) => (
                       <GroceryItemComponent
+                        shoppingMode={mode.shoppingMode}
                         key={item.id}
                         item={item}
                         onToggle={handleToggleItem}
@@ -973,14 +1050,14 @@ export default function GroceryList() {
       </main>
 
       {/* Add Item Form */}
-      <AddItemForm
+      {!mode.shoppingMode && <AddItemForm key={listId ?? "default"}
         onAddItem={handleAddItem}
         onReactivateItem={handleReactivateItem}
         isLoading={addItemMutation.isPending}
         existingItems={items}
-        historyItems={isOnline && !isOfflineData && !pendingDeletes.length ? historyItems : []}
+        historyItems={online && !pendingDeletes.length ? historyItems.filter(item => (item.listId ?? null) === listId) : []}
         onSuggestionsActiveChange={setHistorySuggestionsActive}
-      />
+      />}
 
       {/* Swipe Delete Confirmation Dialog */}
       <DeleteConfirmationDialog

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Trash2, Check, Pencil, X, GripVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { getGroceryItemAddedByDisplayName } from "@/lib/family-member-names";
 
 function formatQuantityLine(quantity: string | null, unit: string | null): string | null {
@@ -25,6 +26,7 @@ export type GroceryItemDeleteSource = "swipe" | "button";
 
 interface GroceryItemProps {
   item: GroceryItem;
+  shoppingMode?: boolean;
   onToggle: (id: number) => void;
   onDelete: (item: GroceryItem, source: GroceryItemDeleteSource) => void;
   onUpdate?: (id: number, updates: GroceryItemEditValues, original: GroceryItem) => Promise<void> | void;
@@ -37,6 +39,7 @@ export interface GroceryItemEditValues {
   quantity: string | null;
   unit: string | null;
   notes: string | null;
+  priceCents?: number | null;
 }
 
 export function groceryItemPropsAreEqual(
@@ -45,6 +48,7 @@ export function groceryItemPropsAreEqual(
 ): boolean {
   if (
     prev.onToggle !== next.onToggle
+    || prev.shoppingMode !== next.shoppingMode
     || prev.onDelete !== next.onDelete
     || prev.onUpdate !== next.onUpdate
     || prev.dragHandleProps !== next.dragHandleProps
@@ -62,6 +66,9 @@ export function groceryItemPropsAreEqual(
     && prevItem.quantity === nextItem.quantity
     && prevItem.unit === nextItem.unit
     && prevItem.notes === nextItem.notes
+    && prevItem.priceCents === nextItem.priceCents
+    && prevItem.barcode === nextItem.barcode
+    && prevItem.listId === nextItem.listId
     && prevItem.completed === nextItem.completed
     && prevItem.addedBy === nextItem.addedBy
     && prevItem.addedByName === nextItem.addedByName
@@ -78,6 +85,7 @@ function isDragHandleEventTarget(target: EventTarget | null): boolean {
 
 export const GroceryItemComponent = memo(function GroceryItemComponent({
   item,
+  shoppingMode = false,
   onToggle,
   onDelete,
   onUpdate,
@@ -96,19 +104,21 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   const [editQuantity, setEditQuantity] = useState(item.quantity ?? "");
   const [editUnit, setEditUnit] = useState(item.unit ?? "");
   const [editNotes, setEditNotes] = useState(item.notes ?? "");
+  const [editPrice, setEditPrice] = useState(priceInputValue(item.priceCents));
+  const priceCents = parsePriceCents(editPrice);
   const startX = useRef(0);
   const startY = useRef(0);
   const currentX = useRef(0);
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (isEditing || isDragHandleEventTarget(e.target)) return;
+    if (shoppingMode || isEditing || isDragHandleEventTarget(e.target)) return;
     startX.current = e.touches[0].clientX;
     startY.current = e.touches[0].clientY;
     setIsDragging(true);
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (isEditing || isDragHandleEventTarget(e.target)) return;
+    if (shoppingMode || isEditing || isDragHandleEventTarget(e.target)) return;
     if (!isDragging) return;
     
     currentX.current = e.touches[0].clientX;
@@ -127,7 +137,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    if (isEditing || isDragHandleEventTarget(e.target)) {
+    if (shoppingMode || isEditing || isDragHandleEventTarget(e.target)) {
       setIsDragging(false);
       setSwipeOffset(0);
       return;
@@ -157,6 +167,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
     setEditQuantity(item.quantity ?? "");
     setEditUnit(item.unit ?? "");
     setEditNotes(item.notes ?? "");
+    setEditPrice(priceInputValue(item.priceCents));
     setSwipeOffset(0);
     setIsEditing(true);
   };
@@ -169,7 +180,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
     event.preventDefault();
 
     const trimmedName = editName.trim();
-    if (!trimmedName || !onUpdate || isSaving) {
+    if (!trimmedName || !onUpdate || isSaving || priceCents === undefined) {
       return;
     }
 
@@ -180,6 +191,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
         quantity: editQuantity.trim() || null,
         unit: editUnit.trim() || null,
         notes: editNotes.trim() || null,
+        ...(priceCents !== (original.current.priceCents ?? null) && { priceCents }),
       }, original.current);
       setIsEditing(false);
     } catch {
@@ -192,12 +204,12 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   return (
     <div 
       className={cn(
-        "border border-border rounded-xl shadow-sm transition-all duration-200 overflow-hidden relative",
+        "border border-border rounded-2xl transition-[transform,background-color,border-color] duration-150 overflow-hidden relative",
         "touch-manipulation select-none", // Better touch handling
         item.completed
           ? "bg-muted/60"
-          : "bg-card hover:shadow-md active:shadow-lg",
-        isPressed && !isEditing && "scale-[0.98]",
+          : "bg-card hover:border-primary/40",
+        isPressed && !isEditing && "bg-muted/50",
         isDragging && "transition-none"
       )}
       style={{
@@ -206,6 +218,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={() => { setIsDragging(false); setSwipeOffset(0); }}
       onMouseDown={handleMouseDown}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseLeave}
@@ -246,6 +259,23 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
               disabled={isSaving}
             />
           </div>
+          <label className="block space-y-1.5 text-sm font-medium">
+            <span>Totaalprijs (€)</span>
+            <Input
+              inputMode="decimal"
+              value={editPrice}
+              onChange={(event) => setEditPrice(event.target.value)}
+              placeholder="Bijv. 2,49"
+              aria-invalid={priceCents === undefined}
+              aria-describedby={priceCents === undefined ? `price-error-${item.id}` : undefined}
+              disabled={isSaving}
+            />
+          </label>
+          {priceCents === undefined && (
+            <p id={`price-error-${item.id}`} role="alert" className="text-sm text-destructive">
+              Vul een bedrag van 0 tot 9999,99 in met maximaal twee decimalen.
+            </p>
+          )}
           <Textarea
             value={editNotes}
             onChange={(event) => setEditNotes(event.target.value)}
@@ -260,62 +290,64 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
               <X className="w-4 h-4" />
               Annuleren
             </Button>
-            <Button type="submit" size="sm" disabled={!editName.trim() || isSaving}>
+            <Button type="submit" size="sm" disabled={!editName.trim() || isSaving || priceCents === undefined}>
               {isSaving ? "Opslaan..." : "Opslaan"}
             </Button>
           </div>
         </form>
       ) : (
         <div className="p-2 sm:p-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-start gap-2 sm:gap-3">
+        <div className="flex items-start justify-between gap-1">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             {/* Enhanced checkbox button */}
             <Button
               variant="ghost"
               size="sm"
               className={cn(
-                "w-11 h-11 p-0 border-2 rounded-xl hover:border-primary transition-all duration-200 flex-shrink-0",
-                "active:scale-95", // Touch feedback
+                "p-0 border-2 rounded-xl hover:border-primary transition-colors duration-150 shrink-0",
+                shoppingMode ? "h-14 w-14 [&_svg]:size-7" : "h-11 w-11 [&_svg]:size-5",
                 item.completed
-                  ? "bg-primary border-primary shadow-sm"
-                  : "border-border hover:border-primary/60"
+                  ? "bg-primary border-primary hover:bg-primary/95"
+                  : "border-muted-foreground/80 hover:bg-primary/10"
               )}
               onClick={() => onToggle(item.id)}
-              aria-label={`${item.name} ${item.completed ? "opnieuw kopen" : "afvinken"}`}
+              aria-label={`${item.name} ${item.completed ? "afvinken ongedaan maken" : "afvinken"}`}
             >
               {item.completed && (
-                <Check className="w-5 h-5 text-white" />
+                <Check className="check-mark text-white" aria-hidden />
               )}
             </Button>
             
             {/* Item text with better typography */}
             <div className="flex-1 min-w-0">
               <span className={cn(
-                "font-medium text-base leading-relaxed block break-words",
+                "font-semibold leading-snug block [overflow-wrap:anywhere]",
+                shoppingMode ? "text-xl" : "text-base",
                 item.completed
                   ? "text-muted-foreground line-through"
                   : "text-foreground"
               )}>
                 {item.name}
               </span>
-              {quantityLine ? (
-                <span className="text-sm mt-1 block break-words text-muted-foreground">
-                  {quantityLine}
-                </span>
-              ) : null}
+              {(quantityLine || item.priceCents != null) && (
+                <div className={cn("mt-0.5 flex flex-wrap gap-x-2 font-medium [overflow-wrap:anywhere]", shoppingMode ? "text-base" : "text-sm")}>
+                  {quantityLine && <span className="text-muted-foreground">{quantityLine}</span>}
+                  {item.priceCents != null && <span className="family-ink tabular-nums">{formatEuro(item.priceCents)}</span>}
+                </div>
+              )}
               {item.notes ? (
                 <span className="text-sm mt-1 block break-words whitespace-pre-wrap text-muted-foreground">
                   {item.notes}
                 </span>
               ) : null}
               {/* Added by info */}
-              <span className="max-w-full break-words text-xs sm:text-sm mt-1 inline-block px-2 py-1 rounded-lg text-muted-foreground bg-muted">
+              {!shoppingMode && <span className="mt-1 block text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 door {addedByDisplay} · {formatAddedAt(item.addedAt)}
-              </span>
+              </span>}
             </div>
           </div>
           
-          <div className={cn(
+          {!shoppingMode && <div className={cn(
             "flex flex-shrink-0 items-center gap-0.5 sm:gap-1",
             dragHandleProps && !item.completed && "max-[379px]:flex-col",
           )}>
@@ -353,7 +385,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
                 <GripVertical className="w-5 h-5" />
               </button>
             ) : null}
-          </div>
+          </div>}
         </div>
         </div>
       )}

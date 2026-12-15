@@ -4,7 +4,7 @@ import { readFileSync } from 'fs'
 import path from 'path'
 
 const packageJson = JSON.parse(
-  readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8')
+  readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf-8')
 ) as { version: string }
 
 export default defineConfig({
@@ -13,7 +13,7 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(packageJson.version),
   },
   test: {
-    exclude: ['tests/e2e/**', 'node_modules/**'],
+    exclude: ['tests/e2e/**', 'node_modules/**', 'tmp/**', 'dist/**'],
     environment: 'jsdom',
     environmentOptions: {
       jsdom: {
@@ -28,8 +28,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, 'client', 'src'),
-      '@shared': path.resolve(__dirname, 'shared'),
+      '@': path.resolve(import.meta.dirname, 'client', 'src'),
+      '@shared': path.resolve(import.meta.dirname, 'shared'),
     },
   },
 })

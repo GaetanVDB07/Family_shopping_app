@@ -6,6 +6,10 @@ import type { GroceryItem } from "@shared/schema";
 import { getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
 
 let online = true;
+vi.mock("@/lib/realtime", () => ({ default: {} }));
+vi.mock("@/hooks/use-shopping", () => ({
+  useShopping: () => ({ listId: null, shopping: { color: "teal", icon: "home", lists: [], purchases: [], recurring: [] } }),
+}));
 let mockItems: GroceryItem[] = [];
 const deleteMutate = vi.fn();
 const setLocation = vi.fn();

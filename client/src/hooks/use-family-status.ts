@@ -76,7 +76,7 @@ export function useFamilyStatus() {
       for (const familyId of Array.from(knownFamilies)) {
         if (ids.has(familyId)) continue;
         purgeOfflineGroceryFamily(familyId, user.id);
-        for (const resource of ['/api/grocery-items', '/api/family', '/api/family/details']) {
+        for (const resource of ['/api/grocery-items', '/api/family', '/api/family/details', '/api/shopping']) {
           queryClient.removeQueries({ queryKey: [resource, familyId] });
         }
       }

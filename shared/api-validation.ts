@@ -1,6 +1,27 @@
 import { z } from "zod";
+import { colors, icons } from "./shopping.js";
 
 const FAMILY_ID = z.string().trim().min(1, "Familie-ID is verplicht").max(64);
+export const listIdSchema = z.uuid("Ongeldige lijst");
+const listId = listIdSchema.nullable().optional();
+const priceCents = z.int().min(0).max(999999).nullable().optional();
+const barcode = z.string().regex(/^(?:[0-9]{8}|[0-9]{12,14})$/, "Ongeldige barcode").nullable().optional();
+
+export const shoppingActionSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("createList"), name: z.string().trim().min(1).max(60)
+    .refine(name => name.toLowerCase() !== "boodschappen", "De standaardlijst heet al Boodschappen") }),
+  z.strictObject({
+    action: z.literal("preferences"),
+    color: z.enum(colors),
+    icon: z.enum(icons),
+    budgetCents: z.int().min(0).max(99999999).nullable(),
+  }),
+  z.strictObject({ action: z.literal("subscribe"), itemId: z.int().positive().max(2147483647) }),
+  z.strictObject({ action: z.literal("unsubscribe"), id: z.uuid() }),
+  z.strictObject({ action: z.literal("added"), id: z.uuid() }),
+]);
+
+export const bulkListRequestSchema = z.object({ listId });
 
 function maxLengthMessage(maxLength: number) {
   return `Maximaal ${maxLength} tekens toegestaan`;
@@ -49,6 +70,7 @@ export const familyIdRequestSchema = z.object({
 });
 
 export const createGroceryItemRequestSchema = z.object({
+  listId, priceCents, barcode,
   clientMutationId: z.string().trim().min(1).max(128).optional(),
   completed: z.boolean().optional(),
   name: requiredTrimmedString(200, "Itemnaam is verplicht"),
@@ -61,6 +83,7 @@ export const createGroceryItemRequestSchema = z.object({
 });
 
 export const reorderGroceryItemsRequestSchema = z.object({
+  listId,
   familyId: FAMILY_ID,
   orderedIds: z
     .array(z.number().int().positive())
@@ -70,6 +93,7 @@ export const reorderGroceryItemsRequestSchema = z.object({
 // Compare exact values sent by a previous read. Trimming here could mask a
 // concurrent edit, especially for older records with unnormalized whitespace.
 export const expectedGroceryItemSchema = z.object({
+  listId, priceCents, barcode,
   archivedAt: z.null(),
   name: z.string().max(200).optional(),
   quantity: z.string().max(20).nullable().optional(),
@@ -85,6 +109,7 @@ export const deleteGroceryItemRequestSchema = z.object({
 
 export const updateGroceryItemRequestSchema = z
   .object({
+    priceCents, barcode,
     expected: expectedGroceryItemSchema.optional(),
     name: requiredTrimmedString(200, "Itemnaam is verplicht").optional(),
     completed: z.boolean().optional(),
@@ -99,6 +124,8 @@ export const updateGroceryItemRequestSchema = z
       data.completed !== undefined ||
       data.quantity !== undefined ||
       data.unit !== undefined ||
+      data.priceCents !== undefined ||
+      data.barcode !== undefined ||
       data.notes !== undefined,
     { message: "Geen geldige velden om bij te werken" },
   );
@@ -117,6 +144,7 @@ export const transferAdminRequestSchema = z.object({
 });
 
 export const cleanupDuplicatesRequestSchema = z.object({
+  listId,
   familyId: z
     .string({ error: "familyId is verplicht" })
     .trim()
