@@ -3,7 +3,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ShoppingCart, Eye, EyeOff } from 'lucide-react';
 import { maxLengthInputProps } from '@/lib/api-error';
@@ -21,7 +21,7 @@ function AuthShell({
   children: ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
+    <main className="min-h-screen bg-background flex items-center justify-center p-4">
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
           <div className="flex justify-center mb-4">
@@ -29,12 +29,12 @@ function AuthShell({
               <ShoppingCart className="w-8 h-8" />
             </div>
           </div>
-          <CardTitle className="text-2xl">{title}</CardTitle>
+          <h1 className="text-2xl font-semibold leading-tight tracking-tight">{title}</h1>
           <CardDescription>{description}</CardDescription>
         </CardHeader>
         <CardContent>{children}</CardContent>
       </Card>
-    </div>
+    </main>
   );
 }
 
@@ -61,6 +61,7 @@ function PasswordField({
       <div className="relative">
         <Input
           id={id}
+          className="pr-12"
           type={showPassword ? 'text' : 'password'}
           placeholder="••••••••"
           value={value}
@@ -70,6 +71,9 @@ function PasswordField({
         />
         <Button
           type="button"
+          aria-label={id === 'confirm-password' ? 'Toon bevestiging' : 'Toon ingevoerde tekens'}
+          aria-pressed={showPassword}
+          aria-controls={id}
           variant="ghost"
           size="sm"
           className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent"
@@ -230,7 +234,7 @@ export default function AuthPage() {
           <Button
             variant="link"
             onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
-            className="text-sm"
+            className="h-auto min-h-11 max-w-full whitespace-normal text-sm"
           >
             {mode === 'login'
               ? 'Nog geen account? Maak er een aan'

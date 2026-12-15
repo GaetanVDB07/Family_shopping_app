@@ -273,7 +273,7 @@ describe('AddItemForm', () => {
     fireEvent.change(input, { target: { value: 'Melk' } });
     fireEvent.blur(input);
 
-    const submitButton = screen.getByRole('button', { name: 'Voeg Melk toe' });
+    const submitButton = screen.getByRole('button', { name: 'Voeg toe (Melk)' });
     expect(submitButton).toHaveTextContent('Voeg toe');
 
     await act(async () => {

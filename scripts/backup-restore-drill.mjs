@@ -163,6 +163,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     '--table=public.families', '--table=public.family_members', '--table=public.grocery_items',
     '--table=shopping_private.create_receipts', '--table=shopping_private.account_deletions',
     '--table=shopping_private.join_attempts',
+    '--table=shopping_private.schema_migrations',
     '--file=/backup/application.dump',
   ], { capture: true });
   return dumpPath;

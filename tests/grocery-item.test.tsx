@@ -98,7 +98,7 @@ describe('GroceryItemComponent', () => {
         quantity: '2',
         unit: 'pakken',
         notes: 'Ongezoet',
-      })
+      }, expect.objectContaining({ name: 'Milk', quantity: '1', unit: 'L', notes: 'Halfvol' }))
     })
   })
 

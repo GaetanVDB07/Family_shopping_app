@@ -1,5 +1,29 @@
 # Deployment Guide
 
+## Upgrade to 1.13.0
+
+Set `DATABASE_URL` explicitly to the intended Supabase database in a trusted
+terminal or secret store. Use a direct connection or session pooler. Take a
+verified backup first. Run `npm run db:migrate -- --dry-run` and review the
+pending filenames. Then run `npm run db:migrate` before deploying the matching
+API and client. A repeat run should show an empty array. This also initializes
+fresh Supabase projects. Do not mix schema pushes with versioned migrations.
+
+The runner locks concurrent deploys, verifies SHA-256 checksums, and commits
+all pending changes together. Never edit an applied SQL file. Add the next
+timestamped SQL file to `migrations/` without transaction wrappers. Roll back
+the app first if needed. Keep the additive schema and migration ledger intact.
+After a data-only restore, reapply database grants, policies and Realtime
+publication settings before enabling client traffic.
+
+Run `npm run test:e2e:local` on a disposable project for migration, concurrency,
+offline, accessibility and screenshot checks. The concurrency test uses six
+shoppers by default. Set `E2E_SHOPPERS` from 2 to 20 and optionally set
+`E2E_MAX_WRITE_P95_MS` to enforce a latency target for that environment.
+Filter server logs for `client_error` to monitor errors by version, screen,
+and error class. Only authenticated, online clients report and reports are
+throttled per browser and server instance. Messages, URLs and stacks are omitted.
+
 ## Upgrade to 1.12.0
 
 Use the same Supabase project for PostgreSQL, Auth and Realtime in each environment.

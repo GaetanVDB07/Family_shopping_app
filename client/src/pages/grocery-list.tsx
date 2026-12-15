@@ -4,6 +4,8 @@ import { useLocation, useParams } from "wouter";
 import { apiRequest, getActiveUserId } from "@/lib/queryClient";
 import { getCachedGroceryItems, setCachedGroceryItems } from "@/lib/offline-grocery-cache";
 import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
+import { changedValues, expectedValues, groceryValues, type GroceryValues } from "@/lib/offline-grocery-queue";
+import { GroceryConflictReview } from "@/components/grocery-conflict-review";
 import { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { useGroceryItems } from "@/hooks/use-grocery-items";
 import { useGroceryHistory } from "@/hooks/use-grocery-history";
@@ -130,6 +132,8 @@ export default function GroceryList() {
   }, [isOnline, isOfflineData, resume]);
 
   const {
+    conflicts,
+    resolveConflict,
     legacyQueueNotice,
     queuedMutationCount,
     isSyncingQueuedChanges,
@@ -148,6 +152,12 @@ export default function GroceryList() {
     userId: user?.id || "",
     userLabel: user?.user_metadata?.name || user?.email || "Offline",
   });
+
+  const isBlocked = useCallback((id: number) => {
+    if (!conflicts.some(conflict => conflict.id === id)) return false;
+    toast({ title: "Controleer eerst je offline wijziging bovenaan de lijst." });
+    return true;
+  }, [conflicts, toast]);
 
   const { isRefreshing, pullDistance, shouldShowIndicator } = usePullToRefresh({
     onRefresh: async () => { await resume(); },
@@ -227,6 +237,19 @@ export default function GroceryList() {
     };
   };
 
+  const notifyWriteError = (error: Error, fallback: string) => {
+    const status = (error as Error & { status?: number }).status;
+    if (status === 404 || status === 409) {
+      void refetch();
+      toast({
+        title: "De lijst is intussen gewijzigd",
+        description: "Je wijziging is niet opgeslagen. Controleer het item en probeer het opnieuw.",
+      });
+      return;
+    }
+    toastApiError(toast, error, fallback);
+  };
+
   // Add item mutation
   const addItemMutation = useMutation({
     mutationFn: async (data: InsertGroceryItem) => {
@@ -241,8 +264,10 @@ export default function GroceryList() {
 
   // Toggle item mutation
   const toggleItemMutation = useMutation({
-    mutationFn: async ({ id, completed }: { id: number; completed: boolean }) => {
-      const response = await apiRequest("PATCH", `/api/grocery-items/${id}`, { completed, familyId });
+    mutationFn: async ({ id, completed, fromHistory }: { id: number; completed: boolean; fromHistory?: boolean }) => {
+      const response = await apiRequest("PATCH", `/api/grocery-items/${id}`, {
+        completed, familyId, ...(!fromHistory && { expected: { completed: !completed, archivedAt: null } }),
+      });
       return response.json();
     },
     onMutate: ({ id, completed }) => optimisticallyUpdate(rows =>
@@ -251,14 +276,16 @@ export default function GroceryList() {
     onSuccess: confirmItem,
     onError: (err, _variables, rollback) => {
       rollback?.();
-      toastApiError(toast, err, "Kon item niet bijwerken. Probeer het opnieuw.");
+      notifyWriteError(err, "Kon item niet bijwerken. Probeer het opnieuw.");
     },
   });
 
   // Edit item mutation
   const editItemMutation = useMutation({
-    mutationFn: async ({ id, updates }: { id: number; updates: GroceryItemEditValues }) => {
-      const response = await apiRequest("PATCH", `/api/grocery-items/${id}`, { ...updates, familyId });
+    mutationFn: async ({ id, updates, before }: { id: number; updates: Partial<GroceryValues>; before: GroceryValues }) => {
+      const response = await apiRequest("PATCH", `/api/grocery-items/${id}`, {
+        ...updates, familyId, expected: expectedValues(before, updates),
+      });
       return response.json();
     },
     onMutate: ({ id, updates }) => optimisticallyUpdate(rows =>
@@ -267,22 +294,24 @@ export default function GroceryList() {
     onSuccess: confirmItem,
     onError: (err, _variables, rollback) => {
       rollback?.();
-      toastApiError(toast, err, "Kon item niet bewerken. Probeer het opnieuw.");
+      notifyWriteError(err, "Kon item niet bewerken. Probeer het opnieuw.");
     },
   });
 
   // Delete item mutation
   const deleteItemMutation = useMutation({
-    mutationFn: async (id: number) => {
+    mutationFn: async (item: GroceryItem) => {
       const familyQuery = familyId ? `?familyId=${encodeURIComponent(familyId)}` : "";
-      await apiRequest("DELETE", `/api/grocery-items/${id}${familyQuery}`);
-      return id;
+      await apiRequest("DELETE", `/api/grocery-items/${item.id}${familyQuery}`, {
+        expected: expectedValues(groceryValues(item)),
+      });
+      return item.id;
     },
-    onMutate: (id) => optimisticallyUpdate(rows => rows.filter(row => row.id !== id)),
+    onMutate: ({ id }) => optimisticallyUpdate(rows => rows.filter(row => row.id !== id)),
     onSuccess: (id) => saveConfirmed([id]),
     onError: (err, _variables, rollback) => {
       rollback?.();
-      toastApiError(toast, err, "Kon item niet verwijderen. Probeer het opnieuw.");
+      notifyWriteError(err, "Kon item niet verwijderen. Probeer het opnieuw.");
     },
   });
 
@@ -418,7 +447,7 @@ export default function GroceryList() {
     const activeItem = itemsRef.current.find((entry) => entry.id === id);
     const historyItem = historyItemsRef.current.find((entry) => entry.id === id);
 
-    if (!activeItem && !historyItem) {
+    if (isBlocked(id) || (!activeItem && !historyItem)) {
       return;
     }
 
@@ -429,12 +458,12 @@ export default function GroceryList() {
       throw error;
     }
 
-    await reactivate({ id, completed: false });
-  }, [queueToggleItem, reactivate, notifyOfflineWriteError]);
+    await reactivate({ id, completed: false, fromHistory: !activeItem });
+  }, [queueToggleItem, reactivate, notifyOfflineWriteError, isBlocked]);
 
   const handleToggleItem = useCallback((id: number) => {
     const item = itemsRef.current.find((entry) => entry.id === id);
-    if (item) {
+    if (item && !isBlocked(id)) {
       let queued;
       try {
         queued = queueToggleItem(item);
@@ -448,18 +477,22 @@ export default function GroceryList() {
       }
       if (!queued) toggle({ id, completed: !item.completed });
     }
-  }, [queueToggleItem, toggle, notifyOfflineWriteError]);
+  }, [queueToggleItem, toggle, notifyOfflineWriteError, isBlocked]);
 
-  const handleUpdateItem = useCallback(async (id: number, updates: GroceryItemEditValues) => {
+  const handleUpdateItem = useCallback(async (id: number, values: GroceryItemEditValues, original: GroceryItem) => {
+    if (isBlocked(id)) throw new Error("Conflict");
+    const before = groceryValues(original);
+    const updates = changedValues(before, values);
+    if (!Object.keys(updates).length) return;
     try {
-      if (queueUpdateItem(id, updates)) return;
+      if (queueUpdateItem(id, updates, before)) return;
     } catch (error) {
       notifyOfflineWriteError();
       throw error;
     }
 
-    await edit({ id, updates });
-  }, [edit, queueUpdateItem, notifyOfflineWriteError]);
+    await edit({ id, updates, before });
+  }, [edit, queueUpdateItem, notifyOfflineWriteError, isBlocked]);
 
   // Hide pending rows locally. Undo never needs to recreate a deleted server row.
   // Explicit navigation commits for this family. Account changes and loss of
@@ -473,7 +506,7 @@ export default function GroceryList() {
     try {
       for (const item of pendingDeletes) {
         if (item.familyId !== familyId || !sourceItems.some((row) => row.id === item.id)) continue;
-        if (!queueDeleteItem(item) && item.id > 0) remove(item.id);
+        if (!queueDeleteItem(item) && item.id > 0) remove(item);
       }
     } catch {
       notifyOfflineWriteError();
@@ -492,6 +525,7 @@ export default function GroceryList() {
   }, [pendingDeletes, readFailed, finishDeletes]);
 
   const handleDeleteItem = useCallback((item: GroceryItem, source: GroceryItemDeleteSource) => {
+    if (isBlocked(item.id)) return;
     // Swipe deletes are easy to trigger by accident: warn once per 60 minutes.
     if (source === "swipe" && shouldShowSwipeDeleteWarning(user?.id || "")) {
       setSwipeDeleteCandidate(item);
@@ -499,7 +533,7 @@ export default function GroceryList() {
     }
 
     performDeleteItem(item);
-  }, [performDeleteItem, user?.id]);
+  }, [performDeleteItem, user?.id, isBlocked]);
 
   const handleConfirmSwipeDelete = useCallback(() => {
     if (!swipeDeleteCandidate) {
@@ -552,7 +586,7 @@ export default function GroceryList() {
     reorderItemsMutation.mutate(orderedIds);
   }, [isOfflineData, isOnline, reorderItemsMutation]);
 
-  const canBulkEdit = isOnline && !isOfflineData && !pendingDeletes.length && !queuedMutationCount;
+  const canBulkEdit = isOnline && !isOfflineData && !pendingDeletes.length && !queuedMutationCount && !conflicts.length;
   const canReorderItems = canBulkEdit && !searchQuery;
 
   useEffect(() => {
@@ -728,6 +762,15 @@ export default function GroceryList() {
       {legacyQueueNotice && (
         <p role="status" className="border-b bg-muted px-4 py-3 text-sm sm:px-6">{legacyQueueNotice}</p>
       )}
+      {conflicts.map(conflict => (
+        <GroceryConflictReview
+          key={conflict.entries[0].clientMutationId}
+          conflict={conflict}
+          server={sourceItems.find(row => row.id === conflict.id && row.familyId === familyId && !row.archivedAt)}
+          disabled={!isOnline || isOfflineData || isSyncingQueuedChanges || !!pendingDeletes.length}
+          resolve={resolveConflict}
+        />
+      ))}
       {(!isOnline || isOfflineData || queuedMutationCount > 0 || isSyncingQueuedChanges || syncFailed) ? (
         <div role={syncFailed ? "alert" : "status"} className="px-4 py-3 border-b border-amber-500/30 bg-amber-500/10 text-sm text-amber-800 dark:text-amber-200 sm:px-6">
           {isSyncingQueuedChanges ? "Wij synchroniseren je wijzigingen..." : null}

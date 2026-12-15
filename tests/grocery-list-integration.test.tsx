@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GroceryList from "@/pages/grocery-list";
 import { setAuthTokenGetter } from "@/lib/queryClient";
 import { getCachedGroceryItems, setCachedGroceryItems } from "@/lib/offline-grocery-cache";
+import { enqueueGroceryMutation, getQueuedGroceryMutations, groceryValues } from "@/lib/offline-grocery-queue";
 import type { GroceryItem } from "@shared/schema";
 import type { useWebSocket } from "@/hooks/use-websocket";
 
@@ -106,6 +107,47 @@ describe("Grocery list with real React Query hooks", () => {
     await waitFor(() => expect(client.isMutating()).toBe(0));
     expect(screen.getByText("Appels")).toBeInTheDocument();
     expect(screen.getByText("Halfvolle melk")).toBeInTheDocument();
+  });
+
+  it("compares the shopper's draft against the values at edit start, even after Realtime", async () => {
+    const updated = { ...item, notes: "Bio", quantity: "3" };
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(updated)));
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    await userEvent.click(screen.getByRole("button", { name: "Melk bewerken" }));
+    await userEvent.type(screen.getByLabelText("Hoeveelheid"), "3");
+    act(() => { socket.onItemUpdated({ ...item, notes: "Bio", quantity: "2" }); });
+    await waitFor(() => expect(client.getQueryData<GroceryItem[]>(key)?.[0].notes).toBe("Bio"));
+    await userEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      familyId: "a", quantity: "3", expected: { archivedAt: null, quantity: null },
+    });
+  });
+
+  it("shows a real replay conflict and retries against the latest reviewed values", async () => {
+    const server = { ...item, notes: "Bio", quantity: "2" };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response("", { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify([server])))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...server, quantity: "3" })))
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ ...server, quantity: "3" }])));
+    vi.stubGlobal("fetch", fetch);
+    enqueueGroceryMutation("a", {
+      type: "edit", before: groceryValues(item), payload: { id: 1, updates: { quantity: "3" } },
+    }, "shopper");
+    mountList();
+    const review = await screen.findByRole("region", { name: "Offline wijziging controleren" });
+    expect(review).toHaveTextContent("Melk · 2 · Bio");
+    expect(review).toHaveTextContent("Melk · 3 · Bio");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole("button", { name: "Mijn wijziging gebruiken" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+      familyId: "a", quantity: "3", expected: { quantity: "2", archivedAt: null },
+    });
+    expect(getQueuedGroceryMutations("a", "shopper")).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Offline wijziging controleren" })).toBeNull();
   });
 
   it("opens settings for the family shown after a cached switch", async () => {

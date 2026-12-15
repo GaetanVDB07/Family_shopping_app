@@ -142,6 +142,12 @@ function selectRowsFor(condition: any, selectedFields?: Record<string, unknown>)
     }];
   }
 
+  const rowId = params.find(value => typeof value === 'number');
+  if (!selectedFields && rowId !== undefined) {
+    const item = fakeDbConfig.groceryItems[familyId]?.find(row => row.id === rowId);
+    return item ? [{ archivedAt: null, addedBy: 'user-1', ...item }] : [];
+  }
+
   if (!fakeDbConfig.memberFamilyIds.includes(familyId)) {
     return [];
   }
@@ -362,6 +368,59 @@ describe('grocery item family scoping', () => {
       }
       return undefined;
     });
+  });
+
+  it('accepts a changed field when only unrelated fields were edited remotely', async () => {
+    const response = await request('PATCH', '/api/grocery-items/2', {
+      familyId: 'family-2', quantity: '3', expected: { archivedAt: null, quantity: '2' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(fakeDb.lastUpdates).toEqual({ quantity: '3' });
+    expect(fakeDb.locks).toEqual(['update', 'share', 'update']);
+  });
+
+  it.each(['PATCH', 'DELETE'])('rejects stale %s requests before writing', async (method) => {
+    const response = await request(method, '/api/grocery-items/2?familyId=family-2', {
+      familyId: 'family-2', quantity: '3', expected: { archivedAt: null, quantity: '1' },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+    expect(fakeDb.delete).not.toHaveBeenCalled();
+  });
+
+  it('refuses to reopen an item archived by another shopper', async () => {
+    Object.assign(fakeDbConfig.groceryItems['family-2'][0], { archivedAt: new Date(), completed: true });
+    const response = await request('PATCH', '/api/grocery-items/2', {
+      familyId: 'family-2', completed: false, expected: { archivedAt: null, completed: true },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
+  it('returns an already applied toggle without changing the purchase time', async () => {
+    fakeDbConfig.groceryItems['family-2'][0].completed = true;
+    const response = await request('PATCH', '/api/grocery-items/2', {
+      familyId: 'family-2', completed: true, expected: { archivedAt: null, completed: false },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes an absent item from revoked membership', async () => {
+    const patch = { familyId: 'family-2', completed: true, expected: { archivedAt: null, completed: false } };
+    expect((await request('PATCH', '/api/grocery-items/42', patch)).statusCode).toBe(404);
+    fakeDbConfig.memberFamilyIds = ['family-1'];
+    expect((await request('PATCH', '/api/grocery-items/42', patch)).statusCode).toBe(403);
+  });
+
+  it('validates, accepts and limits authenticated client error reports', async () => {
+    const path = '/api/client-errors';
+    const report = { kind: 'render', name: 'Error', version: '1.13.0', screen: 'settings' };
+    expect((await request('POST', path, {})).statusCode).toBe(400);
+    const response = await request('POST', path, report);
+    expect(response.statusCode).toBe(204);
+    expect(response.body).toBeUndefined();
+    expect((await request('POST', path, report)).statusCode).toBe(429);
   });
 
   it('returns grocery items for a family the user belongs to', async () => {

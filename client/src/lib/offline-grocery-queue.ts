@@ -1,22 +1,41 @@
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 
+export type GroceryValues = Pick<GroceryItem, "name" | "quantity" | "unit" | "notes" | "completed">;
+
+export function groceryValues({ name, quantity, unit, notes, completed }: GroceryValues): GroceryValues {
+  return { name, quantity, unit, notes, completed };
+}
+
+export function changedValues(before: GroceryValues, after: Partial<GroceryValues>): Partial<GroceryValues> {
+  return Object.fromEntries(Object.entries(after).filter(([field, value]) =>
+    before[field as keyof GroceryValues] !== value));
+}
+
+export function expectedValues(before: GroceryValues, updates?: Partial<GroceryValues>) {
+  return {
+    archivedAt: null,
+    ...Object.fromEntries(Object.entries(before).filter(([key]) => !updates || key in updates)),
+  };
+}
+
 type QueuedAdd = Pick<InsertGroceryItem, "name" | "quantity" | "unit" | "notes" | "addedBy"> & {
   tempId: number;
   completed: boolean;
   addedByName?: string | null;
 };
 
-export type OfflineGroceryMutationInput =
+export type OfflineGroceryMutationInput = (
   | { type: "add"; payload: QueuedAdd }
   | { type: "toggle"; payload: { id: number; completed: boolean } }
   | {
       type: "edit";
       payload: {
         id: number;
-        updates: Pick<GroceryItem, "name" | "quantity" | "unit" | "notes">;
+        updates: Partial<GroceryValues>;
       };
     }
-  | { type: "delete"; payload: { id: number } };
+  | { type: "delete"; payload: { id: number } }
+) & { before?: GroceryValues };
 
 export type OfflineGroceryMutation = OfflineGroceryMutationInput & {
   clientMutationId: string;
@@ -24,7 +43,14 @@ export type OfflineGroceryMutation = OfflineGroceryMutationInput & {
   userId: string;
   createdAt: string;
   attempts: number;
+  conflict?: "missing" | "changed" | "invalid" | "legacy";
+  replaces?: string[];
 };
+
+export interface GroceryConflict {
+  id: number;
+  entries: OfflineGroceryMutation[];
+}
 
 export interface ReplayResult {
   replayed: number;
@@ -172,7 +198,8 @@ export function getQueuedGroceryMutations(familyId: string, userId: string): Off
     const mutation = readMutation(key, familyId, userId);
     if (mutation) queue.push(mutation);
   }
-  return queue.sort((a, b) => a.createdAt.localeCompare(b.createdAt) ||
+  const replaced = new Set(queue.flatMap(entry => entry.replaces ?? []));
+  return queue.filter(entry => !replaced.has(entry.clientMutationId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) ||
     a.clientMutationId.localeCompare(b.clientMutationId));
 }
 
@@ -187,6 +214,49 @@ export function resolveItemId(familyId: string, userId: string, id: number): num
   const alias = localStorage.getItem(aliasKey(familyId, userId, id));
   const remoteId = Number(alias?.split(":")[0]);
   return Number.isSafeInteger(remoteId) && remoteId > 0 ? remoteId : id;
+}
+
+function rowId(entry: OfflineGroceryMutation) {
+  return resolveItemId(entry.familyId, entry.userId,
+    entry.type === "add" ? entry.payload.tempId : entry.payload.id);
+}
+
+// Keep dependent changes together, including changes written while another
+// tab was waiting for a create response. A blocked delete must not hide the
+// server row the shopper needs to compare with their local version.
+export function inspectGroceryQueue(familyId: string, userId: string) {
+  const queue = getQueuedGroceryMutations(familyId, userId);
+  const blocked = new Map<number, GroceryConflict>();
+  for (const entry of queue) {
+    if (!entry.conflict) continue;
+    const id = rowId(entry);
+    blocked.set(id, { id, entries: [] });
+  }
+  const ready = queue.filter(entry => {
+    const group = blocked.get(rowId(entry));
+    if (!group) return true;
+    group.entries.push(entry);
+    return false;
+  });
+  return { ready, conflicts: Array.from(blocked.values()) };
+}
+
+export function describeConflict({ entries }: GroceryConflict) {
+  const first = entries[0];
+  const changes: Partial<GroceryValues> = {};
+  for (const entry of entries) {
+    if (entry.type === "add") Object.assign(changes, groceryValues({
+      quantity: null, unit: null, notes: null, ...entry.payload,
+    }));
+    if (entry.type === "edit") Object.assign(changes, entry.payload.updates);
+    if (entry.type === "toggle") changes.completed = entry.payload.completed;
+  }
+  return {
+    changes,
+    local: { ...first.before, ...changes },
+    deleting: entries.some(entry => entry.type === "delete"),
+    reason: first.conflict,
+  };
 }
 
 function pruneAliases(familyId: string, userId: string, queue: OfflineGroceryMutation[]) {
@@ -206,6 +276,7 @@ export function enqueueGroceryMutation(
   familyId: string,
   input: OfflineGroceryMutationInput,
   userId: string,
+  replaces?: string[],
 ): OfflineGroceryMutation {
   if (!familyId || !userId) throw new Error("Missing offline grocery owner");
   const existing = getQueuedGroceryMutations(familyId, userId);
@@ -218,12 +289,55 @@ export function enqueueGroceryMutation(
     userId,
     createdAt: new Date(timestamp).toISOString(),
     attempts: 0,
+    ...(replaces && { replaces }),
   };
   if (mutation.type !== "add") {
     mutation.payload = { ...mutation.payload, id: resolveItemId(familyId, userId, mutation.payload.id) };
   }
   localStorage.setItem(mutationKey(mutation), JSON.stringify(mutation));
   return mutation;
+}
+
+export function newTemporaryId() {
+  return -(Date.now() * 1024 + Math.floor(Math.random() * 1024));
+}
+
+// Resolve only what the shopper actually reviewed. Rebase their field changes
+// onto the displayed row and protect that new baseline on the next replay.
+// A missing/archived item is never reactivated; a copy needs an explicit choice.
+export async function resolveGroceryConflict(
+  conflict: GroceryConflict, action: "discard" | "retry" | "copy", server?: GroceryItem,
+) {
+  const { familyId, userId } = conflict.entries[0];
+  return withQueueLock(queuePrefix(familyId, userId), async () => {
+    const latest = inspectGroceryQueue(familyId, userId).conflicts.find(row => row.id === conflict.id);
+    if (!latest || latest.entries.length !== conflict.entries.length ||
+        latest.entries.some((entry, i) => entry.clientMutationId !== conflict.entries[i].clientMutationId)) {
+      return false;
+    }
+    const { changes, local, deleting } = describeConflict(latest);
+    let replacement: OfflineGroceryMutationInput | undefined;
+    if (action === "retry") {
+      if (!server || server.id !== latest.id || server.familyId !== familyId || server.archivedAt) return false;
+      const before = groceryValues(server);
+      const updates = changedValues(before, changes);
+      if (deleting) replacement = { type: "delete", payload: { id: server.id }, before };
+      else if (Object.keys(updates).length) replacement = { type: "edit", payload: { id: server.id, updates }, before };
+    } else if (action === "copy") {
+      if (deleting || !local.name || server) return false;
+      replacement = { type: "add", payload: {
+        ...local, name: local.name, completed: local.completed ?? false,
+        tempId: newTemporaryId(), addedBy: userId,
+      } };
+    }
+    // Persist first. A quota error leaves the original conflict intact, while a
+    // crash during cleanup cannot make both versions eligible for replay.
+    if (replacement) {
+      enqueueGroceryMutation(familyId, replacement, userId, latest.entries.map(entry => entry.clientMutationId));
+    }
+    for (const entry of latest.entries.reverse()) localStorage.removeItem(mutationKey(entry));
+    return true;
+  });
 }
 
 // Writers always append. Only the replay lock holder may fold edits into an
@@ -267,11 +381,13 @@ async function replayMutation(mutation: OfflineGroceryMutation, apiRequest: ApiR
   }
 
   const id = resolveItemId(familyId, userId, mutation.payload.id);
-  if (id <= 0) throw new Error("Waiting for grocery ID");
+  if (id <= 0) throw Object.assign(new Error("Missing grocery ID"), { status: 404 });
   const url = `/api/grocery-items/${id}`;
   if (mutation.type === "delete") {
     try {
-      await apiRequest("DELETE", `${url}?familyId=${encodeURIComponent(familyId)}`);
+      await apiRequest("DELETE", `${url}?familyId=${encodeURIComponent(familyId)}`, {
+        expected: expectedValues(mutation.before!),
+      });
     } catch (error) {
       // Retrying a delete after losing its response can find the item already gone.
       if ((error as { status?: number })?.status !== 404) throw error;
@@ -281,10 +397,22 @@ async function replayMutation(mutation: OfflineGroceryMutation, apiRequest: ApiR
   const updates = mutation.type === "toggle"
     ? { completed: mutation.payload.completed }
     : mutation.payload.updates;
-  await apiRequest("PATCH", url, { ...updates, familyId });
+  const expected = mutation.before
+    ? expectedValues(mutation.before, updates)
+    : { archivedAt: null, completed: !updates.completed };
+  await apiRequest("PATCH", url, { ...updates, familyId, expected });
 }
 
-const inFlight = new Map<string, Promise<ReplayResult>>();
+const inFlight = new Map<string, Promise<unknown>>();
+
+async function withQueueLock<T>(lock: string, run: () => Promise<T>): Promise<T> {
+  if (navigator.locks) return await navigator.locks.request(lock, run);
+  const replay = Promise.resolve(inFlight.get(lock)).then(run, run).finally(() => {
+    if (inFlight.get(lock) === replay) inFlight.delete(lock);
+  });
+  inFlight.set(lock, replay);
+  return replay;
+}
 
 export async function replayGroceryMutationQueue(
   familyId: string, apiRequest: ApiRequestFn, userId: string,
@@ -293,13 +421,18 @@ export async function replayGroceryMutationQueue(
   const run = async () => {
     let replayed = 0;
     let failed = false;
-    const queue = getQueuedGroceryMutations(familyId, userId);
-    pruneAliases(familyId, userId, queue);
+    const { ready: queue, conflicts } = inspectGroceryQueue(familyId, userId);
+    pruneAliases(familyId, userId, queue.concat(conflicts.flatMap(group => group.entries)));
+    const blocked = new Set<number>();
     for (const entry of queue) {
       const key = mutationKey(entry);
       const current = readMutation(key, familyId, userId);
-      if (!current) continue;
+      if (!current || current.conflict || blocked.has(rowId(current))) continue;
       try {
+        for (const replaced of current.replaces ?? []) {
+          localStorage.removeItem(lock + replaced);
+        }
+        delete current.replaces;
         const id = current.type === "add" ? current.payload.tempId : current.payload.id;
         if (id < 0 && localStorage.getItem(aliasKey(familyId, userId, id))?.startsWith("cancelled:")) {
           localStorage.removeItem(key);
@@ -307,25 +440,37 @@ export async function replayGroceryMutationQueue(
         }
         if (current.type === "add" && !current.attempts && navigator.locks &&
             compactUnsentAdd(current, queue)) continue;
+        // v1.12 edits and deletes did not record what the shopper saw.
+        // Legacy toggles still have an unambiguous inverse.
+        if ((current.type === "edit" || current.type === "delete") && !current.before) {
+          current.conflict = "legacy";
+          localStorage.setItem(key, JSON.stringify(current));
+          blocked.add(rowId(current));
+          continue;
+        }
         current.attempts++;
         localStorage.setItem(key, JSON.stringify(current));
         await replayMutation(current, apiRequest);
         localStorage.removeItem(key);
         replayed++;
-      } catch {
+      } catch (error) {
+        const status = (error as { status?: number })?.status;
+        if (status === 404 || status === 409 || status === 400 || status === 422) {
+          if (localStorage.getItem(key)) {
+            current.conflict = status === 404 ? "missing" : status === 409 ? "changed" : "invalid";
+            localStorage.setItem(key, JSON.stringify(current));
+          }
+          blocked.add(rowId(current));
+          continue;
+        }
         failed = true;
         break;
       }
     }
-    return { replayed, remaining: getQueuedGroceryMutations(familyId, userId).length, failed };
+    return { replayed, remaining: inspectGroceryQueue(familyId, userId).ready.length, failed };
   };
 
   // Web Locks serialize tabs. Browsers without them still serialize this page,
   // and the server deduplicates creates even across interrupted sessions.
-  if (navigator.locks) return navigator.locks.request(lock, run);
-  const replay = Promise.resolve(inFlight.get(lock)).then(run, run).finally(() => {
-    if (inFlight.get(lock) === replay) inFlight.delete(lock);
-  });
-  inFlight.set(lock, replay);
-  return replay;
+  return withQueueLock(lock, run);
 }

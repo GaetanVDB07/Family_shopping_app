@@ -30,6 +30,18 @@ describe('AuthPage', () => {
     expect(screen.getByRole('button', { name: 'Wachtwoord vergeten?' })).toBeInTheDocument();
   });
 
+  it('associates the accessible visibility toggle with the password input', () => {
+    render(<AuthPage />);
+    const field = screen.getByLabelText('Wachtwoord');
+    const visibility = screen.getByRole('button', { name: 'Toon ingevoerde tekens' });
+    expect(visibility).toHaveAttribute('aria-controls', field.id);
+    expect(visibility).toHaveAttribute('aria-pressed', 'false');
+    expect(field).toHaveAttribute('type', 'password');
+    fireEvent.click(visibility);
+    expect(visibility).toHaveAttribute('aria-pressed', 'true');
+    expect(field).toHaveAttribute('type', 'text');
+  });
+
   it('switches to the forgot password form', () => {
     render(<AuthPage />);
 
