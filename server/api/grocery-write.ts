@@ -8,7 +8,7 @@ import {
 import { authenticateUser, type Shopper } from './auth.js';
 import type { Database, Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
-import { assertShoppingList, listFilter, updatePurchases } from './shopping.js';
+import { assertShoppingList, listFilter, reopenedPrice, updatePurchases } from './shopping.js';
 import {
   formatGroceryItemAddedBy, resolveMemberDisplayName, resolveDenormalizedAddedByName,
 } from './grocery-read.js';
@@ -167,7 +167,8 @@ export async function handleUpdateGroceryItem(req: ApiRequest, res: ApiResponse,
 
     const [item] = await tx
       .update(groceryItems)
-      .set(updates)
+      .set(updates.completed === false && updates.priceCents === undefined
+        ? { ...updates, priceCents: reopenedPrice } : updates)
       .where(and(
         eq(groceryItems.id, itemId),
         eq(groceryItems.familyId, userFamily.familyId)

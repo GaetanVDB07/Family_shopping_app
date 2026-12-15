@@ -17,7 +17,9 @@ import { ListPicker, familyIcons } from "@/components/list-picker";
 import { ShoppingModeControls, useShoppingMode } from "@/components/shopping-mode";
 import { useShopping } from "@/hooks/use-shopping";
 import { usePresence } from "@/hooks/use-presence";
-import { categoryFor } from "@/lib/shopping-insights";
+import { buildPriceHints, PriceHints } from "@/lib/price-hints";
+import { formatEuro } from "@/lib/euro";
+import { budgetSummary, categoryFor } from "@/lib/shopping-insights";
 const ShoppingTools = lazy(() => import("@/components/shopping-tools"));
 const SortableGroceryList = lazy(() =>
   import("@/components/sortable-grocery-list").then((module) => ({
@@ -108,6 +110,13 @@ export default function GroceryList() {
   const listQuery = listId ? "?listId=" + encodeURIComponent(listId) : "";
   const FamilyIcon = familyIcons[shopping.icon] ?? ShoppingCart;
   const others = usePresence(online && !lists.revoked ? familyId : undefined, listId);
+  const [activeTool, setActiveTool] = useState<string>();
+  const openTool = (tool?: string) => {
+    if (tool) setToolsUsed(true);
+    setActiveTool(tool);
+  };
+  useEffect(() => setActiveTool(undefined), [familyId, listId]);
+  const hints = useMemo(() => buildPriceHints(shopping), [shopping]);
   const [toolsUsed, setToolsUsed] = useState(false);
   const { memberNames } = useFamilyMemberNames(isOnline && !readFailed ? familyId : null);
   const { data: historyItems = [] } = useGroceryHistory(familyId, {
@@ -478,17 +487,18 @@ export default function GroceryList() {
       return;
     }
 
-    if (activeItem) {
-      if (!activeItem.completed) return;
+    const previous = activeItem ?? historyItem;
+    if (previous && (activeItem || hints.label(previous))) {
+      if (activeItem && !activeItem.completed) return;
       // Selecting a previous purchase creates a fresh line. Unchecking the
       // original instead would also remove its entry from monthly spending.
-      return handleAddItem(activeItem.name, "Familie", {
-        quantity: activeItem.quantity ?? undefined, unit: activeItem.unit ?? undefined,
-        notes: activeItem.notes ?? undefined, priceCents: activeItem.priceCents, barcode: activeItem.barcode,
+      return handleAddItem(previous.name, "Familie", {
+        quantity: previous.quantity ?? undefined, unit: previous.unit ?? undefined,
+        notes: previous.notes ?? undefined, barcode: previous.barcode,
       });
     }
     if ((historyItem?.listId ?? null) === listId) await reactivate({ id, completed: false, fromHistory: true });
-  }, [handleAddItem, listId, reactivate, isBlocked]);
+  }, [handleAddItem, listId, reactivate, isBlocked, hints]);
 
   const handleToggleItem = useCallback((id: number) => {
     const item = itemsRef.current.find((entry) => entry.id === id);
@@ -616,6 +626,9 @@ export default function GroceryList() {
   }, [isOfflineData, isOnline, reorderItemsMutation]);
 
   const canBulkEdit = isOnline && !isOfflineData && !pendingDeletes.length && !queuedMutationCount && !conflicts.length;
+  const estimate = useMemo(() => mode.shoppingMode && items.length
+    ? budgetSummary(items, shopping.purchases, new Date(), shopping.receipts, hints.estimate)
+    : null, [mode.shoppingMode, items, shopping, hints]);
   const canReorderItems = canBulkEdit && !searchQuery && !mode.shoppingMode;
   const departments = useMemo(() => {
     const groups = new Map<string, GroceryItem[]>();
@@ -701,6 +714,7 @@ export default function GroceryList() {
   }
 
   return (
+    <PriceHints.Provider value={hints}>
     <div data-family-color={shopping.color} className="max-w-md mx-auto bg-background min-h-screen min-h-[100dvh] shadow-lg relative">
       {/* Pull to refresh indicator */}
       {shouldShowIndicator && (
@@ -751,7 +765,7 @@ export default function GroceryList() {
             >
               {searchOpen ? <X /> : <Search />}
             </Button>
-            <UserMenu currentFamily={currentFamily} isOfflineMembership={isOfflineMembership} beforeNavigate={finishDeletes} />
+            <UserMenu openTool={openTool} currentFamily={currentFamily} isOfflineMembership={isOfflineMembership} beforeNavigate={finishDeletes} />
           </div>
         </div>
         {searchOpen && (
@@ -815,15 +829,20 @@ export default function GroceryList() {
         {lists.error && online && <button className="min-h-11 text-sm underline" onClick={() => void lists.retry()}>
           Lijsten opnieuw laden
         </button>}
-        {!mode.shoppingMode && <div onClickCapture={() => setToolsUsed(true)}>
+        {estimate && <div className="flex flex-wrap items-baseline justify-between gap-x-2 px-2 py-1 text-sm">
+          <span className="font-semibold">{estimate.unknown === items.length
+            ? "Nog geen prijzen" : "Geschat totaal " + formatEuro(estimate.total)}</span>
+          {estimate.unknown > 0 && <span className="text-xs text-muted-foreground">{estimate.unknown} zonder prijs</span>}
+        </div>}
+        <div>
           <Suspense fallback={<Skeleton className="h-12 w-full rounded-xl" />}>
-            <ShoppingTools key={familyId + "/" + (listId ?? "default")} familyId={familyId ?? undefined} items={items} history={historyItems} listId={listId} shopping={shopping}
+            <ShoppingTools active={activeTool} setActive={openTool} shoppingMode={mode.shoppingMode} key={familyId + "/" + (listId ?? "default")} familyId={familyId ?? undefined} items={items} history={historyItems} listId={listId} shopping={shopping}
               onAdd={input => handleAddItem(input.name, "Familie", {
                 quantity: input.quantity ?? undefined, unit: input.unit ?? undefined, notes: input.notes ?? undefined,
                 priceCents: input.priceCents, barcode: input.barcode,
               })} onAction={lists.act} online={online && !lists.error} />
           </Suspense>
-        </div>}
+        </div>
       </section>
       {legacyQueueNotice && (
         <p role="status" className="border-b bg-muted px-4 py-3 text-sm sm:px-6">{legacyQueueNotice}</p>
@@ -1051,6 +1070,9 @@ export default function GroceryList() {
 
       {/* Add Item Form */}
       {!mode.shoppingMode && <AddItemForm key={listId ?? "default"}
+        onScan={() => openTool("Scan")}
+        onWeekly={id => lists.act({ action: "added", id })}
+        shopping={shopping} listId={listId}
         onAddItem={handleAddItem}
         onReactivateItem={handleReactivateItem}
         isLoading={addItemMutation.isPending}
@@ -1077,5 +1099,6 @@ export default function GroceryList() {
         itemCount={items.length}
       />
     </div>
+    </PriceHints.Provider>
   );
 }

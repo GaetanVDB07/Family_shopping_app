@@ -1,0 +1,91 @@
+import { createHash } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { brusselsDate, sameBarcode } from "../../shared/product.js";
+import { productKey, uniqueProduct, packageCount } from "../../shared/receipt-matching.js";
+import type { ShoppingAction } from "../../shared/shopping.js";
+import type { Transaction } from "./database.js";
+import { HttpError } from "./http.js";
+
+type Receipt = Extract<ShoppingAction, { action: "recordReceipt" }>;
+type Candidate = {
+  id: number | null; purchase: string | null; name: string; barcode: string | null;
+  quantity: string | null; unit: string | null; completed: boolean;
+};
+
+export function receiptFingerprint(input: Receipt) {
+  // Deliberately exclude list, barcode enrichment and row order. Re-uploading
+  // a ticket via another family member should not create a second expense.
+  const lines = input.lines.map(l => JSON.stringify([productKey(l.name), l.quantity ?? 1, l.cents])).sort();
+  return createHash("sha256").update(JSON.stringify([input.store, input.day, input.totalCents, lines])).digest("hex");
+}
+
+// Called inside the same family-locked transaction as the store price insert.
+export async function recordSpending(tx: Transaction, familyId: string, input: Receipt) {
+  const { rows: [receipt] } = await tx.execute<{ id: string }>(sql`
+    INSERT INTO shopping_private.receipts (family_id, store, day, total_cents, fingerprint)
+    VALUES (${familyId}, ${input.store}, ${input.day}, ${input.totalCents}, ${receiptFingerprint(input)})
+    ON CONFLICT (family_id, fingerprint) DO NOTHING RETURNING id
+  `);
+  if (!receipt) return false;
+
+  const list = input.listId ?? null;
+  const { rows } = await tx.execute<Candidate>(sql`
+    SELECT g.id, p.id AS purchase, g.name, g.barcode, g.quantity, g.unit, g.completed
+    FROM public.grocery_items g
+    LEFT JOIN shopping_private.purchases p ON p.family_id = g.family_id AND p.item_id = g.id
+    WHERE g.family_id = ${familyId} AND g.list_id IS NOT DISTINCT FROM ${list}::text
+      AND g.archived_at IS NULL AND p.receipt_id IS NULL
+      AND ((g.completed AND (g.completed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Brussels')::date = ${input.day})
+        OR (NOT g.completed AND ${input.day === brusselsDate()}))
+    UNION ALL
+    SELECT NULL, id, name, barcode, quantity, unit, true
+    FROM shopping_private.purchases
+    WHERE family_id = ${familyId} AND list_id IS NOT DISTINCT FROM ${list}::text
+      AND item_id IS NULL AND receipt_id IS NULL
+      AND (purchased_at AT TIME ZONE 'Europe/Brussels')::date = ${input.day}
+  `);
+  const linked = new Map<Candidate, number>();
+  const aliases = new Map<string, Candidate>();
+  for (const line of input.lines) {
+    const item = line.matchId ? rows.find(r => r.id === line.matchId)
+      : uniqueProduct(line, rows.filter(r => line.matchId === undefined || r.id === null));
+    if (line.matchId && (!item || (item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)))) {
+      throw new HttpError(409, "De lijst is gewijzigd. Controleer de gekoppelde producten.");
+    }
+    if (!item) continue;
+    if (!line.matchId && !item.completed && packageCount(item) !== (line.quantity ?? 1)) continue;
+    linked.set(item, (linked.get(item) ?? 0) + line.cents * (line.quantity ?? 1));
+    if (line.matchId && productKey(line.name) !== productKey(item.name)) {
+      aliases.set(productKey(line.name), item);
+    }
+    line.barcode ??= item.barcode;
+  }
+  const purchases = [...linked.keys()].flatMap(r => r.purchase ? [r.purchase] : []);
+  if (purchases.length) await tx.execute(sql`
+    UPDATE shopping_private.purchases SET receipt_id = ${receipt.id}
+    WHERE family_id = ${familyId} AND id = ANY(${sql.param(purchases)}::uuid[])
+  `);
+  const values = [...linked].flatMap(([r, cents]) =>
+    r.id ? [sql`(${r.id}::integer, ${cents <= 999999 ? cents : null}::integer)`] : []);
+  if (values.length) await tx.execute(sql`
+    WITH matched AS (
+      UPDATE public.grocery_items g SET completed = true, completed_at = coalesce(g.completed_at, now() AT TIME ZONE 'UTC'),
+        price_cents = coalesce(v.cents, g.price_cents)
+      FROM (VALUES ${sql.join(values, sql`, `)}) v(id, cents)
+      WHERE g.family_id = ${familyId} AND g.id = v.id
+      RETURNING g.*
+    )
+    INSERT INTO shopping_private.purchases
+      (family_id, item_id, list_id, name, barcode, quantity, unit, price_cents, purchased_at, receipt_id)
+    SELECT family_id, id, list_id, name, barcode, quantity, unit, price_cents, completed_at AT TIME ZONE 'UTC', ${receipt.id}
+    FROM matched WHERE price_cents IS NOT NULL
+    ON CONFLICT (family_id, item_id) DO UPDATE SET receipt_id = excluded.receipt_id, price_cents = excluded.price_cents
+  `);
+  if (aliases.size) await tx.execute(sql`
+    INSERT INTO shopping_private.receipt_aliases (family_id, store, label, product, barcode)
+    VALUES ${sql.join([...aliases].map(([label, item]) =>
+      sql`(${familyId}, ${input.store}, ${label}, ${item.name}, ${item.barcode})`), sql`, `)}
+    ON CONFLICT (family_id, store, label) DO UPDATE SET product = excluded.product, barcode = excluded.barcode
+  `);
+  return true;
+}

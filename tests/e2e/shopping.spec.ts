@@ -169,6 +169,42 @@ test('lists isolate bulk operations and preserve family purchase history', async
     await patch({ completed: false });
     expect((await read()).purchases).toHaveLength(2);
     expect((await owner('GET', 'shopping/' + other.id)).purchases).toEqual([]);
+
+    // A real checkout and a simultaneous second import must count once.
+    await write(favorites);
+    const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' });
+    await member('PATCH', 'grocery-items/' + main.id, { familyId, completed: true });
+    const bread = await member('POST', 'grocery-items', { familyId, name: 'Brood' }, 201);
+    const priorPurchases = (await read()).purchases;
+    const paid = { ...receipt, day, totalCents: 501, listId: null, lines: [
+      { name: 'MELK VOL 1L', cents: 159, quantity: 2, matchId: main.id, discounted: false, barcode: null },
+      { name: 'Brood', cents: 205, quantity: 1, matchId: bread.id, discounted: true, barcode: null },
+    ] };
+    await owner('POST', shopping, { ...paid, listId }, 409);
+    expect((await read()).receipts).toHaveLength(0);
+    const both = await Promise.all([write(paid), member('POST', shopping, { ...paid, lines: [...paid.lines].reverse() })]);
+    expect(both.filter(data => data.duplicateReceipt)).toHaveLength(1);
+    const after = await read();
+    expect(after.receipts).toEqual([{ day, store: 'ALDI', totalCents: 501 }]);
+    expect(after.purchases).toEqual(priorPurchases.filter((p: { listId: string | null }) => p.listId !== null));
+    expect(after.aliases).toContainEqual(expect.objectContaining({ store: 'ALDI', label: 'melk vol 1l', product: 'Melk' }));
+    expect(after.priceHints).toContainEqual(expect.objectContaining({ name: 'MELK VOL 1L', cents: 159 }));
+    expect(after.priceHints.some((p: { discounted: boolean }) => p.discounted)).toBe(false);
+    expect((await owner('GET', 'grocery-items/' + familyId))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: bread.id, completed: true, priceCents: 205 }),
+      expect.objectContaining({ id: main.id, completed: true, priceCents: 318 }),
+    ]));
+    expect((await owner('GET', 'shopping/' + other.id)).receipts).toEqual([]);
+    const reopen = await member('PATCH', 'grocery-items/' + main.id, { familyId, completed: false });
+    expect(reopen.priceCents).toBeNull();
+    await member('PATCH', 'grocery-items/' + main.id, { familyId, completed: true });
+    expect((await read()).purchases).toEqual(after.purchases);
+    const fresh = await member('POST', 'grocery-items', { familyId, name: 'Eieren' }, 201);
+    const old = { ...paid, day: '2025-01-02', totalCents: 299,
+      lines: [{ name: 'Eieren', cents: 299, discounted: false, barcode: null }] };
+    await owner('POST', shopping, { ...old, lines: [{ ...old.lines[0], matchId: fresh.id }] }, 409);
+    await write(old);
+    expect(await owner('GET', 'grocery-items/' + familyId)).toContainEqual(expect.objectContaining({ id: fresh.id, completed: false }));
   } finally {
     if (users[0]) await admin.from('families').delete().eq('created_by', users[0]);
     await Promise.all(users.map(id => admin.auth.admin.deleteUser(id)));

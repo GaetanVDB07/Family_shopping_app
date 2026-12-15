@@ -11,6 +11,11 @@ export interface ShoppingPreferences {
   budgetCents: number | null;
 }
 export interface ShoppingData extends ShoppingPreferences {
+  receipts?: { store: string; day: string; totalCents: number }[];
+  aliases?: { store: string; label: string; product: string; barcode: string | null }[];
+  priceHints?: StorePrice[];
+  duplicateReceipt?: boolean;
+  linkedItems?: number[];
   aiReceipts?: boolean;
   favoriteStores: Retailer[];
   sparStore?: string | null;
@@ -24,8 +29,10 @@ export interface ShoppingData extends ShoppingPreferences {
 export type ShoppingAction =
   | { action: "favoriteStores"; stores: Retailer[]; sparStore?: string | null }
   | ({ action: "recordStorePrice" } & Omit<StorePrice, "id">)
-  | { action: "recordReceipt"; store: string; day: string;
-      lines: Pick<StorePrice, "name" | "barcode" | "cents" | "discounted">[] }
+  | { action: "recordReceipt"; store: string; day: string; totalCents?: number; listId?: string | null;
+      lines: (Pick<StorePrice, "name" | "barcode" | "cents" | "discounted"> & {
+        quantity?: number; matchId?: number | null;
+      })[] }
   | { action: "removeStorePrice"; id: string }
   | { action: "createList"; name: string }
   | ({ action: "preferences" } & ShoppingPreferences)

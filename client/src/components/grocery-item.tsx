@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { PriceHints } from "@/lib/price-hints";
 import React, { useState, useRef, memo } from "react";
 import { GroceryItem } from "@shared/schema";
 import { formatAddedAt } from "@shared/format-added-at";
@@ -92,6 +94,8 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   dragHandleProps,
   dragHandleRef,
 }: GroceryItemProps) {
+  const hints = useContext(PriceHints);
+  const prices = !item.completed && hints?.label(item);
   const quantityLine = formatQuantityLine(item.quantity, item.unit);
   const addedByDisplay = getGroceryItemAddedByDisplayName(item);
   const [isPressed, setIsPressed] = useState(false);
@@ -335,6 +339,9 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
                   {item.priceCents != null && <span className="family-ink tabular-nums">{formatEuro(item.priceCents)}</span>}
                 </div>
               )}
+              {prices && <p className="mt-1 text-xs font-medium family-ink [overflow-wrap:anywhere]">
+                Per stuk · {prices}
+              </p>}
               {item.notes ? (
                 <span className="text-sm mt-1 block break-words whitespace-pre-wrap text-muted-foreground">
                   {item.notes}

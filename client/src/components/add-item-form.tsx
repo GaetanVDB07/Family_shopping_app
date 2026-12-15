@@ -1,13 +1,18 @@
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, ScanBarcode } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { maxLengthInputProps, toastApiError } from "@/lib/api-error";
 import { GroceryItem } from "@shared/schema";
 import { parsePriceCents } from "@/lib/euro";
 
+import type { ShoppingData } from "@shared/shopping";
+import { PriceHints } from "@/lib/price-hints";
+import { isDue } from "@/lib/shopping-insights";
+
 interface AddItemOptions {
+  barcode?: string;
   priceCents?: number;
   notes?: string;
   quantity?: string;
@@ -17,6 +22,10 @@ interface AddItemOptions {
 export const ADD_ITEM_INPUT_ID = "new-item-name";
 
 interface AddItemFormProps {
+  onScan?: () => void;
+  shopping?: ShoppingData;
+  listId?: string | null;
+  onWeekly?: (id: string) => Promise<void>;
   onAddItem: (name: string, addedBy: string, options?: AddItemOptions) => Promise<void>;
   onReactivateItem: (itemId: number) => void | Promise<void>;
   isLoading: boolean;
@@ -27,7 +36,9 @@ interface AddItemFormProps {
 
 interface MatchingExistingItem {
   displayName: string;
-  reactivateId: number;
+  reactivateId?: number;
+  barcode?: string | null;
+  weekly?: ShoppingData["recurring"][number];
   recency: number;
 }
 
@@ -46,8 +57,9 @@ export function AddItemForm({
   isLoading,
   existingItems,
   historyItems = [],
-  onSuggestionsActiveChange,
+  onSuggestionsActiveChange, shopping, listId = null, onScan, onWeekly,
 }: AddItemFormProps) {
+  const hints = React.useContext(PriceHints);
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("");
   const [unit, setUnit] = useState("");
@@ -73,9 +85,8 @@ export function AddItemForm({
 
   const matchingExistingItems = useMemo<MatchingExistingItem[]>(() => {
     const query = name.trim().toLowerCase();
-    if (!query) {
-      return [];
-    }
+    if (!query && !(isFocused && shopping)) return [];
+    const pending = new Set(existingItems.filter(i => !i.completed).map(i => normalizeItemName(i.name)));
 
     const suggestionSource = historyItems.length > 0
       ? historyItems
@@ -90,7 +101,7 @@ export function AddItemForm({
       }
 
       const normalized = itemName.toLowerCase();
-      if (!normalized.includes(query)) {
+      if (pending.has(normalizeItemName(itemName)) || !normalized.includes(query)) {
         continue;
       }
 
@@ -99,7 +110,7 @@ export function AddItemForm({
       if (!existingMatch || recency > existingMatch.recency) {
         matches.set(normalized, {
           displayName: itemName,
-          reactivateId: item.id,
+          reactivateId: item.id, barcode: item.barcode,
           recency,
         });
         continue;
@@ -110,10 +121,23 @@ export function AddItemForm({
       }
     }
 
+    for (const product of hints?.suggest ?? []) {
+      const key = normalizeItemName(product.name);
+      if (query && key.includes(query) && !pending.has(key) && !matches.has(key)) {
+        matches.set(key, { displayName: product.name, recency: Date.parse(product.day),
+          barcode: hints?.label(product) ? product.barcode : null });
+      }
+    }
+    for (const entry of shopping?.recurring ?? []) {
+      const key = normalizeItemName(entry.name);
+      if (entry.listId === listId && isDue(entry.lastAddedAt) && !pending.has(key) && key.includes(query)) {
+        matches.set(key, { displayName: entry.name, barcode: entry.barcode, weekly: entry, recency: Number.MAX_SAFE_INTEGER });
+      }
+    }
     return Array.from(matches.values())
       .sort((a, b) => b.recency - a.recency)
-      .slice(0, 6);
-  }, [existingItems, historyItems, name]);
+      .slice(0, query ? 6 : 3);
+  }, [existingItems, historyItems, name, shopping, hints, listId, isFocused]);
 
   const activeDuplicateItem = useMemo(() => {
     const normalizedName = normalizeItemName(name);
@@ -255,8 +279,17 @@ export function AddItemForm({
     if (isSubmitting || isLoading) return;
     setIsSubmitting(true);
     try {
-      const request = onReactivateItem(match.reactivateId);
-      if (request) await request;
+      if (match.reactivateId != null) {
+        const request = onReactivateItem(match.reactivateId);
+        if (request) await request;
+      } else {
+        await onAddItem(match.displayName, "Familie", {
+          barcode: match.barcode ?? undefined, quantity: match.weekly?.quantity ?? undefined, unit: match.weekly?.unit ?? undefined,
+        });
+        if (match.weekly) await onWeekly?.(match.weekly.id).catch(() => {
+          toast({ title: "Toegevoegd", description: "De wekelijkse herinnering kon niet bijgewerkt worden." });
+        });
+      }
       resetDraft();
     } catch {
       // The list mutation reports the error. Keep this draft intact for a retry.
@@ -308,6 +341,8 @@ export function AddItemForm({
                 {...maxLengthInputProps(200, toast)}
               />
             </div>
+            {onScan && !canSubmit && <Button type="button" size="icon" variant="outline" aria-label="Scan"
+              className="shrink-0 rounded-xl" onClick={onScan}><ScanBarcode aria-hidden /></Button>}
             <Button
               type="submit"
               disabled={isLoading || isSubmitting || !canSubmit}
@@ -335,12 +370,13 @@ export function AddItemForm({
           {matchingExistingItems.length > 0 && !activeDuplicateItem ? (
             <div className="animate-in fade-in slide-in-from-bottom-1 duration-150">
               <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
-                Eerder gekocht
+                {shopping ? "Suggesties" : "Eerder gekocht"}
               </div>
               <div className="flex flex-wrap gap-2">
                 {matchingExistingItems.map((match) => (
                   <button
                     key={match.displayName}
+                    onPointerDown={event => { if (!name) event.preventDefault(); }}
                     type="button"
                     onMouseDown={(event) => {
                       // Keep focus in the input; the click handler selects.
@@ -350,6 +386,9 @@ export function AddItemForm({
                     className="min-h-11 max-w-full [overflow-wrap:anywhere] px-3 py-2 text-sm bg-muted hover:bg-primary/10 rounded-2xl border border-border transition-colors"
                   >
                     {match.displayName}
+                    {match.weekly && <span className="ml-1 text-xs">· Wekelijks</span>}
+                    {hints?.label({ name: match.displayName, barcode: match.barcode }) &&
+                      <span className="block text-xs text-muted-foreground">{hints.label({ name: match.displayName, barcode: match.barcode })}</span>}
                   </button>
                 ))}
               </div>

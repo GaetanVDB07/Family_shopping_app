@@ -11,6 +11,7 @@ export interface ProductLookup {
   unavailable: string[];
 }
 
+const brusselsCalendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Brussels" });
 export function brusselsDate(now = new Date()) {
-  return now.toLocaleDateString("sv-SE", { timeZone: "Europe/Brussels" });
+  return brusselsCalendar.format(now);
 }

@@ -46,6 +46,10 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
     if (getActiveUserId() !== userId) return;
     await client.cancelQueries({ queryKey });
     client.setQueryData(queryKey, updated);
+    if (input.action === "recordReceipt" && input.totalCents) {
+      await client.invalidateQueries({ queryKey: ["/api/grocery-items", familyId] });
+      if (updated.duplicateReceipt) throw Object.assign(new Error("Kasticket al verwerkt"), { duplicateReceipt: true });
+    }
     if (input.action === "createList") {
       const match = updated.lists.find(list => list.name === input.name.trim());
       if (match) select(match.id);

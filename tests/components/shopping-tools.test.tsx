@@ -2,13 +2,23 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GroceryItem } from "@shared/schema";
 import type { ShoppingData } from "@shared/shopping";
-import { ShoppingTools } from "@/components/shopping-tools";
+import { useState } from "react";
+import { ShoppingTools as ToolDialogs, type ShoppingToolsProps } from "@/components/shopping-tools";
 import { formatEuro } from "@/lib/euro";
 import { brusselsDate } from "@shared/product";
 
 vi.mock("@/lib/barcode-decoder", () => ({
   decodeBarcodes: vi.fn(),
 }));
+
+function ShoppingTools(props: ShoppingToolsProps) {
+  const [active, setActive] = useState<string>();
+  return <>
+    {["Tips", "Scan", "Prijzen", "Budget"].map(name =>
+      <button key={name} onClick={() => setActive(name)}>{name}</button>)}
+    <ToolDialogs {...props} active={active} setActive={setActive} />
+  </>;
+}
 
 const item: GroceryItem = {
   id: 5, name: "Melk", quantity: "2", unit: "liter", notes: null, completed: false,

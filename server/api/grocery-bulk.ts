@@ -1,7 +1,7 @@
 import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { groceryItems } from '../../shared/schema.js';
 import { bulkListRequestSchema, cleanupDuplicatesRequestSchema, reorderGroceryItemsRequestSchema } from '../../shared/api-validation.js';
-import { listFilter, requestedList, updatePurchases } from './shopping.js';
+import { listFilter, reopenedPrice, requestedList, updatePurchases } from './shopping.js';
 import { authenticateUser } from './auth.js';
 import type { Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
@@ -147,6 +147,7 @@ export async function handleMarkAllItemsPending(req: ApiRequest, res: ApiRespons
       .set({
         completed: false,
         completedAt: null,
+        priceCents: reopenedPrice,
         addedAt: now,
         addedBy: user.id,
         addedByName,
@@ -159,7 +160,7 @@ export async function handleMarkAllItemsPending(req: ApiRequest, res: ApiRespons
       ))
       .returning();
 
-    await updatePurchases(tx, familyId, updatedItems.filter(row => row.priceCents != null).map(row => row.id), 'undo');
+    await updatePurchases(tx, familyId, updatedItems.map(row => row.id), 'undo');
     return {
       message: 'All items marked as pending',
       updatedCount: updatedItems.length,
