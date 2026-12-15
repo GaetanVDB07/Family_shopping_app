@@ -61,7 +61,11 @@ De server hergebruikt de winkelgids maximaal twaalf uur en de folder maximaal vi
 
 Bij ingeschakelde AI kies je per foto. Schuif de lijn onder het totaal en boven de betaalgegevens. Alles boven de lijn is zichtbaar voor OpenAI. Kies **Zelf invullen** als er nog privégegevens zichtbaar zijn. Pas na **Met OpenAI Terra scannen** stuurt de app de uitsnede als nieuwe JPEG zonder de oorspronkelijke fotometadata via de server naar GPT-6.1 Terra. Ook een mislukte scan kan API-tegoed kosten. Shopy bewaart de foto niet. De aanvraag gebruikt `store: false`. OpenAI kan inhoud volgens het [API-gegevensbeleid](https://developers.openai.com/api/docs/guides/your-data) doorgaans tot 30 dagen bewaren voor misbruikcontrole.
 
-Als de scan mislukt, verschijnt een waarschuwing. Er wordt niets geboekt. De foto blijft in het venster staan. Tik op **Opnieuw scannen met Terra** of **Zelf invullen**. Shopy probeert het niet automatisch opnieuw.
+Als de eerste scan mislukt, verschijnt een waarschuwing. Er wordt niets geboekt. De foto blijft in het venster staan. Tik op **Opnieuw scannen met Terra** of **Zelf invullen**.
+
+Als de productregels samen afwijken van het gedrukte totaal, kan Shopy dezelfde uitsnede één keer extra naar Terra sturen. Terra leest de datum en de bedragen opnieuw zonder de eerdere uitkomst te zien. Ook deze controle telt mee voor het maandbudget. Bij een ontbrekend totaal, een lege scan of een afgekapt ticket slaat Shopy de extra controle over.
+
+Leest Terra precies één gewone productprijs anders en kloppen het aantal regels, het gedrukte totaal en de nieuwe som? Shopy toont de voorgestelde prijs bij die regel. Controleer de regel op de foto en bevestig vóór het bewaren. Bij meerdere verschillen, onvoldoende budget of een mislukte controle blijven de eerste gegevens staan om zelf na te kijken.
 
 Controleer de suggesties, vooral aantallen, gewichten, kortingen en de gekozen vestiging. Het bedrag in het invoerveld is de prijs per verpakking. Bij meerdere verpakkingen vergelijkt Shopy het aantal en de gedrukte stukprijs met het regelbedrag. Bij twijfel blijft de regel uitgevinkt. Bij een betaling met bijvoorbeeld twee maaltijdcheques gebruik je het volledige bedrag bij **Te betalen**. Shopy bewaart de geselecteerde prijzen en, tenzij je alleen prijzen kiest, het ticketbedrag en de bijbehorende koppelingen.
 

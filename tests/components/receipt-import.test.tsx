@@ -162,6 +162,22 @@ it("reconciles an edited quantity but records only the unit price", async () => 
   }));
 });
 
+it("shows a proposed correction and asks for confirmation before saving a balanced ticket", async () => {
+  const { onAction } = openTicket();
+  await startScan({ ...sample, day: brusselsDate(), total: 1256,
+    lines: [{ name: "Rumsteak", cents: 1256, rechecked: true }] });
+  expect(await screen.findByText(/Terra las bij de tweede scan/)).toBeVisible();
+  expect(screen.getByLabelText("Prijs 1 in euro")).toHaveValue("12,56");
+  const save = screen.getByRole("button", { name: "Kasticket bewaren" });
+  expect(save).toBeDisabled();
+  expect(onAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Controleer de nieuwe prijs op regel 1/ }));
+  fireEvent.click(save);
+  await screen.findByText("Opgeslagen");
+  expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ totalCents: 1256,
+    lines: [{ name: "Rumsteak", cents: 1256, quantity: 1, matchId: null, barcode: null, discounted: false }] }));
+});
+
 it("requires a deliberate separate purchase and keeps its confirmation on a network retry", async () => {
   const { onAction } = openTicket();
   onAction.mockRejectedValueOnce({ duplicateReceipt: true, receiptConflict: { exact: false, count: 1 } })

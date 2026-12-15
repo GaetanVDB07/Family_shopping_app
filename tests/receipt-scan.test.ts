@@ -34,7 +34,7 @@ async function read(data: object) {
 // Mirrors the facts in the draft that the app needs before it saves without review.
 function savesItself(ticket: Ticket) {
   return !!ticket.chain && ticket.day === "2026-12-15" && !ticket.hasDiscount && !ticket.truncated && ticket.lines.length > 0 &&
-    ticket.lines.every(line => line.name && line.cents && !line.warning && !line.discounted) &&
+    ticket.lines.every(line => line.name && line.cents && !line.warning && !line.discounted && !line.rechecked) &&
     ticket.total === ticket.lines.reduce((sum, line) => sum + line.cents * (line.quantity ?? 1), 0);
 }
 // Moves past the per-minute scan limit between tests without waiting.
@@ -147,9 +147,74 @@ it.each<[string, object]>([
   expect(savesItself(ticket)).toBe(false);
 });
 it("reports a total that differs from the rows without balancing either side", async () => {
-  const ticket = await read({ total: 415 });
+  reply({ ...clean, total: 415 });
+  api.mockRejectedValueOnce(new Error("network"));
+  const ticket = await scan() as unknown as Ticket;
   expect(ticket).toMatchObject({ total: 415, lines: [{ cents: 315, quantity: 1 }] });
+  expect(api).toHaveBeenCalledTimes(2);
   expect(savesItself(ticket)).toBe(false);
+});
+it("rechecks the same crop independently, including repeated lines, quantities and a linked discount", async () => {
+  const steak = { ...item, name: "Rumsteak", netCents: 1266 };
+  reply({ ...clean, day: null, hasDiscount: true, total: 3178, items: [
+    steak, { ...steak, netCents: 918 }, { ...item, quantity: 2, unitCents: 315, netCents: 630 },
+    { ...item, name: "Aardappelen", netCents: 374, discounted: true },
+  ] });
+  reply({ day: "2026-12-02", total: 3178, amounts: [1256, 918, 630, 374], truncated: false });
+  const result = await scan() as unknown as Ticket;
+  expect(result).toMatchObject({ day: "2026-12-02", total: 3178, hasDiscount: true, lines: [
+    { name: "Rumsteak", cents: 1256, rechecked: true }, { name: "Rumsteak", cents: 918 },
+    { quantity: 2, cents: 315 }, { discounted: true, cents: 374 },
+  ] });
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(execute).toHaveBeenCalledTimes(4);
+  expect(getUserFamilyMembership).toHaveBeenCalledTimes(2);
+  const body = JSON.parse(api.mock.calls[1][1].body);
+  expect(body).toMatchObject({ store: false, model: "gpt-6.1-terra",
+    input: [{ content: [{ image_url: "data:image/jpeg;base64," + jpeg }] }],
+    text: { format: { strict: true, name: "receipt_amounts" } } });
+  expect(JSON.stringify(body)).not.toMatch(/1266|3178|Rumsteak/);
+});
+it("requires confirmation even when a re-read balances an otherwise clean ticket", async () => {
+  reply({ ...clean, total: 305 });
+  reply({ day: clean.day, total: 305, amounts: [305], truncated: false });
+  const ticket = await scan() as unknown as Ticket;
+  expect(ticket.lines[0]).toMatchObject({ cents: 305, rechecked: true });
+  expect(savesItself(ticket)).toBe(false);
+});
+it.each([
+  { day: "2026-12-14" }, { total: 630 }, { truncated: true }, { amounts: [620] },
+  { amounts: [300, 320] }, { amounts: [315, null] }, { amounts: [315, 315] },
+  { amounts: [315, 299] }, { amounts: [315, 305], unknown: true },
+])("retains the first draft for a conflicting or unusable verification %o", async override => {
+  reply({ ...clean, total: 620, items: [item, item] });
+  reply({ day: clean.day, total: 620, amounts: [315, 305], truncated: false, ...override });
+  const ticket = await scan() as unknown as Ticket;
+  expect(ticket.lines.map(line => line.cents)).toEqual([315, 315]);
+  expect(ticket.lines.some(line => line.rechecked)).toBe(false);
+  expect(api).toHaveBeenCalledTimes(2);
+});
+it("keeps a confirmed unit price even if another row total would balance", async () => {
+  reply({ ...clean, total: 625, items: [{ ...item, quantity: 2, unitCents: 315, netCents: 630 }] });
+  reply({ day: clean.day, total: 625, amounts: [625], truncated: false });
+  expect(await scan()).toMatchObject({ lines: [{ quantity: 2, cents: 315 }] });
+});
+it("returns the original mismatch if the budget cannot cover a second scan", async () => {
+  execute.mockResolvedValueOnce({ rows: [{ month: "2026-12-01" }] })
+    .mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
+  expect(await read({ total: 305 })).toMatchObject({ total: 305, lines: [{ cents: 315 }] });
+  expect(execute).toHaveBeenCalledTimes(3);
+  expect(api).toHaveBeenCalledOnce();
+});
+it("does not re-send a crop after the shopper loses access", async () => {
+  vi.mocked(getUserFamilyMembership).mockResolvedValueOnce({} as Awaited<ReturnType<typeof getUserFamilyMembership>>)
+    .mockRejectedValueOnce(new HttpError(403, "removed"));
+  await expect(read({ total: 305 })).rejects.toMatchObject({ status: 403 });
+  expect(api).toHaveBeenCalledOnce();
+});
+it("skips verification for balanced, empty, incomplete and missing-total drafts", async () => {
+  for (const data of [{}, { items: [] }, { total: 100, truncated: true }, { total: null }]) await read(data);
+  expect(api).toHaveBeenCalledTimes(4);
 });
 it("leaves out an uncertain store and an uncertain, malformed or future day", async () => {
   const ticket = await read({ uncertainFields: ["chain", "day", "day"] });

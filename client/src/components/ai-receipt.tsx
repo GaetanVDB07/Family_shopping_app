@@ -62,7 +62,7 @@ export function AiReceipt({ familyId, preview, online, onRead, onRetry, onManual
     setError("");
     try {
       const response = await apiRequest("POST", "/api/shopping/" + familyId + "/receipt-scan",
-        { jpeg }, AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)]));
+        { jpeg }, AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]));
       const ticket: Ticket = await response.json();
       if (controller.signal.aborted) return;
       if (ticket.lines.length) onRead(ticket);
@@ -101,7 +101,8 @@ export function AiReceipt({ familyId, preview, online, onRead, onRetry, onManual
         onChange={event => setCut(Number(event.target.value))} />
     </label>
     <p className="text-muted-foreground">Schuif de lijn tot onder het totaal. Hou betaalgegevens buiten beeld.
-      Bij een AI-scan gaat alleen het deel boven de lijn naar OpenAI. Dit kan API-tegoed kosten.</p>
+      Alleen het deel boven de lijn gaat naar OpenAI. Bij een afwijkend totaal controleert Terra die uitsnede
+      één keer extra. Beide scans kunnen API-tegoed kosten.</p>
     {(!online || error) && <p role="alert" className="text-destructive">
       {online ? error : "Je bent offline. Maak opnieuw verbinding om te scannen."}
     </p>}

@@ -67,9 +67,11 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
     const match = uniqueProduct(product, candidates);
     if (match && (match.completed || packageCount(match) === Number(line.quantity))) return match;
   });
+  const rechecked = ticket.lines.findIndex(line => line.rechecked);
   const reason = total && sum !== total
     ? "Verschil van " + formatEuro(Math.abs(sum - total))
     : ticket.truncated ? "Onvolledig ticket"
+    : rechecked >= 0 ? "Controleer de nieuwe prijs op regel " + (rechecked + 1)
     : !manual && ticket.total == null ? "Geen ticketbedrag herkend" : "";
   const invalidIndex = lines.findIndex(line => line.selected && (
     !line.name.trim() || !validQuantity(line.quantity) || !parsePriceCents(line.amount) ||
@@ -193,7 +195,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
         <p className="text-xs text-muted-foreground">{compact ? "Tik op een regel om die aan te passen." : "Controleer de prijs per verpakking."}
           {!pricesOnly && candidates.length > 0 && " Gekoppelde producten worden afgevinkt en niet dubbel geteld."}</p>
       </div>
-      {lines.map((line, index) => compact && index < ticket.lines.length && !line.warning && !expanded.has(index)
+      {lines.map((line, index) => compact && index < ticket.lines.length && index !== rechecked && !line.warning && !expanded.has(index)
         ? <div key={index} className="flex min-w-0 items-center border-b py-1" tabIndex={-1}
             ref={index === Math.max(0, invalidIndex) ? firstProblem : undefined}>
             <label className="flex size-11 shrink-0 items-center">
@@ -212,6 +214,9 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
         : <div key={index} tabIndex={-1}
         ref={index === Math.max(0, invalidIndex) ? firstProblem : undefined}
         className="grid min-w-0 gap-1 border-b pb-2">
+        {index === rechecked && <p className="font-medium text-amber-800 dark:text-amber-300">
+          Regel {index + 1} · Terra las bij de tweede scan een ander bedrag. Controleer de prijs op je foto.
+        </p>}
         <div className="flex min-w-0 items-center">
           <label className="flex size-11 shrink-0 cursor-pointer items-center justify-start">
             <input type="checkbox" className="size-5 accent-primary" aria-label={"Regel " + (index + 1) + " bewaren"}
