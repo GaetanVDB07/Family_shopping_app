@@ -25,11 +25,11 @@ export async function handlePriceHistory(req: ApiRequest, res: ApiResponse, id: 
     (${before.day}::date, ${before.createdAt}::timestamptz, ${before.id}::uuid)` : sql``;
   const order = sql`observed_on DESC, created_at DESC, id DESC`;
   // Keep the latest ordinary price for each chain even after many promotions.
-  // Sort receipts before shelf prices on the same day, matching storeReference.
+  // Rank receipts first so recent shelf entries cannot displace the last paid price.
   const entries = "barcode" in input ? sql`
     SELECT * FROM (
       SELECT *, row_number() OVER (PARTITION BY store, discounted
-        ORDER BY observed_on DESC, (source = 'receipt') DESC, created_at DESC, id DESC) AS position
+        ORDER BY (source = 'receipt') DESC, observed_on DESC, created_at DESC, id DESC) AS position
       FROM shopping_private.store_prices
       WHERE family_id = m.family_id AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
         AND barcode IS NOT NULL AND lpad(barcode, 14, '0') = ${input.barcode.padStart(14, "0")}

@@ -21,12 +21,26 @@ export function receiptFingerprint(input: Receipt) {
 
 // Called inside the same family-locked transaction as the store price insert.
 export async function recordSpending(tx: Transaction, familyId: string, input: Receipt) {
+  const canonical = receiptFingerprint(input);
+  // The family write lock makes the observed count a one-use confirmation.
+  // Two shoppers confirming the same second purchase (or a lost response)
+  // cannot both advance the count. Keep the original fingerprint for retries.
+  const { rows: [prior] } = await tx.execute<{ count: number; exact: boolean }>(sql`
+    SELECT count(*)::int AS count, coalesce(bool_or(fingerprint = ${canonical}), false) AS exact
+    FROM shopping_private.receipts
+    WHERE family_id = ${familyId} AND day = ${input.day}
+      AND store = ${input.store} AND total_cents = ${input.totalCents}
+  `);
+  if (prior.count && prior.count !== input.confirmedReceiptCount) return prior;
+  const fingerprint = prior.exact
+    ? createHash("sha256").update(canonical + "/" + prior.count).digest("hex")
+    : canonical;
   const { rows: [receipt] } = await tx.execute<{ id: string }>(sql`
     INSERT INTO shopping_private.receipts (family_id, store, day, total_cents, fingerprint)
-    VALUES (${familyId}, ${input.store}, ${input.day}, ${input.totalCents}, ${receiptFingerprint(input)})
+    VALUES (${familyId}, ${input.store}, ${input.day}, ${input.totalCents}, ${fingerprint})
     ON CONFLICT (family_id, fingerprint) DO NOTHING RETURNING id
   `);
-  if (!receipt) return false;
+  if (!receipt) throw new HttpError(409, "Controleer of dit kasticket al bewaard is.");
 
   const list = input.listId ?? null;
   const { rows } = await tx.execute<Candidate>(sql`
@@ -47,9 +61,13 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
   const linked = new Map<Candidate, number>();
   const aliases = new Map<string, Candidate>();
   for (const line of input.lines) {
+    if (line.skipMatch) continue;
     const item = line.matchId ? rows.find(r => r.id === line.matchId)
       : uniqueProduct(line, rows.filter(r => line.matchId === undefined || r.id === null));
-    if (line.matchId && (!item || (item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)))) {
+    const expected = line.expectedItem;
+    if (line.matchId && (!item || (item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)) ||
+        (expected && (expected.name !== item.name || expected.quantity !== item.quantity ||
+          expected.unit !== item.unit || expected.barcode !== item.barcode)))) {
       throw new HttpError(409, "De lijst is gewijzigd. Controleer de gekoppelde producten.");
     }
     if (!item) continue;
@@ -87,5 +105,4 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
       sql`(${familyId}, ${input.store}, ${label}, ${item.name}, ${item.barcode})`), sql`, `)}
     ON CONFLICT (family_id, store, label) DO UPDATE SET product = excluded.product, barcode = excluded.barcode
   `);
-  return true;
 }

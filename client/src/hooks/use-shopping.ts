@@ -42,13 +42,25 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
     } catch { /* The full list remains usable online. */ }
   }, [userId, familyId, shopping.lists, listId, revoked, client]);
   const act = async (input: ShoppingAction) => {
-    const updated: ShoppingData = await (await apiRequest("POST", endpoint, input)).json();
+    let updated: ShoppingData;
+    try {
+      updated = await (await apiRequest("POST", endpoint, input)).json();
+    } catch (error) {
+      if (input.action === "recordReceipt" && (error as { status?: number })?.status === 409 &&
+          getActiveUserId() === userId) {
+        await Promise.all([client.invalidateQueries({ queryKey }),
+          client.invalidateQueries({ queryKey: ["/api/grocery-items", familyId] })]);
+      }
+      throw error;
+    }
     if (getActiveUserId() !== userId) return;
     await client.cancelQueries({ queryKey });
     client.setQueryData(queryKey, updated);
     if (input.action === "recordReceipt" && input.totalCents) {
       await client.invalidateQueries({ queryKey: ["/api/grocery-items", familyId] });
-      if (updated.duplicateReceipt) throw Object.assign(new Error("Kasticket al verwerkt"), { duplicateReceipt: true });
+      if (updated.duplicateReceipt) throw Object.assign(new Error("Kasticket al verwerkt"), {
+        duplicateReceipt: true, receiptConflict: updated.receiptConflict,
+      });
     }
     if (input.action === "createList") {
       const match = updated.lists.find(list => list.name === input.name.trim());

@@ -197,37 +197,23 @@ test.describe.serial('mobile release flow', () => {
     await expect(page.getByText('Koffie 250 g')).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
     const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' });
-    // Simulate a rotated, low contrast phone photo with a cast shadow and slight defocus.
-    const photo = await page.evaluate(date => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 900; canvas.height = 600;
-      const ctx = canvas.getContext('2d')!;
-      const paper = ctx.createLinearGradient(0, 0, 900, 0);
-      paper.addColorStop(0, '#797979'); paper.addColorStop(.55, '#bdbdbd'); paper.addColorStop(1, '#ebebeb');
-      ctx.fillStyle = paper; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.translate(450, 300);
-      ctx.rotate(12 * Math.PI / 180);
-      ctx.filter = 'blur(1.3px)';
-      ctx.fillStyle = '#373737'; ctx.font = '42px Arial';
-      ctx.fillText('SPAR', -305, -150);
-      ctx.fillText(date.split('-').reverse().join('/'), -305, -80);
-      for (const [i, name] of ['Melk', 'Brood', 'Totaal'].entries()) {
-        ctx.fillText(name, -305, i * 70);
-        ctx.fillText(['1,59', '2,30', '3,89'][i], 185, i * 70);
-      }
-      return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
-    }, day);
+    // This family has no Terra access. Keep the receipt flow usable without sending the photo.
+    const photo = await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]);
     const picker = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Kasticket toevoegen', exact: true }).click();
     await (await picker).setFiles({
       name: 'ticket.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64'),
     });
-    await expect(page.getByLabel('Product 1', { exact: true })).toHaveValue(/Melk/i, { timeout: 20000 });
-    await expect(page.getByLabel('Product 2', { exact: true })).toHaveValue(/Brood/i);
-    await expect(page.getByLabel('Prijs 1 in euro')).toHaveValue('1,59');
-    await expect(page.getByLabel('Prijs 2 in euro')).toHaveValue('2,30');
+    await expect(page.getByRole('alert')).toContainText('niet beschikbaar voor je gezin');
+    await page.getByRole('button', { name: 'Zelf invullen' }).tap();
+    await storeSelect.selectOption('spar-aalter');
+    await page.getByRole('button', { name: 'Vandaag', exact: true }).tap();
+    await page.getByLabel('Product 1', { exact: true }).fill('Melk');
+    await page.getByLabel('Prijs 1 in euro').fill('1,59');
+    await page.getByRole('button', { name: 'Regel toevoegen' }).tap();
+    await page.getByLabel('Product 2', { exact: true }).fill('Brood');
+    await page.getByLabel('Prijs 2 in euro').fill('2,30');
     await expect(page.getByLabel('Aankoopdatum')).toHaveValue(day);
-    await expect(storeSelect).toHaveValue('spar-aalter');
     await page.getByText('Barcode', { exact: true }).first().click();
     await page.getByLabel('Barcode 1').fill('3428271160068');
     const save = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/api/shopping/'));
@@ -241,24 +227,12 @@ test.describe.serial('mobile release flow', () => {
     await expect(page.getByText('Opgeslagen')).toBeVisible();
     const next = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Volgend kasticket' }).click();
-    const sideways = await page.evaluate(() => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 530; canvas.height = 730;
-      const ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = '#333333'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.translate(265, 365); ctx.rotate(Math.PI / 2);
-      ctx.fillStyle = 'white'; ctx.fillRect(-340, -240, 680, 480);
-      ctx.font = '40px monospace'; ctx.fillStyle = '#333333';
-      ctx.fillText('ALDI', -270, -145);
-      ctx.fillText('12/01/2025', -270, -75);
-      ctx.fillText('Appels     3,50', -270, 15);
-      ctx.fillText('Totaal     3,50', -270, 85);
-      return canvas.toDataURL().split(',')[1];
-    });
-    await (await next).setFiles({ name: 'sideways.png', mimeType: 'image/png', buffer: Buffer.from(sideways, 'base64') });
-    await expect(page.getByLabel('Product 1', { exact: true })).toHaveValue(/Appels/i, { timeout: 20000 });
-    await expect(page.getByLabel('Prijs 1 in euro')).toHaveValue('3,50');
-    await expect(storeSelect).toHaveValue('ALDI');
+    await (await next).setFiles({ name: 'next.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });
+    await page.getByRole('button', { name: 'Zelf invullen' }).tap();
+    await storeSelect.selectOption('ALDI');
+    await page.getByLabel('Aankoopdatum').fill('2025-01-12');
+    await page.getByLabel('Product 1', { exact: true }).fill('Appels');
+    await page.getByLabel('Prijs 1 in euro').fill('3,50');
     // A reduced viewport models a phone with the keyboard open.
     const originalSize = page.viewportSize()!;
     const receipt = page.getByRole('dialog');

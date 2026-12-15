@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import { buildPriceHints } from "@/lib/price-hints";
+import { defaultShopping } from "@/lib/shopping-lists";
+import type { ShoppingData } from "@shared/shopping";
+import type { StorePrice } from "@shared/store-prices";
+
+const today = "2026-03-31";
+const milk = "12345670";
+const other = "98765432";
+const price: StorePrice = { id: "p", name: "Melk", barcode: null, store: "ALDI", day: today,
+  discounted: false, cents: 165, source: "receipt" };
+const row = (extra: Partial<StorePrice>): StorePrice => ({ ...price, ...extra });
+function hints(priceHints: StorePrice[], extra: Partial<ShoppingData> = {}) {
+  return buildPriceHints({ ...defaultShopping, favoriteStores: ["ALDI", "Colruyt"], priceHints, ...extra }, today);
+}
+
+describe("price hint products", () => {
+  it("never lets a newer price with only the same name replace an exact barcode", () => {
+    const index = hints([row({ cents: 999 }), row({ name: "Halfvolle melk", barcode: milk, day: "2026-03-20" }),
+      row({ store: "Colruyt", cents: 888 })]);
+    const item = { name: "Melk", barcode: "000000" + milk };
+    expect(index.estimate(item)).toBe(165);
+    expect(index.label(item)).toMatch(/^ALDI\D+1,65$/);
+  });
+
+  it("uses a name-only price for a barcode only when that name has no other known barcode", () => {
+    const item = { name: "Melk", barcode: milk };
+    expect(hints([price]).estimate(item)).toBe(165);
+    expect(hints([price, row({ store: "Colruyt", barcode: other })]).label(item)).toBe("");
+    const promotion = row({ store: "Colruyt", barcode: other, discounted: true });
+    expect(hints([price], { storePrices: [promotion] }).label(item)).toBe("");
+  });
+
+  it("keeps a name ambiguous when its second barcode is only known from a promotion", () => {
+    const regular = row({ barcode: milk });
+    const promotion = row({ barcode: other, discounted: true, cents: 50 });
+    for (const index of [hints([regular, promotion]), hints([regular], { storePrices: [promotion, regular] })]) {
+      expect(index.estimate({ name: "Melk" })).toBeUndefined();
+      expect(index.suggest).toEqual([]);
+      expect(index.estimate({ name: "Melk", barcode: milk })).toBe(165);
+      expect(index.label({ name: "Melk", barcode: other })).toBe("");
+    }
+    // An expired observation or a store the family left is no longer evidence.
+    for (const old of [{ day: "2026-02-28" }, { store: "Lidl" }]) {
+      expect(hints([regular], { storePrices: [{ ...promotion, ...old }] }).estimate({ name: "Melk" })).toBe(165);
+    }
+  });
+
+  it("ignores a promotion of the same product and keeps the last regular price", () => {
+    const index = hints([row({ barcode: milk, day: "2026-03-10" })],
+      { storePrices: [row({ barcode: milk, discounted: true, cents: 99 })] });
+    expect(index.estimate({ name: "Melk", quantity: "3" })).toBe(495);
+  });
+
+  it("finds the newest price of the same barcode after its name changed", () => {
+    const index = hints([row({ name: "Melk halfvol 1 l", barcode: "000000" + milk, cents: 179 }),
+      row({ barcode: milk, day: "2026-03-05" })]);
+    expect(index.estimate({ name: "Melk" })).toBe(179);
+  });
+
+  it("preserves old receipt prices for unrelated products, independent of upload order", () => {
+    const bread = row({ day: "2024-01-01", name: "Brood", cents: 245 });
+    const previous = row({ day: bread.day, cents: 130 });
+    const latest = row({ day: "2024-01-08", cents: 172 });
+    const shelf = row({ source: "shelf", cents: 225 });
+    for (const rows of [[latest, previous, bread, shelf], [shelf, bread, previous, latest]]) {
+      const index = hints(rows);
+      expect(index.estimate(price)).toBe(172);
+      expect(index.estimate(bread)).toBe(245);
+      expect(index.label(bread)).toContain("01/01/2024");
+    }
+  });
+
+  it("only expires shelf prices and rejects invalid or future dates", () => {
+    expect(hints([row({ source: "shelf", day: "2026-03-01" })]).estimate(price)).toBe(165);
+    expect(hints([row({ source: "shelf", day: "2026-02-28" })]).estimate(price)).toBeUndefined();
+    for (const day of ["2026-04-01", "2026-02-30", ""]) expect(hints([row({ day })]).estimate(price)).toBeUndefined();
+  });
+});
+
+describe("remembered receipt names", () => {
+  const aliases = [
+    { store: "ALDI", label: "melk", product: "Karnemelk", barcode: null },
+    { store: "ALDI", label: "vol 1l", product: "Volle melk", barcode: null },
+    { store: "ALDI", label: "vol 6x1l", product: "Volle melk", barcode: null },
+  ];
+
+  it("renames receipt lines but not a shelf price typed by the family", () => {
+    const receipt = hints([row({ name: "MELK" })], { aliases });
+    expect(receipt.estimate({ name: "Karnemelk" })).toBe(165);
+    const shelf = hints([row({ source: "shelf" })], { aliases });
+    expect(shelf.estimate({ name: "Karnemelk" })).toBeUndefined();
+    expect(shelf.estimate({ name: "Melk" })).toBe(165);
+  });
+
+  it("does not guess between receipt names for one product with different prices on the same day", () => {
+    const single = row({ name: "VOL 1L" });
+    const pack = row({ name: "VOL 6X1L", cents: 890 });
+    const item = { name: "Volle melk" };
+    for (const rows of [[single, pack], [pack, single]]) {
+      expect(hints(rows, { aliases }).estimate(item)).toBeUndefined();
+      // Another store stays usable.
+      expect(hints([...rows, row({ ...item, store: "Colruyt", day: "2026-03-15", cents: 172 })], { aliases })
+        .label(item)).toMatch(/^Colruyt\D+1,72$/);
+    }
+    expect(hints([single, { ...pack, cents: 165 }], { aliases }).estimate(item)).toBe(165);
+    expect(hints([single, { ...pack, day: "2026-03-30" }], { aliases }).estimate(item)).toBe(165);
+  });
+
+  it("keeps the last entered price when the same name was corrected", () => {
+    expect(hints([row({ cents: 156 }), row({ cents: 1560 })]).estimate({ name: "Melk" })).toBe(156);
+  });
+});
+
+it.each([
+  [{}, 165], [{ quantity: "2" }, 330], [{ quantity: "2", unit: "stuks" }, 330], [{ unit: "pak" }, 165],
+  [{ quantity: "500", unit: "g" }, undefined], [{ quantity: "1,5" }, undefined], [{ quantity: "0" }, undefined],
+  [{ quantity: "2", unit: "kg" }, undefined], [{ quantity: "2x6" }, undefined],
+])("multiplies whole packages only: %o", (amount, cents) => {
+  expect(hints([price]).estimate({ name: "Melk", ...amount })).toBe(cents);
+});

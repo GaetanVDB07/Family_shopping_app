@@ -6,6 +6,7 @@ export type TicketLine = {
   warning?: string;
   quantity?: number;
   discounted?: boolean;
+  rechecked?: boolean;
 };
 
 export interface Ticket {
