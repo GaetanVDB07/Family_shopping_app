@@ -207,7 +207,7 @@ export function ShoppingTools(props: ShoppingToolsProps) {
       </Dialog>)}
     {canImport && <Button variant="ghost" aria-label="Kasticket toevoegen"
       className="min-w-0 gap-1 px-0 text-xs max-sm:flex-col sm:gap-2 sm:text-sm" onClick={() => choose()}>
-      <ReceiptText aria-hidden />Ticket
+      <ReceiptText aria-hidden />Kasticket
     </Button>}
     <input ref={picker} type="file" accept="image/*" hidden aria-label="Ticketfoto" onChange={event => {
       const file = event.target.files?.[0];

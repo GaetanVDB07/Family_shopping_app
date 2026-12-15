@@ -100,9 +100,9 @@ function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onA
   }}>
     <fieldset disabled={busy} className="grid min-w-0 gap-3">
       <legend className="sr-only">Prijsbron</legend>
-      <div className="flex gap-4">
-        {(["receipt", "shelf"] as const).map(s => <label key={s} className="flex items-center gap-2">
-          <input type="radio" name="source" checked={source === s} onChange={() => {
+      <div className="flex flex-wrap gap-x-4">
+        {(["receipt", "shelf"] as const).map(s => <label key={s} className="flex min-h-11 items-center gap-2">
+          <input type="radio" className="size-5 accent-primary" name="source" checked={source === s} onChange={() => {
             resetProduct(); setSource(s); setDay(s === "shelf" ? today : ""); setError("");
           }} />{s === "receipt" ? "Kasticket" : "Rekprijs"}
         </label>)}
@@ -117,7 +117,7 @@ function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onA
         <Input required inputMode="decimal" placeholder="0,00" value={amount} onChange={e => setAmount(e.target.value)} />
       </label>
       {amount && !cents && <p role="alert">Vul een bedrag van 0,01 tot 9999,99 in.</p>}
-      <label className="flex items-center gap-2"><input type="checkbox" checked={discounted}
+      <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5 accent-primary" checked={discounted}
         onChange={e => setDiscounted(e.target.checked)} />Korting of actieprijs</label>
       <div className="flex items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1">Barcode (optioneel)
@@ -184,7 +184,7 @@ export function PriceTools(props: ShoppingToolsProps & { onTicket: (store: strin
   const [selected, setSelected] = useState("");
   const stores = familyStores(props.shopping);
   const store = stores.find(s => s.id === selected) ?? stores[0];
-  const settings = props.familyId && <Link className="text-sm font-medium underline underline-offset-4"
+  const settings = props.familyId && <Link className="flex min-h-11 items-center text-sm font-medium underline underline-offset-4"
     href={"/settings/" + props.familyId}>Favoriete winkels bekijken</Link>;
   if (!props.online) return <p>Ga online om jullie winkelprijzen te bekijken.</p>;
   if (!store) return <section className="grid gap-3 rounded-xl bg-muted p-4 text-sm">

@@ -91,7 +91,7 @@ export function AiReceipt({ familyId, preview, online, onRead, onLocal, onRetry,
     </div>
     <label className="grid gap-1">
       <span className="flex justify-between font-medium">Onderrand van het ticket <span>{cut}%</span></span>
-      <input className="h-7 w-full accent-primary" type="range" min={10} max={100} value={cut}
+      <input className="h-11 w-full accent-primary" type="range" min={10} max={100} value={cut}
         onChange={event => setCut(Number(event.target.value))} />
     </label>
     <p className="text-muted-foreground">Schuif de lijn tot onder het totaal. Hou betaalgegevens buiten beeld.

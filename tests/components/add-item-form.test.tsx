@@ -47,19 +47,19 @@ describe('AddItemForm', () => {
       />
     );
 
-    expect(screen.queryByPlaceholderText('Aantal (optioneel), bijv. 2')).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Notitie (optioneel), bijv. halfvolle melk')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Aantal (optioneel)')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Notitie (optioneel)')).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
       target: { value: 'Melk' },
     });
 
-    expect(screen.queryByPlaceholderText('Aantal (optioneel), bijv. 2')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Aantal (optioneel)')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
 
-    expect(screen.getByPlaceholderText('Aantal (optioneel), bijv. 2')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Notitie (optioneel), bijv. halfvolle melk')).toBeInTheDocument();
+    expect(screen.getByLabelText('Aantal (optioneel)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Notitie (optioneel)')).toBeInTheDocument();
   });
 
   it('preserves collapsed detail values until a history selection resets the draft', () => {
@@ -301,7 +301,7 @@ describe('AddItemForm', () => {
       target: { value: 'Melk' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
-    fireEvent.change(screen.getByPlaceholderText('Notitie (optioneel), bijv. halfvolle melk'), {
+    fireEvent.change(screen.getByLabelText('Notitie (optioneel)'), {
       target: { value: '  Halfvolle melk  ' },
     });
 
@@ -331,10 +331,10 @@ describe('AddItemForm', () => {
       target: { value: 'Melk' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
-    fireEvent.change(screen.getByPlaceholderText('Aantal (optioneel), bijv. 2'), {
+    fireEvent.change(screen.getByLabelText('Aantal (optioneel)'), {
       target: { value: ' 2 ' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Eenheid (optioneel), bijv. L, stuks'), {
+    fireEvent.change(screen.getByLabelText('Eenheid (optioneel)'), {
       target: { value: ' L ' },
     });
 

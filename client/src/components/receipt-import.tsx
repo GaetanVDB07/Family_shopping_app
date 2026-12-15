@@ -8,6 +8,7 @@ import type { Ticket } from "@/lib/ticket";
 import type { ShoppingToolsProps } from "./shopping-tools";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
 import { CameraReader } from "./barcode-scanner";
 import { AiReceipt } from "./ai-receipt";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -49,9 +50,15 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
   const reason = ticket.total != null && sum !== ticket.total
     ? "Verschil van " + formatEuro(Math.abs(sum - ticket.total))
     : ticket.truncated ? "Onvolledig ticket" : aiScan && ticket.total == null ? "Geen ticketbedrag herkend" : "";
-  const valid = (!reason || checked) && selected.length > 0 && selected.every(line =>
-    line.name.trim() && validQuantity(line.quantity) && parsePriceCents(line.amount) &&
-    (!line.barcode || barcodePattern.test(line.barcode)));
+  const invalidIndex = lines.findIndex(line => line.selected && (
+    !line.name.trim() || !validQuantity(line.quantity) || !parsePriceCents(line.amount) ||
+    (line.barcode && !barcodePattern.test(line.barcode))));
+  const valid = (!reason || checked) && selected.length > 0 && invalidIndex < 0;
+  const missing = !store ? "Kies een winkel" : !day || day > today ? "Controleer de aankoopdatum" :
+    invalidIndex >= 0 ? "Controleer regel " + (invalidIndex + 1) : !selected.length ? "Vink een product aan" : "";
+  const firstProblem = useRef<HTMLDivElement>(null);
+  const storeInput = useRef<HTMLSelectElement>(null);
+  const dayInput = useRef<HTMLInputElement>(null);
   const change = (i: number, patch: Partial<Draft>) => {
     setChecked(false);
     setLines(old => old.map((line, index) => i === index ? { ...line, ...patch } : line));
@@ -77,7 +84,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
     <fieldset className="grid min-w-0 gap-3" disabled={busy}>
       <legend className="sr-only">Controleer het kasticket</legend>
       <label className="grid min-w-0 gap-1 font-medium">Winkel
-        <select className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base" required
+        <select ref={storeInput} className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base" required
           value={store?.id ?? ""} onChange={event => { setStore(event.target.value); setChecked(false); }}>
           <option value="">Kies een winkel</option>
           {stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -86,7 +93,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
       {ticket.chain && !detected && <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten. Controleer de winkel voor je opslaat.</p>}
       <div className="flex items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1 font-medium">Aankoopdatum
-          <Input type="date" min="1900-01-01" max={today} required value={day} onChange={e => { setDay(e.target.value); setChecked(false); }} />
+          <Input ref={dayInput} type="date" min="1900-01-01" max={today} required value={day} onChange={e => { setDay(e.target.value); setChecked(false); }} />
         </label>
         {!day && <Button type="button" variant="outline" onClick={() => { setDay(today); setChecked(false); }}>Vandaag</Button>}
       </div>
@@ -99,35 +106,42 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
         <h3 className="font-semibold">{lines.length === 1 ? "1 product" : lines.length + " producten"}</h3>
         <p className="text-xs text-muted-foreground">Controleer de prijs per verpakking. Vink alleen juiste regels aan. Je budget blijft gelijk.</p>
       </div>
-      {lines.map((line, index) => <div key={index} className="grid min-w-0 gap-1 border-b pb-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <input type="checkbox" className="size-5 shrink-0 accent-primary" aria-label={"Regel " + (index + 1) + " bewaren"}
-            checked={line.selected} onChange={e => change(index, { selected: e.target.checked })} />
-          <Input aria-label={"Product " + (index + 1)} className="min-w-0 flex-1 px-2" value={line.name}
-            maxLength={100} onChange={e => change(index, { name: e.target.value })} placeholder="Product" />
-          <Input aria-label={"Prijs " + (index + 1) + " in euro"} className="w-20 px-2 text-right tabular-nums"
-            inputMode="decimal" value={line.amount} onChange={e => change(index, { amount: e.target.value })} placeholder="0,00" />
+      {lines.map((line, index) => <div key={index} tabIndex={-1}
+        ref={index === Math.max(0, invalidIndex) ? firstProblem : undefined}
+        className="grid min-w-0 gap-1 border-b pb-2">
+        <div className="flex min-w-0 items-center">
+          <label className="flex size-11 shrink-0 cursor-pointer items-center justify-start">
+            <input type="checkbox" className="size-5 accent-primary" aria-label={"Regel " + (index + 1) + " bewaren"}
+              checked={line.selected} onChange={e => change(index, { selected: e.target.checked })} />
+          </label>
+          <Textarea aria-label={"Product " + (index + 1)} rows={line.name.length > 22 ? 2 : 1}
+            className="min-h-11 min-w-0 flex-1 resize-none px-2 [field-sizing:content]" value={line.name}
+            maxLength={100} onChange={e => change(index, { name: e.target.value.replace(/[\r\n]+/g, " ") })} placeholder="Product" />
         </div>
-        <div className="ml-7 flex flex-wrap items-center justify-between gap-1 text-xs">
-          <label className="flex items-center gap-2">Aantal
+        <div className="flex flex-wrap items-end justify-between gap-2 text-xs">
+          <label className="grid gap-1">Aantal
             <Input aria-label={"Aantal " + (index + 1)} inputMode="numeric" maxLength={3}
-              className="h-9 w-14 px-2 text-center" value={line.quantity}
+              className="w-14 px-2 text-center" value={line.quantity}
               aria-invalid={!validQuantity(line.quantity)}
               onChange={e => change(index, { quantity: e.target.value })} />
           </label>
+          <label className="grid gap-1">Per stuk (€)
+            <Input aria-label={"Prijs " + (index + 1) + " in euro"} className="w-24 px-2 text-right tabular-nums"
+              inputMode="decimal" value={line.amount} onChange={e => change(index, { amount: e.target.value })} placeholder="0,00" />
+          </label>
           {validQuantity(line.quantity) && parsePriceCents(line.amount)
-            ? <span>Samen {formatEuro(Number(line.quantity) * parsePriceCents(line.amount)!)}</span> : null}
+            ? <span className="grid gap-1 text-right">Samen<strong className="leading-[44px]">{formatEuro(Number(line.quantity) * parsePriceCents(line.amount)!)}</strong></span> : null}
         </div>
         {line.selected && !validQuantity(line.quantity) && <p role="alert">Vul een aantal van 1 tot 999 in.</p>}
         {line.warning && <p className="ml-7 text-xs font-medium text-amber-800 dark:text-amber-300">{line.warning}
           {!line.selected && " · Niet geselecteerd"}</p>}
-        <div className="ml-7 flex flex-wrap items-start gap-x-4 text-xs">
-          <label className="flex min-h-8 items-center gap-1.5"><input type="checkbox" checked={line.discounted}
+        <div className="flex flex-wrap items-start gap-x-4 text-sm">
+          <label className="flex min-h-11 items-center gap-1.5"><input className="size-5 accent-primary" type="checkbox" checked={line.discounted}
             onChange={e => change(index, { discounted: e.target.checked })} />Actieprijs</label>
           <details className="min-w-0 flex-1" onToggle={event => {
             if (!event.currentTarget.open && camera === index) stopCamera();
           }}>
-            <summary className="cursor-pointer py-2">{line.barcode || "Barcode"}</summary>
+            <summary className="min-h-11 cursor-pointer py-3 [overflow-wrap:anywhere]">{line.barcode || "Barcode"}</summary>
             <Input aria-label={"Barcode " + (index + 1)} inputMode="numeric" maxLength={14} placeholder="Optioneel"
               value={line.barcode} onChange={e => change(index, { barcode: e.target.value.trim() })} />
             {camera !== index && <Button className="mt-1 w-full" type="button" variant="outline" size="sm"
@@ -144,8 +158,13 @@ function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }:
       }}>
         <Plus />Regel toevoegen</Button>}
     </fieldset>
-    <div className="sticky -bottom-4 grid gap-2 border-t bg-background py-3 sm:-bottom-6">
-      {reason && <label className="flex items-center gap-2 text-sm font-medium">
+    <div className="grid gap-2 border-t bg-background py-3">
+      {missing && <Button type="button" variant="outline" onClick={() => {
+        const target = !store ? storeInput.current : !day || day > today ? dayInput.current : firstProblem.current;
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: "center" });
+      }}>{missing}</Button>}
+      {reason && <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
         <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={checked} disabled={busy}
           onChange={e => setChecked(e.target.checked)} />
         {reason}. Ik heb de geselecteerde prijzen gecontroleerd.
@@ -235,7 +254,7 @@ export function ReceiptImport(props: Props) {
           onLocal={() => setLocalFile(file)} onManual={() => setManual(true)} onRetry={onRetry}
           onRead={result => { setTicket(result); content.current?.scrollTo?.(0, 0); }} />}
         {preview && !choose && <details>
-          <summary className="cursor-pointer text-sm font-medium">Foto bekijken</summary>
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Foto bekijken</summary>
           <img src={preview} alt="Gekozen kasticket" className="mt-2 w-full rounded-lg" />
         </details>}
         {status && !manual && <p role="status" className="flex items-center gap-2 rounded-xl bg-muted p-3 text-sm">

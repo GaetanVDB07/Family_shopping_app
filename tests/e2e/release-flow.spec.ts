@@ -258,6 +258,26 @@ test.describe.serial('mobile release flow', () => {
     await expect(page.getByLabel('Product 1', { exact: true })).toHaveValue(/Appels/i, { timeout: 20000 });
     await expect(page.getByLabel('Prijs 1 in euro')).toHaveValue('3,50');
     await expect(storeSelect).toHaveValue('ALDI');
+    // A reduced viewport models a phone with the keyboard open.
+    const originalSize = page.viewportSize()!;
+    const receipt = page.getByRole('dialog');
+    const firstProduct = receipt.getByLabel('Product 1', { exact: true });
+    await firstProduct.tap();
+    await firstProduct.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await page.setViewportSize({ width: 320, height: 310 });
+    await expect(firstProduct).toBeInViewport({ ratio: 1 });
+    await receipt.getByRole('button', { name: 'Regel toevoegen' }).tap();
+    const product = receipt.getByLabel('Product 2', { exact: true });
+    await product.fill('Volkorenmeergranenbrood met zonnebloempitten');
+    await receipt.getByRole('button', { name: 'Controleer regel 2' }).tap();
+    await expect(product).toBeInViewport({ ratio: 1 });
+    await expect(receipt.getByLabel('Prijs 2 in euro')).toBeInViewport({ ratio: 1 });
+    expect(await receipt.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    const rowToggle = receipt.getByLabel('Regel 2 bewaren');
+    expect(await rowToggle.evaluate(el => el.closest('label')!.getBoundingClientRect().width)).toBeGreaterThanOrEqual(44);
+    await rowToggle.uncheck();
+    await expect(receipt.getByRole('button', { name: 'Controleer regel 2' })).toHaveCount(0);
+    await page.setViewportSize(originalSize);
     await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
     await scan.click();
     await page.getByLabel('Barcode', { exact: true }).fill('3428271160068');
