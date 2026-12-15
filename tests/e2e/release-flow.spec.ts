@@ -38,7 +38,7 @@ test.describe.serial('mobile release flow', () => {
   });
 
   test('login, family setup, list changes, settings, and logout', async ({ page }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(120_000);
     const browserErrors: string[] = [];
     page.on('pageerror', (error) => browserErrors.push(error.message));
 
@@ -178,26 +178,70 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: 'Folder' }).click();
     await page.getByLabel('Zoek in de folder').fill('koffie');
     await expect(page.getByText('Koffie 250 g')).toBeVisible();
-    await page.getByRole('button', { name: 'Invoeren' }).click();
-    const photo = await page.evaluate(() => {
+    await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
+    const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' });
+    // Simulate a rotated, low contrast phone photo with a cast shadow and slight defocus.
+    const photo = await page.evaluate(date => {
       const canvas = document.createElement('canvas');
-      canvas.width = 800; canvas.height = 180;
+      canvas.width = 900; canvas.height = 600;
       const ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = 'black'; ctx.font = '44px Arial';
-      ctx.fillText('Melk  1,59', 60, 70);
-      ctx.fillText('Totaal  1,59', 60, 140);
+      const paper = ctx.createLinearGradient(0, 0, 900, 0);
+      paper.addColorStop(0, '#797979'); paper.addColorStop(.55, '#bdbdbd'); paper.addColorStop(1, '#ebebeb');
+      ctx.fillStyle = paper; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.translate(450, 300);
+      ctx.rotate(12 * Math.PI / 180);
+      ctx.filter = 'blur(1.3px)';
+      ctx.fillStyle = '#373737'; ctx.font = '42px Arial';
+      ctx.fillText('SPAR', -305, -150);
+      ctx.fillText(date.split('-').reverse().join('/'), -305, -80);
+      for (const [i, name] of ['Melk', 'Brood', 'Totaal'].entries()) {
+        ctx.fillText(name, -305, i * 70);
+        ctx.fillText(['1,59', '2,30', '3,89'][i], 185, i * 70);
+      }
+      return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+    }, day);
+    const picker = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Kasticket toevoegen', exact: true }).click();
+    await (await picker).setFiles({
+      name: 'ticket.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64'),
+    });
+    await expect(page.getByLabel('Product 1', { exact: true })).toHaveValue(/Melk/i, { timeout: 20000 });
+    await expect(page.getByLabel('Product 2', { exact: true })).toHaveValue(/Brood/i);
+    await expect(page.getByLabel('Prijs 1 in euro')).toHaveValue('1,59');
+    await expect(page.getByLabel('Prijs 2 in euro')).toHaveValue('2,30');
+    await expect(page.getByLabel('Aankoopdatum')).toHaveValue(day);
+    await expect(storeSelect).toHaveValue('spar-aalter');
+    await page.getByText('Barcode', { exact: true }).first().click();
+    await page.getByLabel('Barcode 1').fill('3428271160068');
+    const save = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/api/shopping/'));
+    await page.getByRole('button', { name: '2 prijzen bewaren' }).click();
+    expect((await save).postDataJSON()).toEqual({
+      action: 'recordReceipt', store: 'spar-aalter', day, lines: [
+        { name: 'Melk', cents: 159, barcode: '3428271160068', discounted: false },
+        { name: 'Brood', cents: 230, barcode: null, discounted: false },
+      ],
+    });
+    await expect(page.getByText('Prijzen bewaard')).toBeVisible();
+    const next = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Volgend kasticket' }).click();
+    const sideways = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 530; canvas.height = 730;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#333333'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.translate(265, 365); ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = 'white'; ctx.fillRect(-340, -240, 680, 480);
+      ctx.font = '40px monospace'; ctx.fillStyle = '#333333';
+      ctx.fillText('ALDI', -270, -145);
+      ctx.fillText('12/01/2025', -270, -75);
+      ctx.fillText('Appels     3,50', -270, 15);
+      ctx.fillText('Totaal     3,50', -270, 85);
       return canvas.toDataURL().split(',')[1];
     });
-    await page.getByLabel(/Ticketfoto/).setInputFiles({
-      name: 'ticket.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64'),
-    });
-    await page.getByRole('button', { name: /Melk.*1,59/ }).click({ timeout: 20000 });
-    await expect(page.getByLabel(/Prijs voor één/)).toHaveValue('1,59');
-    await page.getByLabel('Aankoopdatum').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' }));
-    await page.getByLabel('Barcode (optioneel)').fill('3428271160068');
-    await page.getByRole('button', { name: 'Prijs bevestigen' }).click();
-    await expect(page.getByText(/bewaard. Kies eventueel/)).toBeVisible();
+    await (await next).setFiles({ name: 'sideways.png', mimeType: 'image/png', buffer: Buffer.from(sideways, 'base64') });
+    await expect(page.getByLabel('Product 1', { exact: true })).toHaveValue(/Appels/i, { timeout: 20000 });
+    await expect(page.getByLabel('Prijs 1 in euro')).toHaveValue('3,50');
+    await expect(storeSelect).toHaveValue('ALDI');
     await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
     await scan.click();
     await page.getByLabel('Barcode', { exact: true }).fill('3428271160068');

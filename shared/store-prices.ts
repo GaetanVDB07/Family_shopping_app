@@ -10,7 +10,7 @@ export function familyStores(shopping: { favoriteStores: Retailer[]; sparStore?:
   return favoriteStores(shopping.favoriteStores).map(chain => {
     const branch = chain === "SPAR" ? shopping.sparStore : null;
     return {
-      id: branch || chain, name: branch ? sparName(branch) : chain,
+      chain, id: branch || chain, name: branch ? sparName(branch) : chain,
       folder: chain === "SPAR" ? "/api/spar/promotions" : chain === "ALDI" ? "/api/aldi/promotions" : null,
     };
   });

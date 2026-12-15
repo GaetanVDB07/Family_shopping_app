@@ -1,0 +1,212 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Camera, CheckCircle2, ImagePlus, Loader2, Plus, RotateCw } from "lucide-react";
+import { barcodePattern, brusselsDate } from "@shared/product";
+import { familyStores } from "@shared/store-prices";
+import type { ShoppingAction } from "@shared/shopping";
+import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
+import type { Ticket } from "@/lib/ticket";
+import type { ShoppingToolsProps } from "./shopping-tools";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { CameraReader } from "./barcode-scanner";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+
+type Draft = { name: string; amount: string; barcode: string; discounted: boolean; selected: boolean; warning?: string };
+type Props = Pick<ShoppingToolsProps, "shopping" | "onAction" | "online"> & {
+  file: File; preferred: string; onRetry: () => void; onClose: () => void;
+};
+
+function Review({ ticket, shopping, preferred, onAction, online, done }: Pick<Props, "shopping" | "preferred" | "onAction" | "online"> & {
+  ticket: Ticket; done: (name: string) => void;
+}) {
+  const stores = familyStores(shopping);
+  const detected = stores.find(store => store.chain === ticket.chain);
+  const [storeId, setStore] = useState(detected?.id ?? (ticket.chain ? "" : preferred || (stores.length === 1 ? stores[0].id : "")));
+  const store = stores.find(s => s.id === storeId);
+  const [day, setDay] = useState(ticket.day);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const [camera, setCamera] = useState<number>();
+  const stopCamera = useCallback(() => setCamera(undefined), []);
+  const readBarcode = useCallback((barcode: string) => {
+    setLines(old => old.map((line, i) => i === camera ? { ...line, barcode } : line));
+    stopCamera();
+  }, [camera, stopCamera]);
+  const [lines, setLines] = useState<Draft[]>(() => ticket.lines.map(line => ({
+    name: line.name, amount: priceInputValue(line.cents), barcode: "", discounted: line.warning === "Mogelijke korting",
+    selected: !line.warning, warning: line.warning,
+  })));
+  const today = brusselsDate();
+  const selected = lines.filter(l => l.selected);
+  const valid = selected.length > 0 && selected.every(line => line.name.trim() && parsePriceCents(line.amount) &&
+    (!line.barcode || barcodePattern.test(line.barcode)));
+  const sum = lines.reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0), 0);
+  const change = (i: number, patch: Partial<Draft>) => setLines(old =>
+    old.map((line, index) => i === index ? { ...line, ...patch } : line));
+
+  async function save() {
+    if (!store || !valid || !day || day > today || busy || !online) return;
+    const input: ShoppingAction = { action: "recordReceipt", store: store.id, day,
+      lines: selected.map(line => ({ name: line.name.trim(), cents: parsePriceCents(line.amount)!,
+        barcode: line.barcode || null, discounted: line.discounted })) };
+    setBusy(true);
+    setError(false);
+    try {
+      await onAction(input);
+      done(store.name);
+    } catch { setError(true); setBusy(false); }
+  }
+
+  return <form className="grid min-w-0 gap-3 text-sm" onSubmit={event => {
+    event.preventDefault();
+    void save();
+  }}>
+    <fieldset className="grid min-w-0 gap-3" disabled={busy}>
+      <legend className="sr-only">Controleer het kasticket</legend>
+      <label className="grid min-w-0 gap-1 font-medium">Winkel
+        <select className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base" required
+          value={store?.id ?? ""} onChange={event => setStore(event.target.value)}>
+          <option value="">Kies een winkel</option>
+          {stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      </label>
+      {ticket.chain && !detected && <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten. Controleer de winkel voor je opslaat.</p>}
+      <div className="flex items-end gap-2">
+        <label className="grid min-w-0 flex-1 gap-1 font-medium">Aankoopdatum
+          <Input type="date" min="1900-01-01" max={today} required value={day} onChange={e => setDay(e.target.value)} />
+        </label>
+        {!day && <Button type="button" variant="outline" onClick={() => setDay(today)}>Vandaag</Button>}
+      </div>
+      {ticket.total != null && sum !== ticket.total && <p role="status" className="rounded-lg bg-muted p-3">
+        Ticketbedrag {formatEuro(ticket.total)}, regels samen {formatEuro(sum)}. Controleer ontbrekende regels, aantallen en korting.
+      </p>}
+      {ticket.hasDiscount && <p className="font-medium">Korting op de bon? Vink bij het juiste product ‘Actieprijs’ aan.</p>}
+      {ticket.truncated && <p role="status">Alleen de eerste 100 regels zijn ingelezen.</p>}
+      <div>
+        <h3 className="font-semibold">{lines.length === 1 ? "1 product" : lines.length + " producten"}</h3>
+        <p className="text-xs text-muted-foreground">Controleer de prijs per verpakking. Vink alleen juiste regels aan. Je budget blijft gelijk.</p>
+      </div>
+      {lines.map((line, index) => <div key={index} className="grid min-w-0 gap-1 border-b pb-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <input type="checkbox" className="size-5 shrink-0 accent-primary" aria-label={"Regel " + (index + 1) + " bewaren"}
+            checked={line.selected} onChange={e => change(index, { selected: e.target.checked })} />
+          <Input aria-label={"Product " + (index + 1)} className="min-w-0 flex-1 px-2" value={line.name}
+            maxLength={100} onChange={e => change(index, { name: e.target.value })} placeholder="Product" />
+          <Input aria-label={"Prijs " + (index + 1) + " in euro"} className="w-20 px-2 text-right tabular-nums"
+            inputMode="decimal" value={line.amount} onChange={e => change(index, { amount: e.target.value })} placeholder="0,00" />
+        </div>
+        {line.warning && <p className="ml-7 text-xs font-medium text-amber-800 dark:text-amber-300">{line.warning}
+          {!line.selected && " · Niet geselecteerd"}</p>}
+        <div className="ml-7 flex flex-wrap items-start gap-x-4 text-xs">
+          <label className="flex min-h-8 items-center gap-1.5"><input type="checkbox" checked={line.discounted}
+            onChange={e => change(index, { discounted: e.target.checked })} />Actieprijs</label>
+          <details className="min-w-0 flex-1" onToggle={event => {
+            if (!event.currentTarget.open && camera === index) stopCamera();
+          }}>
+            <summary className="cursor-pointer py-2">{line.barcode || "Barcode"}</summary>
+            <Input aria-label={"Barcode " + (index + 1)} inputMode="numeric" maxLength={14} placeholder="Optioneel"
+              value={line.barcode} onChange={e => change(index, { barcode: e.target.value.trim() })} />
+            {camera !== index && <Button className="mt-1 w-full" type="button" variant="outline" size="sm"
+              onClick={() => setCamera(index)}><Camera />Scan</Button>}
+          </details>
+        </div>
+        {camera === index && <CameraReader onRead={readBarcode} onStop={stopCamera} />}
+        {line.selected && (!line.name.trim() || !parsePriceCents(line.amount)) && <p role="alert">Vul een naam en positieve prijs in.</p>}
+        {line.selected && line.barcode && !barcodePattern.test(line.barcode) && <p role="alert">Gebruik 8 of 12 tot 14 cijfers.</p>}
+      </div>)}
+      {lines.length < 100 && <Button type="button" variant="outline" onClick={() =>
+        setLines(old => [...old, { name: "", barcode: "", amount: "", discounted: false, selected: true }])}>
+        <Plus />Regel toevoegen</Button>}
+    </fieldset>
+    <div className="sticky -bottom-4 grid gap-2 border-t bg-background py-3 sm:-bottom-6">
+      {error && <p role="alert">Opslaan mislukt. Controleer je verbinding en de gekozen winkel en probeer opnieuw.</p>}
+      {!online && <p role="status">Verbind opnieuw om de prijzen te bewaren.</p>}
+      <Button type="submit" disabled={!store || !day || day > today || busy || !valid || !online}>
+        {busy ? "Bewaren…" : selected.length === 1 ? "1 prijs bewaren" : selected.length + " prijzen bewaren"}
+      </Button>
+    </div>
+  </form>;
+}
+
+export function ReceiptImport(props: Props) {
+  const { file, onRetry, onClose } = props;
+  const [turn, setTurn] = useState(0);
+  const [preview, setPreview] = useState("");
+  const [ticket, setTicket] = useState<Ticket>();
+  const [status, setStatus] = useState("Foto openen…");
+  const [loading, setLoading] = useState(true);
+  const [saved, setSaved] = useState("");
+  const [manual, setManual] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setTicket(undefined);
+    setManual(false);
+    setLoading(true);
+    setPreview("");
+    setSaved("");
+    setStatus("Foto openen…");
+    content.current?.scrollTo?.(0, 0);
+    if (file.size > 20 * 1024 * 1024 || !file.type.startsWith("image/") || file.type === "image/svg+xml") {
+      setStatus("Kies een foto van maximaal 20 MB.");
+      setLoading(false);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    const timer = setTimeout(() => {
+      controller.abort();
+      setLoading(false);
+      setStatus("Het lezen duurt te lang. Probeer een scherpere foto of vul zelf in.");
+    }, 75000);
+    void import("@/lib/ticket-reader").then(module => {
+      signal.throwIfAborted();
+      return module.readTicket(file, turn, signal, message => { if (!signal.aborted) setStatus(message); });
+    }).then(result => {
+      if (!signal.aborted) {
+        setTicket(result);
+        setStatus(result.lines.length ? "" : "Geen prijzen herkend. Fotografeer de hele bon van bovenaf bij daglicht.");
+      }
+    }).catch(() => {
+      if (!signal.aborted) setStatus("Foto niet leesbaar. Probeer een nieuwe foto of vul zelf in.");
+    }).finally(() => {
+      clearTimeout(timer);
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => { controller.abort(); clearTimeout(timer); URL.revokeObjectURL(url); };
+  }, [file, turn]);
+
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent ref={content} className="grid-cols-[minmax(0,1fr)] rounded-2xl" onInteractOutside={event => event.preventDefault()}>
+      <DialogHeader className="pr-10 text-left">
+        <DialogTitle>{saved ? "Prijzen bewaard" : "Kasticket toevoegen"}</DialogTitle>
+        <DialogDescription>{saved ? "Je vindt de prijzen bij " + saved + " onder Prijzen." :
+          "Je foto blijft op dit toestel. Alleen de aangevinkte regels worden gedeeld met je familie."}</DialogDescription>
+      </DialogHeader>
+      {saved ? <>
+        <CheckCircle2 className="mx-auto size-10 text-primary" aria-hidden />
+        <Button onClick={onClose}>Klaar</Button>
+        <Button variant="outline" onClick={onRetry}>Volgend kasticket</Button>
+      </> : <>
+        {preview && <details>
+          <summary className="cursor-pointer text-sm font-medium">Foto bekijken</summary>
+          <img src={preview} alt="Gekozen kasticket" className="mt-2 w-full rounded-lg" />
+        </details>}
+        {status && !manual && <p role="status" className="flex items-center gap-2 rounded-xl bg-muted p-3 text-sm">
+          {loading && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden />}{status}
+        </p>}
+        {!loading && !manual && <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={onRetry}><ImagePlus />Andere foto</Button>
+          {preview && <Button size="sm" variant="outline" onClick={() => setTurn(n => n + 1)}><RotateCw />180° draaien</Button>}
+          {!ticket?.lines.length && <Button variant="ghost" size="sm" onClick={() => setManual(true)}>Zelf invullen</Button>}
+        </div>}
+        {(ticket?.lines.length || manual) ? <Review {...props}
+          ticket={manual ? { day: ticket?.day ?? "", chain: ticket?.chain, hasDiscount: false, truncated: false,
+            total: undefined, lines: [{ name: "", cents: 0 }] } : ticket!}
+          done={name => { setSaved(name); content.current?.scrollTo?.(0, 0); }} /> : null}
+      </>}
+    </DialogContent>
+  </Dialog>;
+}

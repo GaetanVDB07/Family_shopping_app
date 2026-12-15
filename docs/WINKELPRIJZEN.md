@@ -1,4 +1,4 @@
-# Winkelprijzen in Shopy 1.17
+# Winkelprijzen in Shopy 1.18
 
 ## Winkels van je familie
 
@@ -8,12 +8,20 @@ Voor SPAR Colruyt Group kun je ook één vestiging kiezen. Typ minstens twee let
 
 Zonder vestiging bewaart de app prijzen per keten. Bij een andere vestiging of een wijziging van de favorieten blijft de eerdere geschiedenis bewaard. Ze verschijnt weer zodra je dezelfde selectie maakt.
 
+## Een kasticket toevoegen
+
+1. Tik online op **Ticket** op de boodschappenlijst of kies **Prijzen → Kasticket toevoegen**. Kies een foto of maak er een via de fotokiezer van je telefoon. Het toestel moet de afbeelding kunnen openen. De limiet is 20 MB.
+2. Controleer winkel, vestiging en datum. Bij een herkende keten stelt Shopy de favoriete winkel van die keten voor. De foto bewijst op zichzelf niet dat je in de gekozen vestiging was.
+3. Kijk de regels na. Moeilijk leesbare bedragen en herkende hoeveelheden vragen extra aandacht en staan standaard uit. Pas de prijs aan naar één verpakking en vink de regel aan. Markeer kortingen als actieprijs. Ontbreekt er iets, kies dan **Regel toevoegen**.
+4. Kies **Prijzen bewaren** om de aangevinkte regels samen te bewaren. Dat kan voor maximaal 100 regels per keer. Dubbele identieke regels op dezelfde dag tellen als één prijswaarneming. De uitgaven in je budget blijven gelijk.
+
+De app probeert lokale schaduwen te verminderen, tekst recht te zetten en zo nodig de foto nogmaals uit te lezen. Kies **Foto bekijken** om de bedragen te controleren. Bij een omgekeerde leesrichting kun je **180° draaien** proberen. Bij een afgesneden of erg onscherpe bon helpt een nieuwe foto. Zorg dat ook de rechterrand met de prijzen zichtbaar is.
+
 ## Prijzen op de boodschappenlijst
 
-1. Open **Prijzen**. Bij één favoriet zie je meteen die winkel. Bij meerdere favorieten kies je bovenaan de winkel.
-2. Kies **Invoeren** voor een kasticket of rekprijs. Een foto van een Nederlandstalig ticket is optioneel. Controleer per regel de datum, verpakking, eventuele korting en de prijs voor één verpakking. Deel een totaal voor meerdere stuks eerst door het aantal.
-3. Scan de barcode op de verpakking of typ hem over. Zonder barcode kun je de prijs wel bewaren en opzoeken onder **Overzicht**.
-4. Druk op **Prijs bevestigen**. Een ticket met meerdere producten kun je per regel verwerken. Onder **Overzicht** kun je een fout verwijderen en onder **Invoeren** de juiste prijs toevoegen.
+Open **Prijzen** voor het overzicht. Bij meerdere favorieten kies je bovenaan de winkel. Onder **Invoeren** kun je ook één prijs met de hand invoeren. Bij een fout kun je de regel uit het overzicht verwijderen en opnieuw invoeren.
+
+Via **Barcode** kun je per regel de verpakking scannen of de code overtypen. Zonder barcode kun je de prijs wel bewaren en opzoeken onder **Overzicht**.
 
 **Folder** is beschikbaar voor ALDI en SPAR Colruyt Group. Zoek een product en controleer verpakking, actievoorwaarden en einddatum. **+ Lijst** neemt de productnaam mee. De prijs blijft leeg.
 

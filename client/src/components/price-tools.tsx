@@ -1,12 +1,11 @@
 import { useCallback, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Camera, Plus, Trash2 } from "lucide-react";
+import { Camera, Plus, ReceiptText, Trash2 } from "lucide-react";
 import { barcodePattern, brusselsDate } from "@shared/product";
 import { recentPrice, familyStores, type StoreOffer, type StorePrice } from "@shared/store-prices";
 import { apiRequest } from "@/lib/queryClient";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
-import { readTicket } from "@/lib/ticket";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { CameraReader } from "./barcode-scanner";
@@ -70,8 +69,6 @@ function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onA
   store: string; onSaved: () => void;
 }) {
   const [source, setSource] = useState<StorePrice["source"]>("receipt");
-  const [ticket, setTicket] = useState<Awaited<ReturnType<typeof readTicket>>>();
-  const [reading, setReading] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
@@ -80,64 +77,35 @@ function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onA
   const [discounted, setDiscounted] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState("");
   const stop = useCallback(() => setScanning(false), []);
   const scan = useCallback((code: string) => { setBarcode(code); setScanning(false); }, []);
   const cents = parsePriceCents(amount);
   const validCode = !barcode || barcodePattern.test(barcode);
   const today = brusselsDate();
-  const ready = !!name.trim() && !!cents && !!day && day <= today && validCode && !reading && !busy;
+  const ready = !!name.trim() && !!cents && !!day && day <= today && validCode && !busy;
   function resetProduct() {
     setName(""); setAmount(""); setBarcode(""); setDiscounted(false); setScanning(false);
   }
   return <form className="grid min-w-0 gap-3" onSubmit={async event => {
     event.preventDefault();
     if (!ready || !cents) return;
-    setBusy(true); setError(""); setSaved("");
+    setBusy(true); setError("");
     try {
       await onAction({ action: "recordStorePrice", name: name.trim(), store, barcode: barcode || null,
         source, day, cents, discounted });
-      if (ticket?.lines.length && source === "receipt") {
-        setSaved(name + " bewaard. Kies eventueel nog een regel.");
-        resetProduct();
-      } else onSaved();
+      onSaved();
     } catch { setError("Opslaan mislukt. Controleer je verbinding en de gekozen winkel."); }
     finally { setBusy(false); }
   }}>
-    <fieldset disabled={busy || reading} className="grid min-w-0 gap-3">
+    <fieldset disabled={busy} className="grid min-w-0 gap-3">
       <legend className="sr-only">Prijsbron</legend>
       <div className="flex gap-4">
         {(["receipt", "shelf"] as const).map(s => <label key={s} className="flex items-center gap-2">
           <input type="radio" name="source" checked={source === s} onChange={() => {
-            resetProduct(); setSource(s); setDay(s === "shelf" ? today : ""); setTicket(undefined); setSaved(""); setError("");
+            resetProduct(); setSource(s); setDay(s === "shelf" ? today : ""); setError("");
           }} />{s === "receipt" ? "Kasticket" : "Rekprijs"}
         </label>)}
       </div>
-      {source === "receipt" && <div className="grid min-w-0 gap-2 rounded-xl bg-muted p-3">
-        <label className="grid min-w-0 gap-1 font-medium">Ticketfoto (optioneel)
-          <input className="w-full min-w-0 text-xs file:mr-2 file:rounded-md file:border file:bg-background file:p-2 file:text-foreground"
-            type="file" accept="image/jpeg,image/png,image/webp" onChange={async event => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              event.target.value = "";
-              resetProduct(); setReading(true); setError(""); setTicket(undefined); setDay(""); setSaved("");
-              try {
-                const result = await readTicket(file);
-                setDay(result.day); setTicket(result);
-              } catch { setError("Foto niet leesbaar. Kies een jpg, png of webp tot 12 MB of vul de prijs zelf in."); }
-              finally { setReading(false); }
-            }} />
-        </label>
-        <p className="text-xs text-muted-foreground">Je foto blijft op dit toestel. Controleer datum, aantal en korting op het ticket.</p>
-        {reading && <p role="status">Ticket lezen op je toestel…</p>}
-        {ticket && (ticket.lines.length ? <div className="grid max-h-40 min-w-0 gap-1 overflow-auto">
-          {ticket.lines.map((line, i) => <button key={i} type="button"
-            className="flex justify-between gap-2 rounded-lg bg-background p-2 text-left" onClick={() => {
-              resetProduct(); setName(line.name); setAmount(priceInputValue(line.cents)); setSaved("");
-            }}><span className="[overflow-wrap:anywhere]">{line.name}</span><strong>{formatEuro(line.cents)}</strong></button>)}
-        </div> : <p role="status">Geen productregels herkend. Vul de prijs zelf in.</p>)}
-      </div>}
-      {saved && <p role="status">{saved}</p>}
       <label className="grid gap-1">{source === "receipt" ? "Aankoopdatum" : "Datum rekprijs"}
         <Input type="date" min="1900-01-01" max={today} required value={day} onChange={e => setDay(e.target.value)} />
       </label>
@@ -178,7 +146,7 @@ function History({ shopping, onAction, store }: ShoppingToolsProps & { store: st
     <p className="text-xs text-muted-foreground">Bij het scannen telt de nieuwste gewone prijs van dezelfde barcode tot 30 dagen terug.
       Bij gelijke datum gaat het ticket voor. We doorzoeken de laatste 300 prijzen van jullie favoriete winkels.</p>
     {error && <p role="alert">Verwijderen mislukt. Probeer opnieuw.</p>}
-    {!prices.length && <p>{search ? "Geen prijs gevonden." : "Nog geen prijzen voor deze winkel. Kies Invoeren om er een te bewaren."}</p>}
+    {!prices.length && <p>{search ? "Geen prijs gevonden." : "Nog geen prijzen. Voeg een kasticket toe of kies Invoeren voor één prijs."}</p>}
     {prices.slice(0, count).map(p => <div key={p.id} className="flex items-center gap-2 border-b pb-2">
       <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <p className="font-medium">{p.name}</p>
@@ -201,7 +169,7 @@ function History({ shopping, onAction, store }: ShoppingToolsProps & { store: st
   </section>;
 }
 
-export function PriceTools(props: ShoppingToolsProps) {
+export function PriceTools(props: ShoppingToolsProps & { onTicket: (store: string) => void }) {
   const [tab, setTab] = useState("Overzicht");
   const [selected, setSelected] = useState("");
   const stores = familyStores(props.shopping);
@@ -234,6 +202,8 @@ export function PriceTools(props: ShoppingToolsProps) {
         className="min-w-0 flex-1 px-1 text-xs" variant={active === name ? "default" : "ghost"}
         aria-pressed={active === name} onClick={() => setTab(name)}>{name}</Button>)}
     </div>
+    {active !== "Folder" && <Button variant={active === "Overzicht" ? "default" : "outline"}
+      onClick={() => props.onTicket(store.id)}><ReceiptText />Kasticket toevoegen</Button>}
     {active === "Folder" && store.folder ? <Offers key={store.id} {...props} folder={store.folder} /> :
       active === "Invoeren" ? <RecordPrice key={store.id} store={store.id} onAction={props.onAction}
         onSaved={() => setTab("Overzicht")} /> :

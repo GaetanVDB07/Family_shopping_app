@@ -817,7 +817,7 @@ export default function GroceryList() {
         </button>}
         {!mode.shoppingMode && <div onClickCapture={() => setToolsUsed(true)}>
           <Suspense fallback={<Skeleton className="h-12 w-full rounded-xl" />}>
-            <ShoppingTools key={listId ?? "default"} familyId={familyId ?? undefined} items={items} history={historyItems} listId={listId} shopping={shopping}
+            <ShoppingTools key={familyId + "/" + (listId ?? "default")} familyId={familyId ?? undefined} items={items} history={historyItems} listId={listId} shopping={shopping}
               onAdd={input => handleAddItem(input.name, "Familie", {
                 quantity: input.quantity ?? undefined, unit: input.unit ?? undefined, notes: input.notes ?? undefined,
                 priceCents: input.priceCents, barcode: input.barcode,
