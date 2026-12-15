@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { brusselsDate, sameBarcode } from "../../shared/product.js";
-import { productKey, uniqueProduct, packageCount } from "../../shared/receipt-matching.js";
+import { productKey, uniqueProduct, packageCount, sameReceiptItem } from "../../shared/receipt-matching.js";
 import type { ShoppingAction } from "../../shared/shopping.js";
 import type { Transaction } from "./database.js";
 import { HttpError } from "./http.js";
@@ -59,24 +59,33 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
       AND (purchased_at AT TIME ZONE 'Europe/Brussels')::date = ${input.day}
   `);
   const linked = new Map<Candidate, number>();
-  const aliases = new Map<string, Candidate>();
+  const aliases = new Map<string, { name: string; barcode: string | null } | null>();
   for (const line of input.lines) {
     if (line.skipMatch) continue;
     const item = line.matchId ? rows.find(r => r.id === line.matchId)
       : uniqueProduct(line, rows.filter(r => line.matchId === undefined || r.id === null));
     const expected = line.expectedItem;
     if (line.matchId && (!item || (item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)) ||
-        (expected && (expected.name !== item.name || expected.quantity !== item.quantity ||
-          expected.unit !== item.unit || expected.barcode !== item.barcode)))) {
+        (expected && !sameReceiptItem(expected, item)))) {
       throw new HttpError(409, "De lijst is gewijzigd. Controleer de gekoppelde producten.");
     }
     if (!item) continue;
     if (!line.matchId && !item.completed && packageCount(item) !== (line.quantity ?? 1)) continue;
     linked.set(item, (linked.get(item) ?? 0) + line.cents * (line.quantity ?? 1));
-    if (line.matchId && productKey(line.name) !== productKey(item.name)) {
-      aliases.set(productKey(line.name), item);
-    }
     line.barcode ??= item.barcode;
+    if (line.matchId) {
+      const label = productKey(line.name);
+      const previous = aliases.get(label);
+      const barcode = item.barcode ?? line.barcode;
+      // One printed label may describe several different products on this trip.
+      // A conflict must stay ambiguous regardless of the order of the rows.
+      if (previous === null || (previous && (productKey(previous.name) !== productKey(item.name) ||
+          (previous.barcode && barcode && !sameBarcode(previous.barcode, barcode))))) {
+        aliases.set(label, null);
+      } else {
+        aliases.set(label, { name: item.name, barcode: barcode ?? previous?.barcode ?? null });
+      }
+    }
   }
   const purchases = [...linked.keys()].flatMap(r => r.purchase ? [r.purchase] : []);
   if (purchases.length) await tx.execute(sql`
@@ -99,10 +108,21 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
     FROM matched WHERE price_cents IS NOT NULL
     ON CONFLICT (family_id, item_id) DO UPDATE SET receipt_id = excluded.receipt_id, price_cents = excluded.price_cents
   `);
-  if (aliases.size) await tx.execute(sql`
+  const forget: string[] = [];
+  const learn = [...aliases].flatMap(([label, item]) => {
+    if (!item || label === productKey(item.name)) {
+      forget.push(label);
+      return [];
+    }
+    return [sql`(${familyId}, ${input.store}, ${label}, ${item.name}, ${item.barcode})`];
+  });
+  if (forget.length) await tx.execute(sql`
+    DELETE FROM shopping_private.receipt_aliases WHERE family_id = ${familyId}
+      AND store = ${input.store} AND label = ANY(${sql.param(forget)}::text[])
+  `);
+  if (learn.length) await tx.execute(sql`
     INSERT INTO shopping_private.receipt_aliases (family_id, store, label, product, barcode)
-    VALUES ${sql.join([...aliases].map(([label, item]) =>
-      sql`(${familyId}, ${input.store}, ${label}, ${item.name}, ${item.barcode})`), sql`, `)}
+    VALUES ${sql.join(learn, sql`, `)}
     ON CONFLICT (family_id, store, label) DO UPDATE SET product = excluded.product, barcode = excluded.barcode
   `);
 }

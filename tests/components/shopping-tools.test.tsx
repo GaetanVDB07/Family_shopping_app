@@ -100,6 +100,18 @@ describe("shopping tools", () => {
     expect(screen.getByLabelText(/Totaalprijs/)).toHaveValue("1,12");
   });
 
+  it("keeps conflicting prices in history without offering either as a barcode reference", () => {
+    render(<ShoppingTools items={[]} history={[]} listId={null} onAdd={vi.fn()} onAction={vi.fn()} online
+      shopping={{ ...shopping, favoriteStores: ["ALDI"], priceHints: [], storePrices: [175, 205].map(cents =>
+        ({ store: "ALDI", id: String(cents), source: "receipt", name: "Tomaten", cents, barcode: "12345670",
+          day: brusselsDate(), discounted: false })) }} />);
+    click("Scan");
+    change("Barcode", "12345670");
+    expect(screen.getByText("Prijsgeschiedenis")).toBeVisible();
+    expect(screen.queryByText(/Richtprijs/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Prijs overnemen/ })).toBeNull();
+  });
+
   it("keeps a ticket for one pack separate from a previous total for two litres", () => {
     const store = "spar-aalter";
     render(<ShoppingTools items={[]} history={[item]} listId={null} onAdd={vi.fn()} onAction={vi.fn()} online

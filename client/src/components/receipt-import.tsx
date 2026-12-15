@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, CheckCircle2, ImagePlus, Plus } from "lucide-react";
 import { barcodePattern, brusselsDate, sameBarcode } from "@shared/product";
-import { knownProduct, packageCount, uniqueProduct } from "@shared/receipt-matching";
+import { knownProduct, packageCount, receiptItemSnapshot, sameReceiptItem, uniqueProduct } from "@shared/receipt-matching";
 import { familyStores } from "@shared/store-prices";
 import type { ShoppingAction, ShoppingData } from "@shared/shopping";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
@@ -21,7 +21,10 @@ type Props = Pick<ShoppingToolsProps, "shopping" | "onAction" | "online" | "fami
   file: File; preferred: string; onRetry: () => void; onClose: () => void;
 };
 
-function Review({ ticket, shopping, preferred, onAction, online, done, onClose, items = [], listId = null, manual }: Props & {
+type Link = ReturnType<typeof receiptItemSnapshot> & { id: number };
+
+function Review({ ticket, shopping, preferred, onAction, online, done, onClose, items = [], listId = null, manual, busy, setBusy }: Props & {
+  busy: boolean; setBusy: (busy: boolean) => void;
   ticket: Ticket; done: (message: string, duplicate?: boolean) => void; manual: boolean;
 }) {
   const stores = familyStores(shopping);
@@ -31,9 +34,9 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
   const [day, setDay] = useState(ticket.day);
   const [totalText, setTotalText] = useState<string>();
   const [pricesOnly, setPricesOnly] = useState(false);
-  const [links, setLinks] = useState<Record<number, number | null>>({});
+  const [links, setLinks] = useState<Record<number, Link | null>>({});
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
-  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState<ShoppingData["receiptConflict"]>();
   const [confirmed, setConfirmed] = useState<{ store: string; day: string; total: number; count: number }>();
@@ -53,8 +56,9 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
   })));
   const today = brusselsDate();
   const selected = lines.filter(l => l.selected);
-  // The printed total covers the whole receipt, even rows excluded from the price history.
-  const sum = lines.reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0) *
+  // Only a printed or explicitly entered total can cover unreviewed lines.
+  const estimated = ticket.total == null && totalText === undefined;
+  const sum = (estimated ? selected : lines).reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0) *
     (validQuantity(l.quantity) ? Number(l.quantity) : 0), 0);
   const total = totalText === undefined ? ticket.total ?? sum : parsePriceCents(totalText, 99_999_999);
   const separate = !pricesOnly && confirmed?.store === storeId && confirmed.day === day && confirmed.total === total;
@@ -62,7 +66,8 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
     (item.completed ? item.completedAt && brusselsDate(new Date(item.completedAt)) === day : today === day));
   const matches = lines.map((line, index) => {
     if (!line.selected || pricesOnly) return;
-    if (links[index] !== undefined) return candidates.find(c => c.id === links[index]);
+    const link = links[index];
+    if (link !== undefined) return link ? candidates.find(c => c.id === link.id && sameReceiptItem(c, link)) : undefined;
     const product = knownProduct(line, storeId, shopping.aliases);
     const match = uniqueProduct(product, candidates);
     if (match && (match.completed || packageCount(match) === Number(line.quantity))) return match;
@@ -73,8 +78,9 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
     : ticket.truncated ? "Onvolledig ticket"
     : rechecked >= 0 ? "Controleer de nieuwe prijs op regel " + (rechecked + 1)
     : !manual && ticket.total == null ? "Geen ticketbedrag herkend" : "";
-  const invalidIndex = lines.findIndex(line => line.selected && (
-    !line.name.trim() || !validQuantity(line.quantity) || !parsePriceCents(line.amount) ||
+  const staleLink = (index: number) => !pricesOnly && !!links[index] && !matches[index];
+  const invalidIndex = lines.findIndex((line, index) => line.selected && (
+    staleLink(index) || !line.name.trim() || !validQuantity(line.quantity) || !parsePriceCents(line.amount) ||
     (line.barcode && !barcodePattern.test(line.barcode))));
   const valid = (pricesOnly || (!!total && total <= 99_999_999)) && (!reason || checked) && selected.length > 0 && invalidIndex < 0;
   const compact = ticket.lines.length > 3;
@@ -92,7 +98,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
   };
 
   async function save() {
-    if (!store || !valid || !day || day > today || busy || !online) return;
+    if (!store || !valid || !day || day > today || saving.current || !online) return;
     const input: ShoppingAction = { action: "recordReceipt", store: store.id, day,
       ...(!pricesOnly && total ? { totalCents: total, listId } : {}),
       ...(separate && { confirmedReceiptCount: confirmed.count }),
@@ -101,11 +107,9 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
         barcode: line.barcode || null, discounted: line.discounted,
         matchId: matches[i]?.id ?? null,
         ...(links[i] === null && { skipMatch: true }),
-        ...(matches[i] && { expectedItem: {
-          name: matches[i].name, barcode: matches[i].barcode ?? null,
-          quantity: matches[i].quantity ?? null, unit: matches[i].unit ?? null,
-        } }),
+        ...(matches[i] && { expectedItem: receiptItemSnapshot(matches[i]) }),
       }] : []) };
+    saving.current = true;
     setBusy(true);
     setError("");
     try {
@@ -116,16 +120,17 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
         (count ? " Gekoppeld aan " + count + (count === 1 ? " product." : " producten.") : ""));
     } catch (e) {
       const failure = e as Pick<ShoppingData, "duplicateReceipt" | "receiptConflict"> & { status?: number };
-      setBusy(false);
       if (failure?.receiptConflict) {
         setConfirmed(undefined);
         setConflict(failure.receiptConflict);
       } else if (failure?.duplicateReceipt) {
         done("Dit kasticket zit al in de gezinsuitgaven. Er is niets dubbel geteld.", true);
       } else if (failure?.status === 409) {
-        setLinks({});
         setError("De lijst of winkel is gewijzigd. Controleer de winkel en de gekoppelde producten opnieuw.");
       } else setError("Opslaan mislukt. Controleer je verbinding en de gekozen winkel en probeer opnieuw.");
+    } finally {
+      saving.current = false;
+      setBusy(false);
     }
   }
 
@@ -178,8 +183,8 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
       {!pricesOnly && <label className="grid gap-1 font-medium">Betaald totaal (€)
         <Input inputMode="decimal" value={totalText ?? priceInputValue(ticket.total ?? sum)}
           onChange={event => { setTotalText(event.target.value); setChecked(false); }} />
-        <span className="text-xs text-muted-foreground">{ticket.total == null && totalText === undefined
-          ? "Geschat uit de regels. Controleer het betaalde bedrag." : "Dit bedrag telt één keer mee voor je gezin."}</span>
+        <span className="text-xs text-muted-foreground">{estimated
+          ? "Geschat uit de aangevinkte regels. Controleer het betaalde bedrag." : "Dit bedrag telt één keer mee voor je gezin."}</span>
         {(!total || total > 99_999_999) && <span role="alert">Vul het betaalde bedrag in.</span>}
       </label>}
       <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5 accent-primary"
@@ -240,14 +245,18 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
           {validQuantity(line.quantity) && parsePriceCents(line.amount)
             ? <span className="grid gap-1 text-right">Samen<strong className="leading-[44px]">{formatEuro(Number(line.quantity) * parsePriceCents(line.amount)!)}</strong></span> : null}
         </div>
-        {line.selected && !pricesOnly && candidates.length > 0 && <label className="grid gap-1 text-xs">
+        {line.selected && staleLink(index) && <p role="alert">Je lijst is gewijzigd. Kies opnieuw of laat de regel los van je lijst.</p>}
+        {line.selected && !pricesOnly && (candidates.length > 0 || staleLink(index)) && <label className="grid gap-1 text-xs">
           Op je lijst
           <select className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base"
-            aria-label={"Koppel regel " + (index + 1)} value={matches[index]?.id ?? ""}
+            aria-label={"Koppel regel " + (index + 1)} value={staleLink(index) ? "stale" : matches[index]?.id ?? ""}
             onChange={event => {
-              setLinks(old => ({ ...old, [index]: Number(event.target.value) || null }));
+              const item = candidates.find(c => c.id === Number(event.target.value));
+              const choice = item ? { id: item.id, ...receiptItemSnapshot(item) } : null;
+              setLinks(old => ({ ...old, [index]: choice }));
               setChecked(false);
             }}>
+            {staleLink(index) && <option value="stale" disabled>Kies opnieuw</option>}
             <option value="">Niet koppelen</option>
             {candidates.filter(c => !c.barcode || !line.barcode || sameBarcode(c.barcode, line.barcode)).map(c =>
               <option key={c.id} value={c.id}>{c.name}{c.completed ? " · afgevinkt" : ""}</option>)}
@@ -307,6 +316,7 @@ export function ReceiptImport(props: Props) {
   const [ticket, setTicket] = useState<Ticket>();
   const [saved, setSaved] = useState<{ message: string; duplicate?: boolean }>();
   const [manual, setManual] = useState(false);
+  const [busy, setBusy] = useState(false);
   const content = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -346,10 +356,10 @@ export function ReceiptImport(props: Props) {
         {choose && unavailable && <p role="alert" className="text-sm">{unavailable}</p>}
         {!manual && (unavailable || ticket) && <div className="flex flex-wrap gap-2">
           {choose && <Button onClick={() => setManual(true)}>Zelf invullen</Button>}
-          {ticket && enabled && <Button size="sm" variant="outline" onClick={() => setTicket(undefined)}>Uitsnede wijzigen</Button>}
-          <Button size="sm" variant="outline" onClick={onRetry}><ImagePlus />Andere foto</Button>
+          {ticket && enabled && <Button disabled={busy} size="sm" variant="outline" onClick={() => setTicket(undefined)}>Uitsnede wijzigen</Button>}
+          <Button disabled={busy} size="sm" variant="outline" onClick={onRetry}><ImagePlus />Andere foto</Button>
         </div>}
-        {(ticket?.lines.length || manual) ? <Review {...props} manual={manual}
+        {(ticket?.lines.length || manual) ? <Review {...props} manual={manual} busy={busy} setBusy={setBusy}
           ticket={manual ? { day: ticket?.day ?? "", chain: ticket?.chain, hasDiscount: false, truncated: false,
             total: undefined, lines: [{ name: "", cents: 0 }] } : ticket!}
           done={(message, duplicate) => { setSaved({ message, duplicate }); content.current?.scrollTo?.(0, 0); }} /> : null}
