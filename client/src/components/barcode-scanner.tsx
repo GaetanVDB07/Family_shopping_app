@@ -135,7 +135,8 @@ export function BarcodeScanner({ items, history, listId, shopping, familyId, onl
   const storePrices = valid ? (matches.prices ?? shopping.storePrices ?? []).filter(p =>
     sameBarcode(p.barcode, code) && stores.some(store => store.id === p.store)) : [];
   const references = stores.flatMap(store => {
-    const price = storeReference(storePrices, store.id, code);
+    // History also includes ambiguous amounts and can be only a partial page.
+    const price = valid && storeReference(shopping.priceHints ?? storePrices, store.id, code);
     return price ? [{ store, price }] : [];
   }).sort((a, b) => compareStorePrices(a.price, b.price));
   const previous = storePrices.filter(p => !references.some(r => r.price.id === p.id));

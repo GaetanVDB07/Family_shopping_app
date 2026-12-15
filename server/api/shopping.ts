@@ -78,16 +78,24 @@ async function readShopping(db: Database, familyId: string, userId: string) {
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
         ORDER BY observed_on DESC, created_at DESC)
-        FROM (SELECT DISTINCT ON (store, lower(name), barcode) *,
-            min(cents) OVER batch = max(cents) OVER batch AS consistent
-          FROM shopping_private.store_prices WHERE family_id = m.family_id AND NOT discounted
-            AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
-            AND (source = 'receipt' OR observed_on >= current_date - 31)
-          -- Receipt rows inserted together share the transaction timestamp.
-          -- Keep conflicting rows in history, but never pick a price by random UUID.
-          WINDOW batch AS (PARTITION BY store, lower(name), barcode, observed_on, source, created_at)
-          ORDER BY store, lower(name), barcode, (source = 'receipt') DESC, observed_on DESC, created_at DESC, id DESC
-        ) hints WHERE consistent), '[]') AS "priceHints",
+        FROM (
+          -- If the newest batch conflicts, an older spelling of the same barcode
+          -- must not bring a stale price back into the list or barcode scanner.
+          SELECT *, first_value(consistent) OVER (PARTITION BY store, product_key
+            ORDER BY (source = 'receipt') DESC, observed_on DESC, created_at DESC) AS reliable
+          FROM (
+            SELECT DISTINCT ON (store, lower(name), product_key) *,
+              min(cents) OVER batch = max(cents) OVER batch AS consistent
+            FROM (
+              SELECT *, coalesce(lpad(barcode, 14, '0'), 'name:' || lower(name)) AS product_key
+              FROM shopping_private.store_prices WHERE family_id = m.family_id AND NOT discounted
+                AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
+                AND (source = 'receipt' OR observed_on >= current_date - 31)
+            ) prices
+            WINDOW batch AS (PARTITION BY store, product_key, observed_on, source, created_at)
+            ORDER BY store, lower(name), product_key, (source = 'receipt') DESC, observed_on DESC, created_at DESC, id DESC
+          ) latest
+        ) hints WHERE consistent AND reliable), '[]') AS "priceHints",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
         ORDER BY observed_on DESC, created_at DESC, id DESC)
@@ -160,11 +168,19 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         }
         const lines = input.action === 'recordReceipt' ? input.lines : [input];
         const source = input.action === 'recordReceipt' ? 'receipt' : input.source;
-        const rows = lines.map(line => sql`(${familyId}, ${input.store}, ${line.name}, ${line.barcode},
-          ${line.cents}, ${input.day}, ${source}, ${line.discounted})`);
+        // The unique constraint stores a price only once per day. A later receipt
+        // can confirm one of two previously conflicting amounts. Refresh its batch
+        // timestamp and collapse repeated lines before the upsert, not before spending.
+        const distinct = new Map(lines.map(line => [
+          JSON.stringify([line.name, line.barcode, line.cents, line.discounted]), line,
+        ]));
+        const rows = [...distinct.values()].map(line => sql`(${familyId}, ${input.store}, ${line.name}, ${line.barcode},
+          ${line.cents}, ${input.day}, ${source}, ${line.discounted}, statement_timestamp())`);
         await tx.execute(sql`
-          INSERT INTO shopping_private.store_prices(family_id, store, name, barcode, cents, observed_on, source, discounted)
-          VALUES ${sql.join(rows, sql`, `)} ON CONFLICT DO NOTHING
+          INSERT INTO shopping_private.store_prices(family_id, store, name, barcode, cents, observed_on, source, discounted, created_at)
+          VALUES ${sql.join(rows, sql`, `)}
+          ON CONFLICT (family_id, store, observed_on, barcode, name, cents, source, discounted)
+          DO UPDATE SET created_at = excluded.created_at WHERE excluded.source = 'receipt'
         `);
         break;
       }

@@ -129,6 +129,9 @@ async function restoreAndVerify(dumpPath) {
         'requires_spar', exists (select 1 from information_schema.columns where table_schema = 'shopping_private'
           and table_name = 'shopping_preferences' and column_name = 'spar_store'),
         'store_prices', coalesce(to_regclass('shopping_private.store_prices'), to_regclass('shopping_private.spar_prices')) is not null,
+        'has_ledger', to_regclass('shopping_private.schema_migrations') is not null,
+        'has_receipt_links', exists (select 1 from information_schema.columns where table_schema = 'shopping_private'
+          and table_name = 'purchases' and column_name = 'receipt_id'),
         'foreign_keys', (select count(*) from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace)
       );`,
     ], { capture: true });
@@ -142,6 +145,26 @@ async function restoreAndVerify(dumpPath) {
       throw new Error('Restore drill did not preserve all four shopping tables.');
     }
     if (report.requires_spar && !report.store_prices) throw new Error('Restore drill lost store price history.');
+    // Older backups may predate either migration. For newer dumps actually read
+    // each table, so a missing table fails even when the source had zero rows.
+    const scalar = (query) => run('docker', [
+      'exec', containerName, 'psql', '--username=postgres', '--dbname=restore_drill',
+      '--no-psqlrc', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1', '--command', query,
+    ], { capture: true }).stdout.trim();
+    const migrations = report.has_ledger
+      ? scalar('SELECT name FROM shopping_private.schema_migrations').split(/\r?\n/) : [];
+    if (migrations.includes('20261215110000_receipt_reliability.sql') || report.has_receipt_links) {
+      report.scan_budget_months = Number(scalar('SELECT count(*) FROM shopping_private.receipt_ai_budget'));
+    }
+    if (report.has_receipt_links || migrations.includes('20261215143556_receipt_spending.sql')) {
+      report.receipts = Number(scalar('SELECT count(*) FROM shopping_private.receipts'));
+      report.receipt_aliases = Number(scalar('SELECT count(*) FROM shopping_private.receipt_aliases'));
+      if (scalar(`SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND convalidated
+          AND conrelid = 'shopping_private.purchases'::regclass
+          AND confrelid = 'shopping_private.receipts'::regclass`) !== '1') {
+        throw new Error('Restore drill lost the link between purchases and receipts.');
+      }
+    }
     return report;
   } finally {
     if (containerStarted) {
@@ -178,6 +201,8 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     '--table=shopping_private.shopping_lists', '--table=shopping_private.shopping_preferences',
     '--table=shopping_private.spar_prices', '--table=shopping_private.store_prices',
     '--table=shopping_private.recurring_items', '--table=shopping_private.purchases',
+    '--table=shopping_private.receipts', '--table=shopping_private.receipt_aliases',
+    '--table=shopping_private.receipt_ai_budget',
     '--file=/backup/application.dump',
   ], { capture: true });
   return dumpPath;

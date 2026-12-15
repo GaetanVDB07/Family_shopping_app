@@ -12,7 +12,8 @@
 - `database-backup.yml` creates an AES-256-GCM encrypted logical backup of
   `families`, `family_members`, `grocery_items`, and the private create receipts and
   account deletion jobs every day. The current dump also includes join counters,
-  migration history, named lists, preferences, recurring items and purchases. Before retention,
+  migration history, named lists, preferences, recurring items, purchases, store prices,
+  receipt totals and fingerprints, learned receipt labels and monthly scan usage. Before retention,
   it restores the dump into an isolated Postgres 17 container and validates row
   counts and foreign keys. Encrypted artifacts are retained for 14 days.
 
@@ -29,8 +30,11 @@ Required GitHub secrets:
    copy its run ID.
 2. Dispatch **Verify retained backup restore** with that run ID.
 3. Confirm the workflow decrypts the retained artifact, restores it only into a
-   temporary Postgres container, and reports counts for all three tables plus at
-   least two foreign keys.
+   temporary Postgres container, and reports family, member and grocery counts.
+   For databases with receipt spending enabled, check `receipts`, `receipt_aliases`
+   and `scan_budget_months`. The drill also verifies the purchase-to-receipt foreign key.
+   Older dumps can omit receipt data even when the migration ledger lists it.
+   Treat a failed drill as an incomplete backup and retain the last verified copy.
 4. Record the run URL and date in the release notes. Run this drill monthly and
    after any schema change.
 

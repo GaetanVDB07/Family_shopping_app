@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { ReceiptImport } from "@/components/receipt-import";
 import type { Ticket } from "@shared/receipt";
+import type { GroceryItem } from "@shared/schema";
 import { apiRequest } from "@/lib/queryClient";
 import { defaultShopping } from "@/lib/shopping-lists";
 import { brusselsDate } from "@shared/product";
@@ -15,7 +16,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function openTicket(aiReceipts = true) {
+function openTicket(aiReceipts = true, items: GroceryItem[] = []) {
   const close = vi.fn();
   const onAction = vi.fn().mockResolvedValue(undefined);
   const retry = vi.fn();
@@ -24,10 +25,12 @@ function openTicket(aiReceipts = true) {
     static createObjectURL = () => "blob:local-ticket";
     static revokeObjectURL = revoke;
   });
-  const result = render(<ReceiptImport file={new File(["private"], "receipt.png", { type: "image/png" })}
+  const file = new File(["private"], "receipt.png", { type: "image/png" });
+  const view = (products: GroceryItem[]) => <ReceiptImport file={file} items={products}
     familyId="demo" shopping={{ ...defaultShopping, aiReceipts, favoriteStores: ["ALDI", "SPAR"], sparStore: "spar-aalter" }}
-    preferred="" onAction={onAction} onRetry={retry} onClose={close} online />);
-  return { ...result, onAction, retry, revoke };
+    preferred="" onAction={onAction} onRetry={retry} onClose={close} online />;
+  const result = render(view(items));
+  return { ...result, onAction, retry, revoke, update: (next: GroceryItem[]) => result.rerender(view(next)) };
 }
 
 async function startScan(ticket: Ticket, failure?: unknown) {
@@ -67,6 +70,59 @@ it("only submits the chosen top portion to Terra on explicit consent and saves a
 
 const sample: Ticket = { chain: "ALDI", day: "2025-01-19", hasDiscount: false, truncated: false,
   lines: [{ name: "Melk", cents: 109 }] };
+
+it.each([{ name: "Boter" }, { quantity: "3" }, { barcode: "12345670" }, { unit: "kg" }, null])(
+  "requires a new choice after a selected product changes or disappears (%o)", async patch => {
+    const item = { id: 11, name: "Volle melk", completed: false, quantity: "1" } as GroceryItem;
+    const { update, onAction } = openTicket(true, [item]);
+    await startScan({ ...sample, day: brusselsDate(), total: 109 });
+    const link = await screen.findByLabelText("Koppel regel 1");
+    fireEvent.change(link, { target: { value: "11" } });
+    const save = screen.getByRole("button", { name: "Kasticket bewaren" });
+    update([{ ...item, notes: "Andere notitie" }]);
+    expect(save).toBeEnabled();
+    update(patch ? [{ ...item, ...patch }] : []);
+    expect(screen.getByRole("alert")).toHaveTextContent("Je lijst is gewijzigd");
+    expect(save).toBeDisabled();
+    expect(link).toHaveValue("stale");
+    fireEvent.click(save);
+    expect(onAction).not.toHaveBeenCalled();
+    fireEvent.change(link, { target: { value: "" } });
+    fireEvent.click(save);
+    await screen.findByText("Opgeslagen");
+    expect(onAction.mock.calls[0][0].lines[0]).toMatchObject({ skipMatch: true, matchId: null });
+  });
+
+it("estimates only checked lines when Terra could not read the total", async () => {
+  const { onAction } = openTicket();
+  await startScan({ ...sample, lines: [...sample.lines, { name: "Totaal", cents: 109, warning: "Mogelijk geen product" }] });
+  const total = await screen.findByLabelText(/Betaald totaal/);
+  expect(total).toHaveValue("1,09");
+  fireEvent.click(screen.getByLabelText("Regel 2 bewaren"));
+  expect(total).toHaveValue("2,18");
+  fireEvent.click(screen.getByLabelText("Regel 2 bewaren"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Geen ticketbedrag herkend/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Kasticket bewaren" }));
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0].totalCents).toBe(109);
+});
+
+it("keeps a pending save bound to its photo and ignores duplicate submissions", async () => {
+  const { onAction, retry } = openTicket();
+  let finish!: () => void;
+  onAction.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  await startScan({ ...sample, day: brusselsDate(), total: 109 });
+  const save = await screen.findByRole("button", { name: /Bewaren…/ });
+  expect(screen.getByRole("button", { name: "Uitsnede wijzigen" })).toBeDisabled();
+  const another = screen.getByRole("button", { name: "Andere foto" });
+  expect(another).toBeDisabled();
+  fireEvent.click(another);
+  fireEvent.submit(save.closest("form")!);
+  expect(retry).not.toHaveBeenCalled();
+  expect(onAction).toHaveBeenCalledOnce();
+  finish();
+  await screen.findByText("Opgeslagen");
+});
 
 it.each([
   [{ status: 402 }, /maandbudget/],

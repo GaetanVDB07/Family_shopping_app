@@ -250,6 +250,30 @@ test('lists isolate bulk operations and preserve family purchase history', async
     const allCoffee = (await history({ store: 'ALDI', search: coffee.name })).prices;
     expect(allCoffee.filter((row: { source: string }) => row.source === 'receipt')
       .map((row: { cents: number }) => row.cents)).toEqual([535, 505, 480]);
+
+    // Two prices from one receipt can refer to different weights, even under
+    // different names and equivalent short and padded forms of a single code.
+    const weighted = { ...coffee, name: 'KOFFIE KG', cents: 351 };
+    const mixed = await write({ ...receipt, day, lines: [weighted,
+      { ...weighted, name: 'KOFFIE LOS', barcode: coffee.barcode.padStart(14, '0'), cents: 297 }] });
+    expect(mixed.priceHints.some((p: { barcode?: string }) => p.barcode?.endsWith(coffee.barcode))).toBe(false);
+    expect((await history({ barcode: coffee.barcode })).prices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ cents: 351 }), expect.objectContaining({ cents: 297 }),
+    ]));
+    const next = await write({ ...receipt, day, totalCents: 702, lines: [weighted, weighted] });
+    expect(next.priceHints).toContainEqual(expect.objectContaining({ name: weighted.name, cents: 351 }));
+    expect(next.receipts).toContainEqual({ day, store: 'ALDI', totalCents: 702 });
+    expect((await history({ store: 'ALDI', search: weighted.name })).prices).toHaveLength(1);
+
+    // Reusing a learned label for different products must invalidate the alias.
+    const milkA = await member('POST', 'grocery-items', { familyId, name: 'Melk' }, 201);
+    const milkB = await member('POST', 'grocery-items', { familyId, name: 'Geitenmelk' }, 201);
+    const ambiguous = await write({ ...paid, totalCents: 335, lines: [
+      { ...paid.lines[0], matchId: milkA.id, quantity: 1 },
+      { ...paid.lines[0], matchId: milkB.id, quantity: 1, cents: 176 },
+    ] });
+    expect(ambiguous.aliases).not.toContainEqual(expect.objectContaining({ label: 'melk vol 1l' }));
+    expect(ambiguous.receipts).toContainEqual({ day, store: 'ALDI', totalCents: 335 });
   } finally {
     if (users[0]) await admin.from('families').delete().eq('created_by', users[0]);
     await Promise.all(users.map(id => admin.auth.admin.deleteUser(id)));

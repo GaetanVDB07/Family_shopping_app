@@ -2,6 +2,17 @@ import { sameBarcode } from "./product.js";
 import type { ShoppingData } from "./shopping.js";
 
 type Product = { name: string; barcode?: string | null };
+type ListProduct = Product & { quantity?: string | null; unit?: string | null };
+
+export function receiptItemSnapshot(item: ListProduct) {
+  return { name: item.name, barcode: item.barcode ?? null, quantity: item.quantity ?? null, unit: item.unit ?? null };
+}
+
+export function sameReceiptItem(a: ListProduct, b: ListProduct) {
+  return a.name === b.name && (a.barcode ?? null) === (b.barcode ?? null) &&
+    (a.quantity ?? null) === (b.quantity ?? null) && (a.unit ?? null) === (b.unit ?? null);
+}
+
 export const productKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-BE");
 
 export function knownProduct(line: Product, store: string, aliases: ShoppingData["aliases"]) {

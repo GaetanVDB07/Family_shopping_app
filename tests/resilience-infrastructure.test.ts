@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -6,6 +6,20 @@ const root = path.resolve(__dirname, '..');
 const read = (relativePath: string) => readFileSync(path.join(root, relativePath), 'utf8');
 
 describe('release and resilience infrastructure', () => {
+  it('includes every private application table introduced by a migration in the backup', () => {
+    const backup = read('scripts/backup-restore-drill.mjs');
+    const migrations = readdirSync(path.join(root, 'migrations')).filter(name => name.endsWith('.sql'));
+    expect(migrations.length).toBeGreaterThan(0);
+    for (const name of migrations) {
+      const sql = read('migrations/' + name);
+      for (const [, table] of sql.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(shopping_private\.\w+)/gi)) {
+        expect(backup, name).toContain(`'--table=${table}'`);
+      }
+    }
+    expect(backup).toContain("'--table=shopping_private.store_prices'");
+    expect(backup).toContain("'--table=shopping_private.schema_migrations'");
+  });
+
   it('runs the mobile release flow against local Supabase in CI', () => {
     const workflow = read('.github/workflows/e2e.yml');
     const runner = read('scripts/run-local-e2e.mjs');

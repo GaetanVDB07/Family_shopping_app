@@ -1,4 +1,4 @@
-# Winkelprijzen in Shopy 1.21
+# Winkelprijzen in Shopy 1.22
 
 ## Winkels van je familie
 
@@ -12,7 +12,7 @@ Zonder vestiging bewaart de app prijzen per keten. Bij een andere vestiging of e
 
 1. Tik online op **Kasticket toevoegen**. Kies of maak een foto van maximaal 20 MB. Schuif de lijn onder het totaal en boven de betaalgegevens. Tik op **Met OpenAI Terra scannen** of kies **Zelf invullen**.
 2. Bij een duidelijke bon van vandaag verwerkt Shopy het ticket automatisch als winkel, aantallen en totaal kloppen en er geen kortingen of onzekere regels zijn. Zijn er producten op je lijst, dan moet elke regel eenduidig overeenkomen. Shopy stelt de favoriete vestiging van de herkende keten voor. De foto bewijst niet dat je in die vestiging was.
-3. Bij twijfel controleer je de winkel, datum en **Betaald totaal**. Controleer het eindbedrag ook als er leeggoed of een algemene korting op de bon staat. Zonder leesbaar totaal stelt Shopy de som van de regels voor.
+3. Bij twijfel controleer je de winkel, datum en **Betaald totaal**. Controleer het eindbedrag ook als er leeggoed of een algemene korting op de bon staat. Zonder leesbaar totaal telt Shopy alleen de aangevinkte regels op. Een herkend of zelf ingevuld totaal blijft staan als je regels uitvinkt.
 4. Tik op een product om aantal, prijs per verpakking, actieprijs of barcode aan te passen. Onzekere regels staan standaard uit. Kies bij **Op je lijst** het bijbehorende product. Shopy onthoudt afwijkende productnamen per familie en winkel. Een ticket van een eerdere dag laat de openstaande producten van vandaag ongemoeid.
 5. Tik op **Kasticket bewaren**. Het betaalde totaal telt één keer mee. Aangevinkte regels worden als prijzen bijgehouden, maximaal 100 per ticket. Vink **Alleen prijzen bewaren** aan als je het budget en de lijst ongemoeid wilt laten.
 
@@ -24,7 +24,9 @@ Staat er al een ticket van dezelfde winkel op dezelfde dag met hetzelfde totaal?
 
 Heb je echt twee keer hetzelfde bedrag betaald? Kies **Dit is een andere aankoop**, controleer de gegevens en tik op **Als aparte aankoop bewaren**. Ook als twee gezinsleden dat tegelijk doen, telt die extra aankoop maar één keer mee. Bij een verkeerd gelezen winkel, datum of totaal kan Shopy een dubbel ticket missen.
 
-Als een gezinslid een gekoppeld product wijzigt tijdens het opslaan, vraagt Shopy je de koppelingen opnieuw te controleren. De ingevulde bedragen blijven staan. Oude prijswaarnemingen uit eerdere versies worden niet achteraf als uitgaven geboekt. De prijs van een nieuw kasticket verandert het bedrag van eerdere aankopen niet.
+Wijzigt of verwijdert een gezinslid een product dat je hebt gekozen? Kies het product opnieuw of kies **Niet koppelen**. De ingevulde bedragen blijven staan. Als je dezelfde naam op één kasticket aan verschillende producten koppelt, vergeet Shopy de eerdere koppeling voor die naam bij die winkel.
+
+Oude prijswaarnemingen uit eerdere versies worden niet achteraf als uitgaven geboekt. De prijs van een nieuw kasticket verandert het bedrag van eerdere aankopen niet.
 
 ## Prijzen op de boodschappenlijst
 
@@ -33,6 +35,8 @@ Bij het typen verschijnen bekende producten en wekelijkse suggesties. **Menu →
 Voor elk product in elke favoriete winkel gebruikt Shopy de laatste gewone kasticketprijs van je gezin. Die blijft meetellen, ook na 30 dagen. Bij oudere prijzen staat de aankoopdatum. De aankoopdatum bepaalt welk ticket het recentst is. Bij gelijke datum telt de laatst ingevoerde prijs. Kortingen blijven zichtbaar in de geschiedenis.
 
 Kocht je vorige week melk en brood en deze week alleen melk? Alleen de melkprijs verandert. De broodprijs en de prijzen van andere winkels blijven staan. Ook als je later een ouder kasticket toevoegt, blijft de recentste aankoop leidend.
+
+Staan er op het laatste kasticket twee verschillende gewone prijzen voor dezelfde barcode, bijvoorbeeld bij gewogen producten? Beide bedragen blijven in de geschiedenis. De lijst en de barcodescanner tonen voor die winkel weer een richtprijs zodra een volgende aankoop één duidelijke prijs geeft.
 
 Zonder kasticketprijs gebruikt Shopy eerst een rekprijs en dan een afgevinkt product met dezelfde hoeveelheid op dezelfde lijst. Alleen die twee bronnen hebben een grens van 30 dagen. Bij twijfel over verschillende barcodes of verpakkingen kan een prijs ontbreken.
 
