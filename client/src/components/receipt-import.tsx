@@ -9,15 +9,17 @@ import type { ShoppingToolsProps } from "./shopping-tools";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { CameraReader } from "./barcode-scanner";
+import { AiReceipt } from "./ai-receipt";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 
-type Draft = { name: string; amount: string; barcode: string; discounted: boolean; selected: boolean; warning?: string };
-type Props = Pick<ShoppingToolsProps, "shopping" | "onAction" | "online"> & {
+type Draft = { name: string; amount: string; barcode: string; discounted: boolean; selected: boolean; warning?: string; quantity: string };
+const validQuantity = (value: string) => /^[1-9]\d{0,2}$/.test(value);
+type Props = Pick<ShoppingToolsProps, "shopping" | "onAction" | "online" | "familyId"> & {
   file: File; preferred: string; onRetry: () => void; onClose: () => void;
 };
 
-function Review({ ticket, shopping, preferred, onAction, online, done }: Pick<Props, "shopping" | "preferred" | "onAction" | "online"> & {
-  ticket: Ticket; done: (name: string) => void;
+function Review({ ticket, shopping, preferred, onAction, online, done, aiScan }: Pick<Props, "shopping" | "preferred" | "onAction" | "online"> & {
+  ticket: Ticket; done: (name: string) => void; aiScan: boolean;
 }) {
   const stores = familyStores(shopping);
   const detected = stores.find(store => store.chain === ticket.chain);
@@ -27,22 +29,33 @@ function Review({ ticket, shopping, preferred, onAction, online, done }: Pick<Pr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [camera, setCamera] = useState<number>();
+  const [checked, setChecked] = useState(false);
   const stopCamera = useCallback(() => setCamera(undefined), []);
   const readBarcode = useCallback((barcode: string) => {
+    setChecked(false);
     setLines(old => old.map((line, i) => i === camera ? { ...line, barcode } : line));
     stopCamera();
   }, [camera, stopCamera]);
   const [lines, setLines] = useState<Draft[]>(() => ticket.lines.map(line => ({
-    name: line.name, amount: priceInputValue(line.cents), barcode: "", discounted: line.warning === "Mogelijke korting",
+    name: line.name, amount: priceInputValue(line.cents || null), barcode: "", quantity: String(line.quantity ?? 1),
+    discounted: line.discounted ?? line.warning === "Mogelijke korting",
     selected: !line.warning, warning: line.warning,
   })));
   const today = brusselsDate();
   const selected = lines.filter(l => l.selected);
-  const valid = selected.length > 0 && selected.every(line => line.name.trim() && parsePriceCents(line.amount) &&
+  // The printed total covers the whole receipt, even rows excluded from the price history.
+  const sum = lines.reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0) *
+    (validQuantity(l.quantity) ? Number(l.quantity) : 0), 0);
+  const reason = ticket.total != null && sum !== ticket.total
+    ? "Verschil van " + formatEuro(Math.abs(sum - ticket.total))
+    : ticket.truncated ? "Onvolledig ticket" : aiScan && ticket.total == null ? "Geen ticketbedrag herkend" : "";
+  const valid = (!reason || checked) && selected.length > 0 && selected.every(line =>
+    line.name.trim() && validQuantity(line.quantity) && parsePriceCents(line.amount) &&
     (!line.barcode || barcodePattern.test(line.barcode)));
-  const sum = lines.reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0), 0);
-  const change = (i: number, patch: Partial<Draft>) => setLines(old =>
-    old.map((line, index) => i === index ? { ...line, ...patch } : line));
+  const change = (i: number, patch: Partial<Draft>) => {
+    setChecked(false);
+    setLines(old => old.map((line, index) => i === index ? { ...line, ...patch } : line));
+  };
 
   async function save() {
     if (!store || !valid || !day || day > today || busy || !online) return;
@@ -65,7 +78,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done }: Pick<Pr
       <legend className="sr-only">Controleer het kasticket</legend>
       <label className="grid min-w-0 gap-1 font-medium">Winkel
         <select className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base" required
-          value={store?.id ?? ""} onChange={event => setStore(event.target.value)}>
+          value={store?.id ?? ""} onChange={event => { setStore(event.target.value); setChecked(false); }}>
           <option value="">Kies een winkel</option>
           {stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
@@ -73,14 +86,14 @@ function Review({ ticket, shopping, preferred, onAction, online, done }: Pick<Pr
       {ticket.chain && !detected && <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten. Controleer de winkel voor je opslaat.</p>}
       <div className="flex items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1 font-medium">Aankoopdatum
-          <Input type="date" min="1900-01-01" max={today} required value={day} onChange={e => setDay(e.target.value)} />
+          <Input type="date" min="1900-01-01" max={today} required value={day} onChange={e => { setDay(e.target.value); setChecked(false); }} />
         </label>
-        {!day && <Button type="button" variant="outline" onClick={() => setDay(today)}>Vandaag</Button>}
+        {!day && <Button type="button" variant="outline" onClick={() => { setDay(today); setChecked(false); }}>Vandaag</Button>}
       </div>
       {ticket.total != null && sum !== ticket.total && <p role="status" className="rounded-lg bg-muted p-3">
         Ticketbedrag {formatEuro(ticket.total)}, regels samen {formatEuro(sum)}. Controleer ontbrekende regels, aantallen en korting.
       </p>}
-      {ticket.hasDiscount && <p className="font-medium">Korting op de bon? Vink bij het juiste product ‘Actieprijs’ aan.</p>}
+      {ticket.hasDiscount && <p className="font-medium">Controleer de actieprijs en de korting per product.</p>}
       {ticket.truncated && <p role="status">Alleen de eerste 100 regels zijn ingelezen.</p>}
       <div>
         <h3 className="font-semibold">{lines.length === 1 ? "1 product" : lines.length + " producten"}</h3>
@@ -95,6 +108,17 @@ function Review({ ticket, shopping, preferred, onAction, online, done }: Pick<Pr
           <Input aria-label={"Prijs " + (index + 1) + " in euro"} className="w-20 px-2 text-right tabular-nums"
             inputMode="decimal" value={line.amount} onChange={e => change(index, { amount: e.target.value })} placeholder="0,00" />
         </div>
+        <div className="ml-7 flex flex-wrap items-center justify-between gap-1 text-xs">
+          <label className="flex items-center gap-2">Aantal
+            <Input aria-label={"Aantal " + (index + 1)} inputMode="numeric" maxLength={3}
+              className="h-9 w-14 px-2 text-center" value={line.quantity}
+              aria-invalid={!validQuantity(line.quantity)}
+              onChange={e => change(index, { quantity: e.target.value })} />
+          </label>
+          {validQuantity(line.quantity) && parsePriceCents(line.amount)
+            ? <span>Samen {formatEuro(Number(line.quantity) * parsePriceCents(line.amount)!)}</span> : null}
+        </div>
+        {line.selected && !validQuantity(line.quantity) && <p role="alert">Vul een aantal van 1 tot 999 in.</p>}
         {line.warning && <p className="ml-7 text-xs font-medium text-amber-800 dark:text-amber-300">{line.warning}
           {!line.selected && " · Niet geselecteerd"}</p>}
         <div className="ml-7 flex flex-wrap items-start gap-x-4 text-xs">
@@ -114,11 +138,18 @@ function Review({ ticket, shopping, preferred, onAction, online, done }: Pick<Pr
         {line.selected && (!line.name.trim() || !parsePriceCents(line.amount)) && <p role="alert">Vul een naam en positieve prijs in.</p>}
         {line.selected && line.barcode && !barcodePattern.test(line.barcode) && <p role="alert">Gebruik 8 of 12 tot 14 cijfers.</p>}
       </div>)}
-      {lines.length < 100 && <Button type="button" variant="outline" onClick={() =>
-        setLines(old => [...old, { name: "", barcode: "", amount: "", discounted: false, selected: true }])}>
+      {lines.length < 100 && <Button type="button" variant="outline" onClick={() => {
+        setChecked(false);
+        setLines(old => [...old, { name: "", barcode: "", amount: "", quantity: "1", discounted: false, selected: true }]);
+      }}>
         <Plus />Regel toevoegen</Button>}
     </fieldset>
     <div className="sticky -bottom-4 grid gap-2 border-t bg-background py-3 sm:-bottom-6">
+      {reason && <label className="flex items-center gap-2 text-sm font-medium">
+        <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={checked} disabled={busy}
+          onChange={e => setChecked(e.target.checked)} />
+        {reason}. Ik heb de geselecteerde prijzen gecontroleerd.
+      </label>}
       {error && <p role="alert">Opslaan mislukt. Controleer je verbinding en de gekozen winkel en probeer opnieuw.</p>}
       {!online && <p role="status">Verbind opnieuw om de prijzen te bewaren.</p>}
       <Button type="submit" disabled={!store || !day || day > today || busy || !valid || !online}>
@@ -130,6 +161,8 @@ function Review({ ticket, shopping, preferred, onAction, online, done }: Pick<Pr
 
 export function ReceiptImport(props: Props) {
   const { file, onRetry, onClose } = props;
+  const [localFile, setLocalFile] = useState<File>();
+  const local = !props.familyId || !props.shopping.aiReceipts || localFile === file;
   const [turn, setTurn] = useState(0);
   const [preview, setPreview] = useState("");
   const [ticket, setTicket] = useState<Ticket>();
@@ -156,6 +189,11 @@ export function ReceiptImport(props: Props) {
     }
     const url = URL.createObjectURL(file);
     setPreview(url);
+    if (!local) {
+      setLoading(false);
+      setStatus("");
+      return () => URL.revokeObjectURL(url);
+    }
     const timer = setTimeout(() => {
       controller.abort();
       setLoading(false);
@@ -176,33 +214,40 @@ export function ReceiptImport(props: Props) {
       if (!signal.aborted) setLoading(false);
     });
     return () => { controller.abort(); clearTimeout(timer); URL.revokeObjectURL(url); };
-  }, [file, turn]);
+  }, [file, turn, local]);
+
+  const choose = !local && !!preview && !ticket && !manual;
 
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent ref={content} className="grid-cols-[minmax(0,1fr)] rounded-2xl" onInteractOutside={event => event.preventDefault()}>
       <DialogHeader className="pr-10 text-left">
         <DialogTitle>{saved ? "Prijzen bewaard" : "Kasticket toevoegen"}</DialogTitle>
         <DialogDescription>{saved ? "Je vindt de prijzen bij " + saved + " onder Prijzen." :
-          "Je foto blijft op dit toestel. Alleen de aangevinkte regels worden gedeeld met je familie."}</DialogDescription>
+          local ? "Je foto blijft op dit toestel. Alleen de aangevinkte regels worden gedeeld met je familie." :
+          "Je kiest zelf hoe je het ticket leest. Alleen bevestigde prijzen worden bewaard voor je familie."}</DialogDescription>
       </DialogHeader>
       {saved ? <>
         <CheckCircle2 className="mx-auto size-10 text-primary" aria-hidden />
         <Button onClick={onClose}>Klaar</Button>
         <Button variant="outline" onClick={onRetry}>Volgend kasticket</Button>
       </> : <>
-        {preview && <details>
+        {choose && <AiReceipt key={preview} familyId={props.familyId!} preview={preview} online={props.online}
+          onLocal={() => setLocalFile(file)} onManual={() => setManual(true)} onRetry={onRetry}
+          onRead={result => { setTicket(result); content.current?.scrollTo?.(0, 0); }} />}
+        {preview && !choose && <details>
           <summary className="cursor-pointer text-sm font-medium">Foto bekijken</summary>
           <img src={preview} alt="Gekozen kasticket" className="mt-2 w-full rounded-lg" />
         </details>}
         {status && !manual && <p role="status" className="flex items-center gap-2 rounded-xl bg-muted p-3 text-sm">
           {loading && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden />}{status}
         </p>}
-        {!loading && !manual && <div className="flex flex-wrap gap-2">
+        {!loading && !manual && !choose && <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={onRetry}><ImagePlus />Andere foto</Button>
-          {preview && <Button size="sm" variant="outline" onClick={() => setTurn(n => n + 1)}><RotateCw />180° draaien</Button>}
+          {local && preview && <Button size="sm" variant="outline" onClick={() => setTurn(n => n + 1)}><RotateCw />180° draaien</Button>}
+          {!local && preview && <Button size="sm" variant="outline" onClick={() => setTicket(undefined)}>Uitsnede wijzigen</Button>}
           {!ticket?.lines.length && <Button variant="ghost" size="sm" onClick={() => setManual(true)}>Zelf invullen</Button>}
         </div>}
-        {(ticket?.lines.length || manual) ? <Review {...props}
+        {(ticket?.lines.length || manual) ? <Review {...props} aiScan={!manual && !local}
           ticket={manual ? { day: ticket?.day ?? "", chain: ticket?.chain, hasDiscount: false, truncated: false,
             total: undefined, lines: [{ name: "", cents: 0 }] } : ticket!}
           done={name => { setSaved(name); content.current?.scrollTo?.(0, 0); }} /> : null}

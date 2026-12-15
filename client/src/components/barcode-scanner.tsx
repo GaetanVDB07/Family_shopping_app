@@ -9,6 +9,7 @@ import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { recentPrice, familyStores, storeReference } from "@shared/store-prices";
 import { familyPrices, itemKey } from "@/lib/shopping-insights";
 import { apiRequest } from "@/lib/queryClient";
+import { usePriceHistory } from "@/hooks/use-price-history";
 import { FamilyPrices, productName, PublicPrices } from "./product-prices";
 
 const formats = ["ean_8", "ean_13", "upc_a", "upc_e", "itf"];
@@ -104,6 +105,7 @@ export function CameraReader({ onRead, onStop }: { onRead: (code: string) => voi
 }
 
 interface BarcodeScannerProps {
+  familyId?: string;
   online: boolean;
   shopping: ShoppingData;
   items: GroceryItem[];
@@ -113,7 +115,7 @@ interface BarcodeScannerProps {
   onSuccess: () => void;
 }
 
-export function BarcodeScanner({ items, history, listId, shopping, online, onAdd, onSuccess }: BarcodeScannerProps) {
+export function BarcodeScanner({ items, history, listId, shopping, familyId, online, onAdd, onSuccess }: BarcodeScannerProps) {
   const [scanning, setScanning] = useState(false);
   const [code, setCode] = useState("");
   const [name, setName] = useState<string>();
@@ -129,7 +131,8 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
   const match = valid ? items.find(sameCode) ??
     history.find(item => (item.listId ?? null) === listId && sameCode(item)) : undefined;
   const stores = familyStores(shopping);
-  const storePrices = valid ? (shopping.storePrices ?? []).filter(p =>
+  const matches = usePriceHistory(familyId, shopping.storePrices, online && valid ? { barcode: code } : null);
+  const storePrices = valid ? (matches.prices ?? shopping.storePrices ?? []).filter(p =>
     sameBarcode(p.barcode, code) && stores.some(store => store.id === p.store)) : [];
   const references = stores.flatMap(store => {
     const price = storeReference(storePrices, store.id, code);
@@ -200,6 +203,8 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
     </label>
     {code && !valid && <p className="text-sm text-muted-foreground">Gebruik 8 of 12 tot 14 cijfers.</p>}
     {valid && <>
+      {matches.loading && <p role="status" className="text-sm">Winkelprijzen controleren…</p>}
+      {matches.error && <Button variant="outline" type="button" onClick={matches.load}>Overige winkelprijzen opnieuw laden</Button>}
       {(localName || duplicate) && <p role="status" className="text-sm">{duplicate ? "Dit product staat al op je lijst."
         : "Herkend uit je boodschappen."}</p>}
       {references.length > 0 && <section className="grid gap-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-sm">
@@ -207,7 +212,7 @@ export function BarcodeScanner({ items, history, listId, shopping, online, onAdd
         {references.map(({ store, price: p }) => <div key={store.id} className="grid gap-1">
           <div className="flex justify-between gap-2 font-medium"><span>{store.name}</span><strong>{formatEuro(p.cents)}</strong></div>
           <p className="text-xs">{p.source === "receipt" ? "Kasticket" : "Rekprijs"} van {p.day.split("-").reverse().join("/")}</p>
-          {singlePack && !duplicate && <Button type="button" variant="outline" disabled={busy}
+          {singlePack && !duplicate && <Button type="button" variant="outline" disabled={busy || matches.loading}
             aria-label={"Prijs overnemen van " + store.name}
             onClick={() => setPrice(priceInputValue(p.cents))}>Prijs overnemen</Button>}
         </div>)}

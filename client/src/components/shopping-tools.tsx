@@ -214,7 +214,7 @@ export function ShoppingTools(props: ShoppingToolsProps) {
       event.target.value = "";
       if (file) { setActive(undefined); setPhoto(file); }
     }} />
-    {photo && <ReceiptImport key={props.familyId} file={photo} preferred={preferred.current}
+    {photo && <ReceiptImport key={props.familyId} familyId={props.familyId} file={photo} preferred={preferred.current}
       shopping={props.shopping} onAction={props.onAction} online={props.online} onClose={() => setPhoto(undefined)}
       onRetry={() => choose(preferred.current)} />}
   </div>;

@@ -131,6 +131,11 @@ export default function AuthPage() {
 
       if (result.error) {
         setError(result.error.message);
+      } else if (mode === 'signup' && !result.data?.session) {
+        setPassword('');
+        setShowPassword(false);
+        setMode('login');
+        setSuccess('Controleer je inbox en spamfolder. Bevestig je e-mailadres via de link in de mail voor je inlogt.');
       }
     } catch {
       setError('Er is een onverwachte fout opgetreden');

@@ -12,6 +12,22 @@ const admin = createClient(supabaseUrl, serviceRoleKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
+test('signup explains email confirmation when no session is issued', async ({ page }) => {
+  await page.route('**/auth/v1/signup*', route => route.fulfill({ json: {
+    id: '5375f6c6-bc36-4db4-b4ac-a071a5b503ca', email: 'confirmation@example.invalid',
+    role: 'authenticated', aud: 'authenticated', identities: [], user_metadata: {}, app_metadata: {},
+  } }));
+  await page.goto('/');
+  await page.getByText(/Nog geen account/).tap();
+  await page.getByLabel('Naam', { exact: true }).fill('Test');
+  await page.getByLabel('Email').fill('confirmation@example.invalid');
+  await page.getByLabel('Wachtwoord', { exact: true }).fill('Signup-test-2026!');
+  await page.getByRole('button', { name: 'Account aanmaken' }).tap();
+  await expect(page.getByText(/Controleer je inbox/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Inloggen' })).toBeVisible();
+  await expect(page.getByLabel('Wachtwoord', { exact: true })).toHaveValue('');
+});
+
 test.describe.serial('mobile release flow', () => {
   const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const email = `release-${runId}@example.invalid`;

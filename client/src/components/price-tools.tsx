@@ -5,6 +5,7 @@ import { Camera, Plus, ReceiptText, Trash2 } from "lucide-react";
 import { barcodePattern, brusselsDate } from "@shared/product";
 import { recentPrice, familyStores, type StoreOffer, type StorePrice } from "@shared/store-prices";
 import { apiRequest } from "@/lib/queryClient";
+import { usePriceHistory } from "@/hooks/use-price-history";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -134,19 +135,23 @@ function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onA
   </form>;
 }
 
-function History({ shopping, onAction, store }: ShoppingToolsProps & { store: string }) {
+function History({ shopping, onAction, store, familyId }: ShoppingToolsProps & { store: string }) {
   const [search, setSearch] = useState("");
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
   const [count, setCount] = useState(10);
-  const prices = (shopping.storePrices ?? []).filter(p => p.store === store && matches(p.name + " " + (p.barcode ?? ""), search));
+  const history = usePriceHistory(familyId, shopping.storePrices, { store, search: search.trim() });
+  const prices = history.prices ??
+    (shopping.storePrices ?? []).filter(p => p.store === store && matches(p.name + " " + (p.barcode ?? ""), search));
   return <section className="grid min-w-0 gap-3">
-    <Input type="search" placeholder="Naam of barcode" aria-label="Gezinsprijzen zoeken" value={search}
+    <Input type="search" placeholder="Naam of barcode" aria-label="Gezinsprijzen zoeken" maxLength={120} value={search}
       onChange={e => { setSearch(e.target.value); setCount(10); }} />
     <p className="text-xs text-muted-foreground">Bij het scannen telt de nieuwste gewone prijs van dezelfde barcode tot 30 dagen terug.
-      Bij gelijke datum gaat het ticket voor. We doorzoeken de laatste 300 prijzen van jullie favoriete winkels.</p>
+      Bij gelijke datum gaat het ticket voor. Je zoekt in de volledige geschiedenis van deze winkel.</p>
     {error && <p role="alert">Verwijderen mislukt. Probeer opnieuw.</p>}
-    {!prices.length && <p>{search ? "Geen prijs gevonden." : "Nog geen prijzen. Voeg een kasticket toe of kies Invoeren voor één prijs."}</p>}
+    {history.loading && <p role="status">Prijzen laden…</p>}
+    {history.error && <Button variant="outline" onClick={history.load}>Overige prijzen opnieuw laden</Button>}
+    {!prices.length && !history.loading && !history.error && <p>{search ? "Geen prijs gevonden." : "Nog geen prijzen. Voeg een kasticket toe of kies Invoeren voor één prijs."}</p>}
     {prices.slice(0, count).map(p => <div key={p.id} className="flex items-center gap-2 border-b pb-2">
       <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <p className="font-medium">{p.name}</p>
@@ -166,6 +171,11 @@ function History({ shopping, onAction, store }: ShoppingToolsProps & { store: st
         onClick={() => setRemove(p.id)}><Trash2 /></Button>}
     </div>)}
     {prices.length > count && <Button variant="outline" onClick={() => setCount(count + 10)}>Meer prijzen</Button>}
+    {prices.length <= count && history.hasMore && !history.error &&
+      <Button variant="outline" disabled={history.loading} onClick={() => {
+        setCount(count + 10);
+        history.load();
+      }}>Meer prijzen</Button>}
   </section>;
 }
 

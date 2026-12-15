@@ -11,6 +11,7 @@ export interface ShoppingPreferences {
   budgetCents: number | null;
 }
 export interface ShoppingData extends ShoppingPreferences {
+  aiReceipts?: boolean;
   favoriteStores: Retailer[];
   sparStore?: string | null;
   storePrices?: StorePrice[];

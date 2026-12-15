@@ -2,8 +2,10 @@ import { eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { groceryItems } from '../../shared/schema.js';
 import type { ShoppingData } from '../../shared/shopping.js';
+import { pricePageSize } from '../../shared/store-prices.js';
 import { listIdSchema, shoppingActionSchema } from '../../shared/api-validation.js';
 import { authenticateUser } from './auth.js';
+import { receiptAiEnabled } from './receipt-scan.js';
 import { getDatabase, type Database, type Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
 import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from './http.js';
@@ -60,10 +62,11 @@ async function readShopping(db: Database, familyId: string, userId: string) {
       p.spar_store AS "sparStore",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
-        ORDER BY observed_on DESC, created_at DESC)
-        FROM (SELECT * FROM shopping_private.store_prices
-          WHERE family_id = m.family_id AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
-          ORDER BY observed_on DESC, created_at DESC LIMIT 300) recent), '[]') AS "storePrices",
+        ORDER BY observed_on DESC, created_at DESC, id DESC)
+        FROM unnest(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR'))) AS favorite(key)
+        CROSS JOIN LATERAL (SELECT * FROM shopping_private.store_prices
+          WHERE family_id = m.family_id AND store = favorite.key
+          ORDER BY observed_on DESC, created_at DESC, id DESC LIMIT ${pricePageSize}) recent), '[]') AS "storePrices",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
         FROM shopping_private.shopping_lists WHERE family_id = m.family_id), '[]') AS lists,
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'listId', list_id, 'quantity', quantity,
@@ -84,7 +87,10 @@ async function readShopping(db: Database, familyId: string, userId: string) {
 export async function handleShopping(req: ApiRequest, res: ApiResponse, id: string) {
   const user = await authenticateUser(req);
   const familyId = parseRequestBody(z.uuid(), id);
-  if (req.method === 'GET') return res.status(200).json(await readShopping(await getDatabase(), familyId, user.id));
+  const respond = (data: ShoppingData) => res.status(200).json(
+    receiptAiEnabled(familyId) ? { ...data, aiReceipts: true } : data,
+  );
+  if (req.method === 'GET') return respond(await readShopping(await getDatabase(), familyId, user.id));
 
   const input = parseRequestBody(shoppingActionSchema, req.body);
   const data = await withGroceryWrite(user.id, familyId, async (tx: Transaction, membership) => {
@@ -162,5 +168,5 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
     }
     return readShopping(tx, familyId, user.id);
   });
-  return res.status(200).json(data);
+  return respond(data);
 }

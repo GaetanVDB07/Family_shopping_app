@@ -39,6 +39,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     const read = () => owner('GET', shopping);
     const write = (data: object) => owner('POST', shopping, data);
     await member('GET', shopping, undefined, 403);
+    await member('POST', shopping + '/prices', { barcode: '12345678' }, 403);
     await member('POST', shopping, { action: 'createList', name: 'Geen toegang' }, 403);
     await member('POST', 'families/join', { code });
     const prefs = { action: 'preferences', color: 'blue', icon: 'star', budgetCents: 40000 };
@@ -84,8 +85,39 @@ test('lists isolate bulk operations and preserve family purchase history', async
     for (const line of batch.storePrices) await write({ action: 'removeStorePrice', id: line.id });
     await member('POST', shopping, { ...price, store: 'ALDI' });
     expect((await read()).storePrices).toEqual([expect.objectContaining({ store: 'ALDI' })]);
+    // A busy store cannot evict other stores. Search and paging also reach older
+    // prices at the same store, including a regular price behind many discounts.
+    await write({ ...price, name: 'Oude melk' });
+    for (let batch = 0; batch < 3; batch++) {
+      await write({ ...receipt, store: branch.sparStore, day: '2025-01-16',
+        lines: Array.from({ length: 100 }, (_, i) => ({
+          name: 'Actie ' + (batch * 100 + i), barcode: price.barcode, discounted: true, cents: 100,
+        })),
+      });
+    }
+    expect((await read()).storePrices.some((entry: { store: string }) => entry.store === 'ALDI')).toBe(true);
+    const history = (data: object) => member('POST', shopping + '/prices', data);
+    const scope = { store: branch.sparStore, search: '' };
+    const ids = new Set<string>();
+    let before = null;
+    do {
+      const page = await history({ ...scope, before });
+      for (const row of page.prices) {
+        expect(ids.has(row.id)).toBe(false);
+        ids.add(row.id);
+      }
+      before = page.next;
+    } while (before);
+    expect(ids.size).toBe(301);
+    expect((await history({ ...scope, search: 'OUDE MELK' })).prices).toHaveLength(1);
+    const barcode = '0000' + price.barcode;
+    expect((await history({ barcode })).prices).toContainEqual(
+      expect.objectContaining({ name: 'Oude melk', discounted: false, cents: 159 }));
+    expect((await owner('POST', 'shopping/' + other.id + '/prices', { barcode })).prices).toEqual([]);
     expect((await write({ action: 'favoriteStores', stores: ['Lidl'] })).storePrices).toEqual([]);
-    expect((await write(branch)).storePrices).toHaveLength(1);
+    expect((await history(scope)).prices).toEqual([]);
+    expect((await history({ barcode })).prices).toEqual([]);
+    expect((await write(branch)).storePrices).toHaveLength(31);
     await member('POST', shopping, prefs, 403);
     expect(await write(prefs)).toMatchObject({ color: 'blue', icon: 'star', budgetCents: 40000, favoriteStores: favorites.stores });
     expect(await write({ ...favorites, stores: [] })).toMatchObject({
