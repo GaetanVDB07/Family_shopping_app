@@ -63,6 +63,21 @@ test('lists isolate bulk operations and preserve family purchase history', async
     await owner('POST', 'shopping/' + other.id, branch);
     expect((await owner('GET', 'shopping/' + other.id)).storePrices).toEqual([]);
     await owner('POST', 'shopping/' + other.id, { action: 'removeStorePrice', id: prices[0].id });
+    const multiple = { ...favorites, branches: ['spar-aalter', 'spar-gent', 'ALDI:gent', 'ALDI:markt'] };
+    await member('POST', shopping, multiple, 403);
+    await write(multiple);
+    await owner('POST', shopping, branch, 409); // A legacy client cannot silently replace multiple branches.
+    await member('POST', shopping, { ...price, store: 'ALDI' }, 409);
+    for (const store of ['ALDI:gent', 'spar-gent']) {
+      await member('POST', shopping, { ...price, store, cents: 245, source: 'receipt' });
+      const result = await member('POST', shopping + '/prices', { store, search: '' });
+      expect(result.prices).toMatchObject([{ store, cents: 245 }]);
+    }
+    expect((await read()).storePrices).toHaveLength(3);
+    await write({ ...favorites, branches: ['spar-aalter'] });
+    expect((await read()).storePrices).toEqual(prices);
+    expect((await write(multiple)).storePrices).toHaveLength(3);
+    await write({ ...favorites, branches: ['spar-aalter'] });
     expect((await write({ ...branch, sparStore: 'spar-test' })).storePrices).toEqual([]);
     await member('POST', shopping, price, 409);
     expect((await write(branch)).storePrices).toEqual(prices);

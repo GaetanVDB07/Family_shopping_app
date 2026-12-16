@@ -105,6 +105,35 @@ test.describe.serial('mobile release flow', () => {
     await expect(page).toHaveURL(/\/grocery-list\//);
     await expect(page.getByRole('button', { name: `${itemName} afvinken ongedaan maken` })).toBeVisible();
 
+    const initialSize = page.viewportSize()!;
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      // Stress the fixed panel with large scroll jumps and a transient overscroll offset.
+      const panel = page.locator('[data-add-item-panel]');
+      const gaps = await panel.evaluate(async el => {
+        const spacer = document.createElement('div');
+        spacer.style.height = '4000px';
+        document.body.append(spacer);
+        const viewport = window.visualViewport!;
+        const offsets = [];
+        try {
+          for (const y of [3500, 0, 2800, 0]) {
+            scrollTo(0, y);
+            Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: y ? 0 : -125 });
+            viewport.dispatchEvent(new Event('scroll'));
+            await new Promise(requestAnimationFrame);
+            offsets.push(innerHeight - el.getBoundingClientRect().bottom);
+          }
+        } finally {
+          Reflect.deleteProperty(viewport, 'offsetTop');
+          spacer.remove();
+        }
+        return offsets;
+      });
+      expect(gaps.every(gap => Math.abs(gap) <= 1)).toBeTruthy();
+    }
+    await page.setViewportSize(initialSize);
+
     if (process.env.E2E_PRODUCTION_BUILD) {
       await page.evaluate(async () => { await navigator.serviceWorker.ready; });
       const familyId = new URL(page.url()).pathname.split('/').pop()!;
@@ -180,10 +209,21 @@ test.describe.serial('mobile release flow', () => {
     await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'Lidl', exact: true })).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByText('SPAR Aalter', { exact: true })).toBeVisible();
-    await page.getByRole('region', { name: 'Vestiging' }).getByRole('button', { name: 'Wijzigen' }).click();
-    await page.getByLabel('Andere vestiging zoeken').fill('onbekendeplaats');
+    await finder.fill('onbekendeplaats');
     await expect(page.getByText(/Geen vestiging gevonden/)).toBeVisible();
-    await page.getByRole('region', { name: 'Vestiging' }).getByRole('button', { name: 'Annuleren' }).click();
+    await finder.fill('gent');
+    await page.getByRole('button', { name: 'SPAR Gent Leeuwstraat' }).click();
+    await page.getByLabel('Winkel voor nieuwe vestiging').selectOption('ALDI');
+    await page.getByLabel('Vestiging van ALDI toevoegen').fill('Gent Markt');
+    await page.getByRole('button', { name: 'Vestiging toevoegen' }).click();
+    await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
+    await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
+    await page.reload();
+    for (const name of ['SPAR Gent Leeuwstraat', 'ALDI Gent Markt']) {
+      await page.getByRole('button', { name: name + ' verwijderen' }).click();
+    }
+    await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
+    await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
     await expect(page.getByText('SPAR Aalter', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Terug naar boodschappenlijst' }).click();
     await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveCount(0);

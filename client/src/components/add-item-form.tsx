@@ -180,16 +180,29 @@ export function AddItemForm({
       return;
     }
 
+    const panel = panelRef.current;
+    // Elastic scrolling and browser controls also resize the visual viewport.
+    // Only lift the panel for a keyboard covering one of its own fields.
     const updateKeyboardOffset = () => {
-      const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      setKeyboardOffset(offset);
+      const field = document.activeElement;
+      const covered = window.innerHeight - viewport.height;
+      const editing = field?.matches("input, textarea") && panel?.contains(field);
+      setKeyboardOffset(editing && viewport.scale === 1 && covered >= 100
+        ? Math.max(0, covered - Math.max(0, viewport.offsetTop)) : 0);
     };
+    const resetOffset = () => setKeyboardOffset(0);
 
+    panel?.addEventListener("focusin", updateKeyboardOffset);
+    panel?.addEventListener("focusout", resetOffset);
+    window.addEventListener("resize", updateKeyboardOffset);
     viewport.addEventListener("resize", updateKeyboardOffset);
     viewport.addEventListener("scroll", updateKeyboardOffset);
     updateKeyboardOffset();
 
     return () => {
+      panel?.removeEventListener("focusin", updateKeyboardOffset);
+      panel?.removeEventListener("focusout", resetOffset);
+      window.removeEventListener("resize", updateKeyboardOffset);
       viewport.removeEventListener("resize", updateKeyboardOffset);
       viewport.removeEventListener("scroll", updateKeyboardOffset);
     };
@@ -303,9 +316,10 @@ export function AddItemForm({
     <div aria-hidden="true" style={{ height: formHeight + keyboardOffset + 12 }} />
     <div
       ref={panelRef}
+      data-add-item-panel
       className={`
         fixed left-0 right-0 z-40 overflow-y-auto overscroll-contain bg-background border-t border-border
-        max-w-md mx-auto transition-all duration-200 ease-out
+        max-w-md mx-auto transition-colors duration-200 ease-out
         ${isFocused || showDetails || matchingExistingItems.length > 0 ? "shadow-2xl border-primary/20" : "shadow-lg"}
       `}
       style={{

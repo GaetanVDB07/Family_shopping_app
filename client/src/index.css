@@ -61,6 +61,8 @@
 
 * { border-color: hsl(var(--border)); }
 html, body, #root { min-height: 100%; }
+/* The list handles pull-to-refresh itself. Keep its fixed input out of native bounce. */
+html:has([data-add-item-panel]) { overscroll-behavior-y: none; }
 html { scroll-padding-top: calc(6rem + env(safe-area-inset-top)); }
 
 body {

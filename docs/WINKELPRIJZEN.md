@@ -1,17 +1,19 @@
-# Winkelprijzen in Shopy 1.22
+# Winkelprijzen in Shopy 1.23
 
 ## Winkels van je familie
 
 De beheerder kiest bij **Instellingen → Favoriete winkels** de ketens waar jullie boodschappen doen. Iedereen in de familie kan daarna kastickets en rekprijzen invoeren voor deze winkels.
 
-Voor SPAR Colruyt Group kun je ook één vestiging kiezen. Typ minstens twee letters van de plaats of de winkelnaam. Tik op een van de vijf suggesties en daarna op **Favorieten opslaan**. Gebruik **Wijzigen** om een andere vestiging te zoeken of de keuze te wissen. De zoekopdracht blijft op je toestel.
+Bij **Vestigingen** kun je meerdere locaties per keten kiezen, tot 24 voor de hele familie. Kies eerst de keten. Bij SPAR Colruyt Group zoek je met minstens twee letters in de winkelgids en tik je op een resultaat. Bij andere ketens vul je zelf de gemeente of straat in en tik je op **+**. Gebruik voor twee winkels in dezelfde gemeente ook de straatnaam. Herhaal dit voor elke locatie en tik op **Favorieten opslaan**.
+
+Met het kruisje haal je een locatie uit de favorieten. Om de geschiedenis van een zelf ingevoerde locatie terug te zien, voeg je die opnieuw toe met dezelfde naam.
 
 Zonder vestiging bewaart de app prijzen per keten. Bij een andere vestiging of een wijziging van de favorieten blijft de eerdere geschiedenis bewaard. Ze verschijnt weer zodra je dezelfde selectie maakt.
 
 ## Een kasticket toevoegen
 
 1. Tik online op **Kasticket toevoegen**. Kies of maak een foto van maximaal 20 MB. Schuif de lijn onder het totaal en boven de betaalgegevens. Tik op **Met OpenAI Terra scannen** of kies **Zelf invullen**.
-2. Bij een duidelijke bon van vandaag verwerkt Shopy het ticket automatisch als winkel, aantallen en totaal kloppen en er geen kortingen of onzekere regels zijn. Zijn er producten op je lijst, dan moet elke regel eenduidig overeenkomen. Shopy stelt de favoriete vestiging van de herkende keten voor. De foto bewijst niet dat je in die vestiging was.
+2. Bij een duidelijke bon van vandaag verwerkt Shopy het ticket automatisch als winkel, aantallen en totaal kloppen en er geen kortingen of onzekere regels zijn. Zijn er producten op je lijst, dan moet elke regel eenduidig overeenkomen. Heeft de herkende keten meerdere favoriete vestigingen, dan kies je zelf de juiste winkel vóór het opslaan. Bij één vestiging gebruikt Shopy die automatisch.
 3. Bij twijfel controleer je de winkel, datum en **Betaald totaal**. Controleer het eindbedrag ook als er leeggoed of een algemene korting op de bon staat. Zonder leesbaar totaal telt Shopy alleen de aangevinkte regels op. Een herkend of zelf ingevuld totaal blijft staan als je regels uitvinkt.
 4. Tik op een product om aantal, prijs per verpakking, actieprijs of barcode aan te passen. Onzekere regels staan standaard uit. Kies bij **Op je lijst** het bijbehorende product. Shopy onthoudt afwijkende productnamen per familie en winkel. Een ticket van een eerdere dag laat de openstaande producten van vandaag ongemoeid.
 5. Tik op **Kasticket bewaren**. Het betaalde totaal telt één keer mee. Aangevinkte regels worden als prijzen bijgehouden, maximaal 100 per ticket. Vink **Alleen prijzen bewaren** aan als je het budget en de lijst ongemoeid wilt laten.

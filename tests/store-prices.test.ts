@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { shoppingActionSchema } from "../shared/api-validation";
-import { storeReference, type StorePrice } from "../shared/store-prices";
+import { familyStores, storeReference, type StorePrice } from "../shared/store-prices";
 import { folderOffers, storeList } from "../server/api/stores";
 
 const store = "spar-aalter";
@@ -8,6 +8,18 @@ const barcode = "123456789012";
 const today = "2026-03-31";
 const price: StorePrice = { id: "p", name: "Melk", source: "receipt", cents: 245, day: today,
   barcode, store, discounted: false };
+
+it("keeps favorite locations distinct and rejects inconsistent selections", () => {
+  const branches = ["spar-aalter", "spar-lichtervelde", "ALDI:gent-markt"];
+  const action = { action: "favoriteStores", stores: ["ALDI", "SPAR"], branches };
+  expect(shoppingActionSchema.safeParse(action).success).toBe(true);
+  expect(familyStores({ favoriteStores: ["ALDI", "SPAR"], storeKeys: branches }).map(s => s.name))
+    .toEqual(["ALDI Gent Markt", "SPAR Aalter", "SPAR Lichtervelde"]);
+  for (const extra of ["ALDI:gent-markt", "ALDI:", "ALDI:../a", "ALDI:gent:markt", "SPAR:gent", "Lidl:gent"]) {
+    expect(shoppingActionSchema.safeParse({ ...action, branches: [...branches, extra] }).success).toBe(false);
+  }
+  expect(shoppingActionSchema.safeParse({ ...action, sparStore: store }).success).toBe(false);
+});
 
 describe("SPAR Colruyt Group", () => {
   it("uses only the official directory", () => {
