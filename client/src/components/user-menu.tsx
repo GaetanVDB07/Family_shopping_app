@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Download, Home, Menu, Settings, Lightbulb, Store, Wallet } from "lucide-react";
 import { useAppInstall } from "@/hooks/use-app-install";
+import { trackUsage } from "@/lib/usage";
 import { InstallHelp } from "@/components/install-help";
 import type { UserFamilyMembership } from "@shared/schema";
 import { Button } from "@/components/ui/button";
@@ -73,7 +74,10 @@ export function UserMenu({ currentFamily, isOfflineMembership, beforeNavigate, o
         ) : null}
         {requestInstall && (
           <DropdownMenuItem className="min-h-11" onSelect={async () => {
-            if (await requestInstall() === "manual") setShowInstallHelp(true);
+            if (await requestInstall() === "manual") {
+              trackUsage("install_help");
+              setShowInstallHelp(true);
+            }
           }}>
             <Download className="mr-2 size-4" aria-hidden />
             Installeer Shopy

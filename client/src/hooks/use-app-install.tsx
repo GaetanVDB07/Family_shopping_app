@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { trackUsage } from "@/lib/usage";
 
 interface InstallPrompt extends Event {
   prompt(): Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -45,7 +46,10 @@ export function AppInstallProvider({ children }: { children: ReactNode }) {
     try {
       // Call synchronously during the tap. A dismissal is a choice, not a failure.
       const result = await event.prompt();
-      if (result?.outcome === "accepted") setInstalled(true);
+      if (result?.outcome === "accepted") {
+        setInstalled(true);
+        trackUsage("install_accepted");
+      } else if (result?.outcome === "dismissed") trackUsage("install_dismissed");
       return "prompted";
     } catch {
       return "manual";

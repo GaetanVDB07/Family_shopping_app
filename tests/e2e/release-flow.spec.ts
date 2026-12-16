@@ -187,6 +187,14 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Instellingen' }).click();
     await expect(page.getByRole('heading', { name: 'Instellingen' })).toBeVisible();
+    // A family administrator is not automatically the app-wide report owner.
+    const sharing = page.getByRole('switch', { name: 'Help Shopy verbeteren' });
+    await expect(sharing).not.toBeChecked();
+    await expect(page.getByRole('button', { name: 'Gebruiksinzichten' })).toHaveCount(0);
+    await sharing.tap();
+    await expect(sharing).toBeChecked();
+    await sharing.tap();
+    await expect(sharing).not.toBeChecked();
     await page.route('**/api/spar/stores', route => route.fulfill({ json: [
       'spar-aalter', 'spar-gent-leeuwstraat', 'spar-gent-joremaaie', 'spar-mechelen-lamot',
     ] }));

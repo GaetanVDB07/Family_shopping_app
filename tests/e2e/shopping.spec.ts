@@ -35,6 +35,8 @@ test('lists isolate bulk operations and preserve family purchase history', async
     const member = await shopper();
     const { family: { id: familyId, code } } = await owner('POST', 'families', { name: 'Samen' }, 201);
     const { family: other } = await owner('POST', 'families', { name: 'Anders' }, 201);
+    expect(await owner('GET', 'usage')).toEqual({ report: null });
+    await owner('POST', 'usage', { events: ['item_added'], familyId }, 400);
     const shopping = 'shopping/' + familyId;
     const read = () => owner('GET', shopping);
     const write = (data: object) => owner('POST', shopping, data);

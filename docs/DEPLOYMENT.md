@@ -1,5 +1,34 @@
 # Deployment Guide
 
+## Upgrade to 1.24.0
+
+Run the versioned migration runner before switching the API to this release.
+The new private table stores one count per action and Brussels calendar day.
+Set the server-only `SHOPY_USAGE_OWNER_ID` to the intended owner's Supabase Auth
+user UUID. Never prefix it with `VITE_`. Without this setting no account can
+read the report. Admins of individual families have no special access.
+
+Open **Instellingen → Gebruiksinzichten** as the owner. Compare the last
+7 or 30 days, including today, with the preceding period. The current day is
+partial. Bars use a separate scale in each section. During the first weeks,
+earlier periods may include days before collection began.
+
+Each shopper can enable **Help Shopy verbeteren** for their own account in
+this browser. It starts off. Switching it off discards queued events, while
+existing totals stay aggregated. No event history is stored on the device.
+The normal authenticated API handles short batches of action names without a
+referrer. The server validates the names, adds counts atomically and never
+writes user, device, family, product or receipt fields to the metrics table.
+The regular authenticated keepalive prunes totals outside the 60-day window.
+The existing encrypted backup rotation also covers this table.
+
+Treat the figures as indicators. Each shopper can contribute many actions.
+Offline activity, aborted requests and failed uploads may be missing.
+The app counts each finished scan attempt, including retries. A readable scan
+can still require review. Accepting an installation prompt does not confirm
+that the operating system installed the app. No billing or access decisions
+depend on client-reported counts.
+
 ## Upgrade to 1.15.0
 
 Apply the versioned purchase-product and family favorite store migrations

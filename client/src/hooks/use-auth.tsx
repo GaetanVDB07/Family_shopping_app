@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, useMemo, useCallback, R
 import { User, Session } from '@supabase/supabase-js';
 import supabase from '@/lib/supabase';
 import { setAuthTokenGetter } from '@/lib/queryClient';
+import { setUsageAccount } from '@/lib/usage';
 import { clearFamilySnapshot } from '@/lib/family-snapshot';
 import { purgeGrocerySnapshots } from '@/lib/offline-grocery-cache';
 
@@ -33,6 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!active) return;
       const nextId = next?.user.id ?? null;
       setAuthTokenGetter(() => next?.access_token ?? null, nextId);
+      setUsageAccount(nextId);
       if (previousUserId && previousUserId !== nextId) {
         clearFamilySnapshot(previousUserId);
         purgeGrocerySnapshots(previousUserId);
@@ -64,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
       subscription.unsubscribe();
+      setUsageAccount(null);
       setAuthTokenGetter(() => null);
     };
   }, []);

@@ -98,6 +98,8 @@ describe('API entry point integration', () => {
   });
 
   it('requires authentication on protected routes', async () => {
+    expect((await callHandler('POST', '/api/usage')).statusCode).toBe(401);
+    expect((await callHandler('GET', '/api/usage')).statusCode).toBe(401);
     expect((await callHandler('POST', '/api/client-errors')).statusCode).toBe(401);
     const res = await callHandler('GET', '/api/user/family');
 

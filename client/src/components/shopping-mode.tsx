@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ShoppingBasket, Sun, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
+import { trackUsage } from "@/lib/usage";
 
 export function useShoppingMode() {
   const [shoppingMode, setMode] = useState(false);
@@ -74,7 +75,10 @@ export function ShoppingModeControls({
         type="button" variant={shoppingMode ? "default" : "outline"}
         aria-pressed={shoppingMode}
         className="rounded-full px-3 max-[340px]:aria-pressed:gap-1 max-[340px]:aria-pressed:px-2"
-        onClick={() => setShoppingMode(!shoppingMode)}
+        onClick={() => {
+          if (!shoppingMode) trackUsage("shopping_mode");
+          setShoppingMode(!shoppingMode);
+        }}
       >
         {shoppingMode ? <X aria-hidden /> : <ShoppingBasket aria-hidden />}
         {shoppingMode ? "Stop winkelmodus" : "Winkelmodus"}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, RotateCw, ScanLine } from "lucide-react";
 import { maxReceiptBase64, type Ticket } from "@shared/receipt";
 import { apiRequest } from "@/lib/queryClient";
+import { trackUsage } from "@/lib/usage";
 import { Button } from "./ui/button";
 
 // Draw only the selected pixels on a new canvas. This also discards EXIF and GPS metadata.
@@ -65,10 +66,12 @@ export function AiReceipt({ familyId, preview, online, onRead, onRetry, onManual
         { jpeg }, AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]));
       const ticket: Ticket = await response.json();
       if (controller.signal.aborted) return;
+      trackUsage(ticket.lines.length ? "scan_read" : "scan_empty");
       if (ticket.lines.length) onRead(ticket);
       else setError("Geen producten herkend. Controleer de uitsnede of kies een andere foto.");
     } catch (e) {
       if (controller.signal.aborted) return;
+      trackUsage("scan_error");
       const status = (e as { status?: number })?.status;
       if (status === 402) setError("Het maandbudget voor scans is bereikt. Je kunt je kasticket zelf invullen.");
       else if (status === 429) setError("Te veel scans. Probeer het over een minuut opnieuw.");
