@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { setSharesUsage, setUsageAccount, sharesUsage, trackUsage } from "@/lib/usage";
+import { setUsageAccount, trackUsage } from "@/lib/usage";
 import { apiRequest } from "@/lib/queryClient";
 import { usageBatchLimit } from "@shared/usage";
 
@@ -16,32 +16,32 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("defaults off and shares only sorted action names for the consenting account", () => {
-  setUsageAccount("a");
+it("automatically counts signed-in actions once per occurrence without using storage", () => {
+  const read = vi.spyOn(Storage.prototype, "getItem");
   trackUsage("item_added");
   vi.runAllTimers();
   expect(apiRequest).not.toHaveBeenCalled();
-  setSharesUsage("a", true);
+  setUsageAccount("a");
+  setUsageAccount("a"); // Token refresh
   trackUsage("tips_open");
   trackUsage("item_checked");
   trackUsage("item_checked");
   vi.runAllTimers();
   expect(apiRequest).toHaveBeenCalledExactlyOnceWith("POST", "/api/usage",
-    { events: ["item_checked", "item_checked", "tips_open"] }, undefined,
+    { events: ["app_open", "item_checked", "item_checked", "tips_open"] }, undefined,
     { keepalive: true, referrerPolicy: "no-referrer" });
-  expect(localStorage.length).toBe(1);
-  expect(sharesUsage("b")).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+  expect(localStorage.length).toBe(0);
 });
 
-it("drops queued actions on withdrawal, sign out, network loss and account changes", () => {
-  setSharesUsage("a", true);
+it("drops queued actions on sign out, network loss and account changes", () => {
   setUsageAccount("a");
-  setSharesUsage("a", false);
-  setSharesUsage("a", true);
-  vi.runAllTimers();
   trackUsage("prices_open");
   setUsageAccount("b");
   vi.runAllTimers();
+  expect(apiRequest).toHaveBeenCalledExactlyOnceWith("POST", "/api/usage",
+    { events: ["app_open"] }, undefined, expect.anything());
+  vi.clearAllMocks();
   setUsageAccount("a");
   setUsageAccount(null);
   vi.runAllTimers();
@@ -51,14 +51,11 @@ it("drops queued actions on withdrawal, sign out, network loss and account chang
   expect(apiRequest).not.toHaveBeenCalled();
 });
 
-it("fails closed if browser storage is blocked and never retries a failed upload", async () => {
-  setSharesUsage("a", true);
-  vi.spyOn(localStorage, "getItem").mockImplementationOnce(() => { throw Error("blocked"); });
+it("flushes a full batch without retrying a failed upload", async () => {
   setUsageAccount("a");
-  vi.runAllTimers();
-  expect(apiRequest).not.toHaveBeenCalled();
   vi.mocked(apiRequest).mockRejectedValueOnce(new Error("network"));
-  for (let i = 0; i < usageBatchLimit; i++) trackUsage("scan_error");
+  for (let i = 1; i < usageBatchLimit; i++) trackUsage("scan_error");
+  expect(apiRequest).toHaveBeenCalledTimes(1);
   await vi.runAllTimersAsync();
   expect(apiRequest).toHaveBeenCalledTimes(1);
 });

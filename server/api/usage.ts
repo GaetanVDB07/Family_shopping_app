@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { usageBatchLimit, usageEvents, type UsageRow } from "../../shared/usage.js";
+import { usageBatchLimit, usageEvents } from "../../shared/usage.js";
 import { authenticateUser } from "./auth.js";
 import { getDatabase } from "./database.js";
 import { HttpError, type ApiRequest, type ApiResponse } from "./http.js";
@@ -29,17 +29,4 @@ export async function recordUsage(req: ApiRequest, res: ApiResponse) {
     ON CONFLICT (day, event) DO UPDATE SET total = totals.total + excluded.total
   `);
   return res.status(204).end();
-}
-
-export async function readUsage(req: ApiRequest, res: ApiResponse) {
-  const { id } = await authenticateUser(req);
-  // Family admins manage their own family. Only the configured app owner
-  // may see cross-family counts. An unset owner leaves the report private.
-  if (!id || id !== process.env.SHOPY_USAGE_OWNER_ID) return res.status(200).json({ report: null });
-  const db = await getDatabase();
-  const { rows } = await db.execute<UsageRow>(sql`
-    SELECT event, ${today} - day AS "daysAgo", total::float8 AS count
-    FROM shopping_private.usage_totals WHERE day BETWEEN ${today} - 59 AND ${today}
-  `);
-  return res.status(200).json({ report: { rows } });
 }

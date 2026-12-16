@@ -4,23 +4,25 @@
 
 Run the versioned migration runner before switching the API to this release.
 The new private table stores one count per action and Brussels calendar day.
-Set the server-only `SHOPY_USAGE_OWNER_ID` to the intended owner's Supabase Auth
-user UUID. Never prefix it with `VITE_`. Without this setting no account can
-read the report. Admins of individual families have no special access.
-
-Open **Instellingen → Gebruiksinzichten** as the owner. Compare the last
-7 or 30 days, including today, with the preceding period. The current day is
-partial. Bars use a separate scale in each section. During the first weeks,
-earlier periods may include days before collection began.
-
-Each shopper can enable **Help Shopy verbeteren** for their own account in
-this browser. It starts off. Switching it off discards queued events, while
-existing totals stay aggregated. No event history is stored on the device.
+Counting starts automatically for signed-in shoppers while online. Let the
+group know about these shared counts before rollout. There is no in-app
+switch, dashboard or report endpoint. No usage history or analytics identifiers
+are saved on the device.
 The normal authenticated API handles short batches of action names without a
 referrer. The server validates the names, adds counts atomically and never
 writes user, device, family, product or receipt fields to the metrics table.
 The regular authenticated keepalive prunes totals outside the 60-day window.
 The existing encrypted backup rotation also covers this table.
+
+### Private usage report
+
+On a trusted machine, set `DATABASE_URL` explicitly using a secure environment.
+The report only needs `USAGE` on the private schema and `SELECT` on
+`shopping_private.usage_totals`. Keep database credentials out of the client.
+Run `npm run usage:report` for the last 7 days or `npm run usage:report -- 30`
+for 30 days. The report compares those days, including today, with the
+preceding period. The current day is partial. During the first weeks,
+earlier periods may include days before collection began.
 
 Treat the figures as indicators. Each shopper can contribute many actions.
 Offline activity, aborted requests and failed uploads may be missing.

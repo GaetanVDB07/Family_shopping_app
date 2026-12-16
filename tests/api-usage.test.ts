@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResponse } from "../server/api/http";
-import { readUsage, recordUsage } from "../server/api/usage";
+import { recordUsage } from "../server/api/usage";
 import { usageBatchLimit } from "../shared/usage";
 
 const { execute, user } = vi.hoisted(() => ({ execute: vi.fn(), user: { id: "ordinary-member" } }));
@@ -11,22 +11,7 @@ const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), end: vi.fn() } as
 
 afterEach(() => {
   vi.clearAllMocks();
-  vi.unstubAllEnvs();
   user.id = "ordinary-member";
-});
-
-it("never reads the report unless the authenticated ID matches the server-only owner", async () => {
-  vi.stubEnv("SHOPY_USAGE_OWNER_ID", undefined);
-  await readUsage(req({}), res);
-  vi.stubEnv("SHOPY_USAGE_OWNER_ID", "owner");
-  await readUsage(req({ id: "owner", role: "admin" }), res);
-  expect(res.json).toHaveBeenCalledWith({ report: null });
-  expect(execute).not.toHaveBeenCalled();
-  user.id = "owner";
-  const rows = [{ event: "app_open", daysAgo: 0, count: 2 }];
-  execute.mockResolvedValueOnce({ rows });
-  await readUsage(req({}), res);
-  expect(res.json).toHaveBeenLastCalledWith({ report: { rows } });
 });
 
 it("rejects properties, client dates, free text, unknown actions and oversized batches", async () => {

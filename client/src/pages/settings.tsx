@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BranchPicker } from "@/components/branch-picker";
-import { UsageSettings } from "@/components/usage-settings";
 import { familyStores } from "@shared/store-prices";
 import { useTheme } from "next-themes";
 import { useLocation, useParams } from "wouter";
@@ -401,7 +400,6 @@ export function SettingsPage() {
           </CardContent>}
         </Card>
 
-        {user && <UsageSettings key={user.id} userId={user.id} online={!isOfflineMembership} />}
         <Card className="border-destructive/20">
           <CardHeader className="p-4 pb-3">
             <CardTitle role="heading" aria-level={2} className="text-base">Account</CardTitle>

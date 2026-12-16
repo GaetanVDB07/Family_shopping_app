@@ -57,6 +57,12 @@ test.describe.serial('mobile release flow', () => {
     test.setTimeout(120_000);
     const browserErrors: string[] = [];
     page.on('pageerror', (error) => browserErrors.push(error.message));
+    const actions: string[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/usage' && request.method() === 'POST') {
+        actions.push(...request.postDataJSON().events);
+      }
+    });
 
     await page.goto('/');
     await page.getByLabel('Email').fill(email);
@@ -134,6 +140,8 @@ test.describe.serial('mobile release flow', () => {
     }
     await page.setViewportSize(initialSize);
 
+    // Keepalive requests can outlive the page. Check their payload before reload.
+    await expect.poll(() => actions).toEqual(expect.arrayContaining(['app_open', 'item_added', 'item_checked']));
     if (process.env.E2E_PRODUCTION_BUILD) {
       await page.evaluate(async () => { await navigator.serviceWorker.ready; });
       const familyId = new URL(page.url()).pathname.split('/').pop()!;
@@ -187,14 +195,8 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Instellingen' }).click();
     await expect(page.getByRole('heading', { name: 'Instellingen' })).toBeVisible();
-    // A family administrator is not automatically the app-wide report owner.
-    const sharing = page.getByRole('switch', { name: 'Help Shopy verbeteren' });
-    await expect(sharing).not.toBeChecked();
+    await expect(page.getByRole('switch', { name: 'Help Shopy verbeteren' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Gebruiksinzichten' })).toHaveCount(0);
-    await sharing.tap();
-    await expect(sharing).toBeChecked();
-    await sharing.tap();
-    await expect(sharing).not.toBeChecked();
     await page.route('**/api/spar/stores', route => route.fulfill({ json: [
       'spar-aalter', 'spar-gent-leeuwstraat', 'spar-gent-joremaaie', 'spar-mechelen-lamot',
     ] }));

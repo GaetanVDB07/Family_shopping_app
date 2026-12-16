@@ -8,5 +8,3 @@ export const usageEvents = [
 ] as const;
 export type UsageEvent = typeof usageEvents[number];
 export const usageBatchLimit = 20;
-export type UsageRow = { event: UsageEvent; daysAgo: number; count: number };
-export type UsageReport = { rows: UsageRow[] } | null;

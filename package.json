@@ -27,6 +27,7 @@
     "db:indexes:prod:verify": "node scripts/apply-performance-indexes.mjs --verify-only",
     "db:indexes:prod": "node scripts/apply-performance-indexes.mjs",
     "analyze:api-timings": "node scripts/analyze-api-timings.mjs",
+    "usage:report": "tsx scripts/usage-report.ts",
     "test:e2e": "playwright test",
     "test:e2e:local": "node scripts/run-local-e2e.mjs",
     "resilience:health": "node scripts/check-production-health.mjs",
