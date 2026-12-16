@@ -37,6 +37,31 @@ describe('AddItemForm', () => {
     vi.unstubAllGlobals();
   });
 
+  it('ignores bounce, toolbars and zoom but stays above the keyboard while editing', () => {
+    const viewport = Object.assign(new EventTarget(), { height: innerHeight - 60, offsetTop: -130, scale: 1 });
+    vi.stubGlobal('visualViewport', viewport);
+    render(<AddItemForm onAddItem={vi.fn()} onReactivateItem={vi.fn()} isLoading={false} existingItems={[]} />);
+    const field = screen.getByLabelText('Voeg een item toe');
+    const panel = field.closest('[data-add-item-panel]');
+    const scroll = (covered: number, offsetTop: number, scale = 1) => act(() => {
+      Object.assign(viewport, { height: innerHeight - covered, offsetTop, scale });
+      viewport.dispatchEvent(new Event('scroll'));
+    });
+    expect(panel).toHaveStyle({ bottom: '0px' });
+    act(() => field.focus());
+    scroll(60, -125);
+    expect(panel).toHaveStyle({ bottom: '0px' });
+    scroll(320, 0, 2);
+    expect(panel).toHaveStyle({ bottom: '0px' });
+    scroll(320, 25);
+    expect(panel).toHaveStyle({ bottom: '295px' });
+    scroll(320, -80);
+    expect(panel).toHaveStyle({ bottom: '320px' });
+    act(() => field.blur());
+    scroll(320, 0);
+    expect(panel).toHaveStyle({ bottom: '0px' });
+  });
+
   it('hides optional fields until the user expands Meer details', () => {
     render(
       <AddItemForm

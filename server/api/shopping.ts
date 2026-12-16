@@ -2,7 +2,8 @@ import { eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { groceryItems } from '../../shared/schema.js';
 import type { ShoppingData } from '../../shared/shopping.js';
-import { pricePageSize } from '../../shared/store-prices.js';
+import { activeStoreKeys } from './store-keys.js';
+import { familyStores, pricePageSize } from '../../shared/store-prices.js';
 import { listIdSchema, shoppingActionSchema } from '../../shared/api-validation.js';
 import { authenticateUser } from './auth.js';
 import { receiptAiEnabled } from './receipt-scan.js';
@@ -67,7 +68,7 @@ async function readShopping(db: Database, familyId: string, userId: string) {
   const { rows } = await db.execute<ShoppingData & Record<string, unknown>>(sql`
     SELECT coalesce(p.color, 'teal') AS color, coalesce(p.icon, 'home') AS icon, p.budget_cents AS "budgetCents",
       coalesce(p.favorite_stores, '{}'::text[]) AS "favoriteStores",
-      p.spar_store AS "sparStore",
+      p.spar_store AS "sparStore", p.store_keys AS "storeKeys",
       coalesce((SELECT json_agg(json_build_object('day', day, 'store', store, 'totalCents', total_cents) ORDER BY day DESC)
         FROM shopping_private.receipts WHERE family_id = m.family_id
           AND day >= current_date - interval '13 months'), '[]') AS receipts,
@@ -89,7 +90,7 @@ async function readShopping(db: Database, familyId: string, userId: string) {
             FROM (
               SELECT *, coalesce(lpad(barcode, 14, '0'), 'name:' || lower(name)) AS product_key
               FROM shopping_private.store_prices WHERE family_id = m.family_id AND NOT discounted
-                AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
+                AND store = ANY(${activeStoreKeys})
                 AND (source = 'receipt' OR observed_on >= current_date - 31)
             ) prices
             WINDOW batch AS (PARTITION BY store, product_key, observed_on, source, created_at)
@@ -99,7 +100,7 @@ async function readShopping(db: Database, familyId: string, userId: string) {
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'store', store,
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
         ORDER BY observed_on DESC, created_at DESC, id DESC)
-        FROM unnest(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR'))) AS favorite(key)
+        FROM unnest(${activeStoreKeys}) AS favorite(key)
         CROSS JOIN LATERAL (SELECT * FROM shopping_private.store_prices
           WHERE family_id = m.family_id AND store = favorite.key
           ORDER BY observed_on DESC, created_at DESC, id DESC LIMIT ${pricePageSize}) recent), '[]') AS "storePrices",
@@ -143,21 +144,32 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         if (!created.rowCount) throw new HttpError(409, 'Er bestaat al een lijst met deze naam');
         break;
       }
-      case 'favoriteStores':
-        await tx.execute(sql`
-          INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, favorite_stores, spar_store)
-          VALUES (${familyId}, 'teal', 'home', ${sql.param(input.stores)}::text[], ${input.sparStore ?? null})
+      case 'favoriteStores': {
+        const { stores, branches } = input;
+        const spar = branches?.filter(key => key.startsWith("spar-"));
+        // Keep simple selections readable by older versions. A client that only
+        // knows about one branch must never overwrite a multi-location setup.
+        const extended = branches && branches.length > (spar?.length === 1 ? 1 : 0);
+        const keys = extended ? familyStores({ favoriteStores: stores, storeKeys: branches }).map(s => s.id) : null;
+        const legacySpar = spar ? (spar.length === 1 ? spar[0] : null) : input.sparStore;
+        const saved = await tx.execute(sql`
+          INSERT INTO shopping_private.shopping_preferences(family_id, color, icon, favorite_stores, spar_store, store_keys)
+          VALUES (${familyId}, 'teal', 'home', ${sql.param(stores)}::text[], ${legacySpar ?? null}, ${sql.param(keys)}::text[])
           ON CONFLICT (family_id) DO UPDATE SET favorite_stores = excluded.favorite_stores,
-            spar_store = ${input.stores.includes("SPAR") && input.sparStore === undefined
+            store_keys = excluded.store_keys,
+            spar_store = ${stores.includes("SPAR") && legacySpar === undefined
               ? sql`shopping_preferences.spar_store` : sql`excluded.spar_store`}
+          WHERE ${branches !== undefined} OR shopping_preferences.store_keys IS NULL
         `);
+        if (!saved.rowCount) throw new HttpError(409, 'Vernieuw de app om meerdere vestigingen te beheren.');
         break;
+      }
       case 'recordReceipt':
       case 'recordStorePrice': {
         const current = await tx.execute(sql`
-          SELECT 1 FROM shopping_private.shopping_preferences
+          SELECT 1 FROM shopping_private.shopping_preferences p
           WHERE family_id = ${familyId}
-            AND ${input.store} = ANY(array_replace(favorite_stores, 'SPAR', coalesce(spar_store, 'SPAR'))) FOR SHARE
+            AND ${input.store} = ANY(${activeStoreKeys}) FOR SHARE
         `);
         if (!current.rowCount) throw new HttpError(409, 'Controleer de gekozen winkel in de familie-instellingen.');
         // Older clients send price observations without a confirmed receipt total.

@@ -28,7 +28,8 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
   ticket: Ticket; done: (message: string, duplicate?: boolean) => void; manual: boolean;
 }) {
   const stores = familyStores(shopping);
-  const detected = stores.find(store => store.chain === ticket.chain);
+  const matchingStores = stores.filter(store => store.chain === ticket.chain);
+  const detected = matchingStores.length === 1 ? matchingStores[0] : undefined;
   const [storeId, setStore] = useState(detected?.id ?? (ticket.chain ? "" : preferred || (stores.length === 1 ? stores[0].id : "")));
   const store = stores.find(s => s.id === storeId);
   const [day, setDay] = useState(ticket.day);
@@ -173,7 +174,8 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
           {stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </label>
-      {ticket.chain && !detected && <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten. Controleer de winkel voor je opslaat.</p>}
+      {matchingStores.length > 1 && !store && <p role="status">Bij welke {ticket.chain} heb je gewinkeld? Kies de vestiging.</p>}
+      {ticket.chain && !matchingStores.length && <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten. Controleer de winkel voor je opslaat.</p>}
       <div className="flex items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1 font-medium">Aankoopdatum
           <Input ref={dayInput} type="date" min="1900-01-01" max={today} required value={day} onChange={e => { setDay(e.target.value); setLinks({}); setChecked(false); }} />

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BranchPicker } from "@/components/branch-picker";
-import { sparName } from "@shared/store-prices";
+import { familyStores } from "@shared/store-prices";
 import { useTheme } from "next-themes";
 import { useLocation, useParams } from "wouter";
 import {
@@ -69,20 +69,22 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
   const saved = favoriteStores(shopping.favoriteStores);
   const [draft, setDraft] = useState<Retailer[]>();
   const selected = draft ?? saved;
-  const [branch, setBranch] = useState<string>();
-  const spar = selected.includes("SPAR") ? branch ?? shopping.sparStore ?? "" : "";
+  const savedBranches = familyStores(shopping).filter(s => s.id !== s.chain).map(s => s.id);
+  const [locations, setLocations] = useState<string[]>();
+  const branches = familyStores({ favoriteStores: selected, storeKeys: locations ?? savedBranches })
+    .filter(s => s.id !== s.chain).map(s => s.id);
 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const changed = spar !== (shopping.sparStore ?? "") ||
+  const changed = branches.length !== savedBranches.length || branches.some(key => !savedBranches.includes(key)) ||
     retailers.some(store => saved.includes(store) !== selected.includes(store));
 
   async function save() {
     setBusy(true);
     setMessage("");
     try {
-      await act({ action: "favoriteStores", stores: selected, sparStore: spar || null });
-      setBranch(undefined);
+      await act({ action: "favoriteStores", stores: selected, branches });
+      setLocations(undefined);
       setDraft(undefined);
       setMessage("Favorieten opgeslagen voor de hele familie.");
     } catch (reason) {
@@ -107,8 +109,7 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
         : error ? <Button variant="outline" onClick={() => void retry()}>Winkels opnieuw laden</Button>
         : loading ? <p role="status" className="text-sm">Winkels laden…</p>
         : !admin ? <>
-          <p className="text-sm font-medium">{saved.length ? saved.join(" · ") : "Nog geen favoriete winkels gekozen."}</p>
-          {spar && <p className="text-sm">{sparName(spar)}</p>}
+          <p className="text-sm font-medium">{saved.length ? familyStores(shopping).map(store => store.name).join(" · ") : "Nog geen favoriete winkels gekozen."}</p>
           <p className="text-sm text-muted-foreground">De familiebeheerder kan de winkels wijzigen.</p>
         </> : <>
       <div role="group" aria-label="Favoriete winkels" className="flex flex-wrap gap-2">
@@ -122,8 +123,8 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
             }}>{store}</Button>;
         })}
       </div>
-      {selected.includes("SPAR") && <BranchPicker value={spar} disabled={busy}
-        onChange={store => { setBranch(store); setMessage(""); }} />}
+      {selected.length > 0 && <BranchPicker chains={selected} value={branches} disabled={busy}
+        onChange={next => { setLocations(next); setMessage(""); }} />}
       {message && <p role="status" className="text-sm">{message}</p>}
       {(changed || busy) && <Button disabled={busy} onClick={() => void save()}>
         {busy ? "Opslaan…" : "Favorieten opslaan"}
