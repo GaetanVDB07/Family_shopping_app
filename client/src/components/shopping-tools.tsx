@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { sparName } from "@shared/store-prices";
+import { storeName } from "@shared/store-prices";
 import { PriceHints } from "@/lib/price-hints";
 import { formatEuro } from "@/lib/euro";
 import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/shopping-insights";
@@ -51,7 +51,7 @@ function Budget({ items, shopping, online }: Pick<ShoppingToolsProps, "items" | 
     {online && !!shopping.receipts?.length && <section>
       <h3 className="font-semibold">Recente kastickets</h3>
       {shopping.receipts.slice(0, 6).map((r, i) => <p key={i} className="flex justify-between gap-2 py-1">
-        <span>{r.day.split("-").reverse().join("/")} · {r.store.startsWith("spar-") ? sparName(r.store) : r.store}</span>
+        <span>{r.day.split("-").reverse().join("/")} · {storeName(r.store)}</span>
         <strong>{formatEuro(r.totalCents)}</strong>
       </p>)}
     </section>}

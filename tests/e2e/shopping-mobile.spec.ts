@@ -20,6 +20,18 @@ test("store lists, weekly reminders, scan entry, budget and offline recovery", a
   if (created.error) throw created.error;
   const id = created.data.user.id;
   const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const checkBalance = async () => {
+    await button("Menu openen").tap();
+    await page.getByRole("menuitem", { name: "Budget", exact: true }).tap();
+    const budget = page.getByRole("dialog", { name: "Budget" });
+    await expect(budget.getByText(/246,75/)).toBeVisible();
+    // The balance can render before the menu has handed focus to the dialog.
+    // Use the phone's close control and wait for the modal to release the list.
+    const close = budget.getByRole("button", { name: "Sluiten" });
+    await expect(close).toBeFocused();
+    await close.tap();
+    await expect(budget).toHaveCount(0);
+  };
   try {
     await page.goto("/");
     await page.getByLabel("Email").fill(email);
@@ -58,19 +70,13 @@ test("store lists, weekly reminders, scan entry, budget and offline recovery", a
     await button("Peren afvinken").tap();
     await expect(button("Peren afvinken ongedaan maken")).toBeVisible();
     await button("Stop winkelmodus").tap();
-    await button("Menu openen").tap();
-    await page.getByRole("menuitem", { name: "Budget", exact: true }).tap();
-    await expect(page.getByText(/246,75/)).toBeVisible();
-    await page.keyboard.press("Escape");
+    await checkBalance();
     // Choosing a suggestion must preserve the purchase it came from.
     await page.getByPlaceholder("Voeg een item toe...").fill("Per");
     await button("Peren").tap();
     await expect(button("Peren afvinken")).toBeVisible();
     await expect(button("Peren afvinken ongedaan maken")).toBeVisible();
-    await button("Menu openen").tap();
-    await page.getByRole("menuitem", { name: "Budget", exact: true }).tap();
-    await expect(page.getByText(/246,75/)).toBeVisible();
-    await page.keyboard.press("Escape");
+    await checkBalance();
     await button("Markt").tap();
     await page.getByRole("dialog").getByRole("button", { name: "Boodschappen", exact: true }).tap();
     await expect(button("Peren afvinken ongedaan maken")).toHaveCount(0);

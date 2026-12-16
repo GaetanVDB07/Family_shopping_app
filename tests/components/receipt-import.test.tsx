@@ -16,7 +16,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function openTicket(aiReceipts = true, items: GroceryItem[] = []) {
+function openTicket(aiReceipts = true, items: GroceryItem[] = [], storeKeys?: string[]) {
   const close = vi.fn();
   const onAction = vi.fn().mockResolvedValue(undefined);
   const retry = vi.fn();
@@ -27,7 +27,7 @@ function openTicket(aiReceipts = true, items: GroceryItem[] = []) {
   });
   const file = new File(["private"], "receipt.png", { type: "image/png" });
   const view = (products: GroceryItem[]) => <ReceiptImport file={file} items={products}
-    familyId="demo" shopping={{ ...defaultShopping, aiReceipts, favoriteStores: ["ALDI", "SPAR"], sparStore: "spar-aalter" }}
+    familyId="demo" shopping={{ ...defaultShopping, aiReceipts, storeKeys, favoriteStores: ["ALDI", "SPAR"], sparStore: "spar-aalter" }}
     preferred="" onAction={onAction} onRetry={retry} onClose={close} online />;
   const result = render(view(items));
   return { ...result, onAction, retry, revoke, update: (next: GroceryItem[]) => result.rerender(view(next)) };
@@ -70,6 +70,19 @@ it("only submits the chosen top portion to Terra on explicit consent and saves a
 
 const sample: Ticket = { chain: "ALDI", day: "2025-01-19", hasDiscount: false, truncated: false,
   lines: [{ name: "Melk", cents: 109 }] };
+
+it("asks for the branch before saving a balanced ticket from a chain with two locations", async () => {
+  const { onAction } = openTicket(true, [], ["ALDI", "spar-aalter", "spar-lichtervelde"]);
+  await startScan({ ...sample, chain: "SPAR", day: brusselsDate(), total: 109 });
+  await screen.findByText(/Bij welke SPAR/);
+  const store = screen.getByRole("combobox", { name: "Winkel" });
+  expect(store).toHaveValue("");
+  expect(onAction).not.toHaveBeenCalled();
+  fireEvent.change(store, { target: { value: "spar-lichtervelde" } });
+  fireEvent.click(screen.getByRole("button", { name: "Kasticket bewaren" }));
+  await screen.findByText("Opgeslagen");
+  expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ store: "spar-lichtervelde" }));
+});
 
 it.each([{ name: "Boter" }, { quantity: "3" }, { barcode: "12345670" }, { unit: "kg" }, null])(
   "requires a new choice after a selected product changes or disappears (%o)", async patch => {

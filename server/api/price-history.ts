@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { barcodePattern } from "../../shared/product.js";
-import { retailers } from "../../shared/retailers.js";
-import { pricePageSize, storePattern, type StorePrice } from "../../shared/store-prices.js";
+import { storeSchema } from "../../shared/api-validation.js";
+import { activeStoreKeys } from "./store-keys.js";
+import { pricePageSize, type StorePrice } from "../../shared/store-prices.js";
 import { authenticateUser } from "./auth.js";
 import { getDatabase } from "./database.js";
 import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from "./http.js";
@@ -10,7 +11,7 @@ import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from "
 const query = z.union([
   z.strictObject({ barcode: z.string().regex(barcodePattern) }),
   z.strictObject({
-    store: z.union([z.enum(retailers), z.string().regex(storePattern)]),
+    store: storeSchema,
     search: z.string().trim().max(120),
     before: z.strictObject({ day: z.iso.date(), createdAt: z.iso.datetime(), id: z.uuid() }).nullish(),
   }),
@@ -31,13 +32,13 @@ export async function handlePriceHistory(req: ApiRequest, res: ApiResponse, id: 
       SELECT *, row_number() OVER (PARTITION BY store, discounted
         ORDER BY (source = 'receipt') DESC, observed_on DESC, created_at DESC, id DESC) AS position
       FROM shopping_private.store_prices
-      WHERE family_id = m.family_id AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
+      WHERE family_id = m.family_id AND store = ANY(${activeStoreKeys})
         AND barcode IS NOT NULL AND lpad(barcode, 14, '0') = ${input.barcode.padStart(14, "0")}
     ) ranked WHERE position <= 6
   ` : sql`
     SELECT * FROM shopping_private.store_prices
     WHERE family_id = m.family_id AND store = ${input.store}
-      AND store = ANY(array_replace(p.favorite_stores, 'SPAR', coalesce(p.spar_store, 'SPAR')))
+      AND store = ANY(${activeStoreKeys})
       ${cursor}
       ${input.search ? sql`AND strpos(lower(name || ' ' || coalesce(barcode, '')), lower(${input.search})) > 0` : sql``}
     ORDER BY ${order} LIMIT ${pricePageSize + 1}
