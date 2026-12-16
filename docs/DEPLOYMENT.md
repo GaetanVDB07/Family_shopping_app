@@ -14,6 +14,13 @@ writes user, device, family, product or receipt fields to the metrics table.
 The regular authenticated keepalive prunes totals outside the 60-day window.
 The existing encrypted backup rotation also covers this table.
 
+The family access migration keeps the existing read permissions and computes
+the signed-in identity once per statement. On older databases it also sets an
+empty search path on the two legacy membership helpers. Their references to
+`public.family_members` must stay schema-qualified. Fresh installs omit them.
+Check the Supabase advisors after applying the migration. Database engine
+patches require a separate maintenance window.
+
 ### Private usage report
 
 On a trusted machine, set `DATABASE_URL` explicitly using a secure environment.
