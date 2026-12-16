@@ -12,6 +12,7 @@ describe("PWA manifest", () => {
     expect(manifest).toMatchObject({
       name: "Shopy",
       short_name: "Shopy",
+      id: "/",
       start_url: "/",
       scope: "/",
       display: "standalone",
@@ -21,17 +22,20 @@ describe("PWA manifest", () => {
     expect(manifest.icons).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          src: "/icons/icon-192.svg",
+          src: "/icons/icon-192.png",
           sizes: "192x192",
-          type: "image/svg+xml",
+          type: "image/png",
+          purpose: "any",
         }),
         expect.objectContaining({
-          src: "/icons/icon-512.svg",
+          src: "/icons/icon-512.png",
           sizes: "512x512",
-          type: "image/svg+xml",
+          type: "image/png",
+          purpose: "any",
         }),
         expect.objectContaining({
-          src: "/icons/maskable-icon-512.svg",
+          src: "/icons/maskable-icon-512.png",
+          type: "image/png",
           sizes: "512x512",
           purpose: "maskable",
         }),
@@ -47,11 +51,21 @@ describe("PWA manifest", () => {
       '<link rel="manifest" href="/manifest.webmanifest" />',
     );
     expect(html).toContain(
-      '<link rel="apple-touch-icon" href="/icons/icon-192.svg" />',
+      '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />',
     );
     expect(html).toContain("<title>Shopy</title>");
     expect(html).toContain(
       '<meta name="apple-mobile-web-app-title" content="Shopy" />',
     );
+  });
+
+  it.each([
+    ["icon-192", 192], ["icon-512", 512], ["maskable-icon-512", 512], ["apple-touch-icon", 180],
+  ] as const)("ships and caches %s at its declared dimensions", (name, size) => {
+    const url = `/icons/${name}.png`;
+    const png = readFileSync(path.join(root, "client/public", url));
+    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([size, size]);
+    expect(readFileSync(path.join(root, "client/public/sw.js"), "utf8")).toContain(url);
   });
 });

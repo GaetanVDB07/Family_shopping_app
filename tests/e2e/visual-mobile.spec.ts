@@ -36,10 +36,30 @@ for (const [theme, width] of [['light', 320], ['dark', 390]] as const) {
     await page.setViewportSize({ width, height: 740 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.addInitScript(value => localStorage.setItem('theme', value), theme);
+    // Exercise the same path as a mobile browser that offers no native prompt.
+    await page.addInitScript(() => window.addEventListener('beforeinstallprompt', event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }));
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Inloggen' })).toBeVisible();
     await expect(page.locator('html')).toHaveClass(new RegExp(theme));
     await checkAccessibility(page, 'Sign in');
+    if (process.env.E2E_PRODUCTION_BUILD) {
+      await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+      const icons = await page.evaluate(async () => {
+        const manifest = await (await fetch('/manifest.webmanifest')).json();
+        const paths = [...manifest.icons.map((icon: { src: string }) => icon.src),
+          document.querySelector<HTMLLinkElement>('link[rel=apple-touch-icon]')!.href];
+        return Promise.all(paths.map(async path => {
+          const cached = await caches.match(path);
+          if (!cached) throw new Error('Missing offline icon ' + path);
+          const image = await createImageBitmap(await cached.blob());
+          return [image.width, image.height];
+        }));
+      });
+      expect(icons).toEqual([[192, 192], [512, 512], [512, 512], [180, 180]]);
+    }
 
     const email = `visual-${randomUUID()}@example.invalid`;
     const password = randomUUID();
@@ -89,6 +109,17 @@ for (const [theme, width] of [['light', 320], ['dark', 390]] as const) {
         animations: 'disabled', maxDiffPixelRatio: 0.002, scale: 'css',
       });
       await style.evaluate(node => { node.parentNode?.removeChild(node); });
+
+      const menu = page.getByRole('button', { name: 'Menu openen' });
+      await menu.tap();
+      await page.getByRole('menuitem', { name: 'Installeer Shopy' }).tap();
+      const help = page.getByRole('dialog', { name: 'Installeer Shopy' });
+      await expect(help.getByRole('button', { name: 'Link kopiëren' })).toBeInViewport({ ratio: 1 });
+      expect(await help.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      await checkAccessibility(page, 'Installation instructions');
+      await help.getByRole('button', { name: 'Sluiten' }).tap();
+      await expect(help).toHaveCount(0);
+      await expect(menu).toBeFocused();
 
       const search = page.getByRole('button', { name: 'Zoeken', exact: true });
       await search.focus();

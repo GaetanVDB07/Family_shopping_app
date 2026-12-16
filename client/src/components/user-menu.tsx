@@ -1,5 +1,8 @@
+import { useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { Home, Menu, Settings, Lightbulb, Store, Wallet } from "lucide-react";
+import { Download, Home, Menu, Settings, Lightbulb, Store, Wallet } from "lucide-react";
+import { useAppInstall } from "@/hooks/use-app-install";
+import { InstallHelp } from "@/components/install-help";
 import type { UserFamilyMembership } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,16 +22,20 @@ interface UserMenuProps {
 
 export function UserMenu({ currentFamily, isOfflineMembership, beforeNavigate, openTool }: UserMenuProps) {
   const [, setLocation] = useLocation();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const requestInstall = useAppInstall();
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
   const currentFamilyId = currentFamily?.familyId;
   const navigate = (path: string) => {
     beforeNavigate();
     setLocation(path);
   };
 
-  return (
+  return <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={menuButton}
           variant="ghost"
           size="icon"
           className="h-11 w-11 shrink-0 text-white hover:bg-white/20"
@@ -64,7 +71,19 @@ export function UserMenu({ currentFamily, isOfflineMembership, beforeNavigate, o
             Instellingen
           </DropdownMenuItem>
         ) : null}
+        {requestInstall && (
+          <DropdownMenuItem className="min-h-11" onSelect={async () => {
+            if (await requestInstall() === "manual") setShowInstallHelp(true);
+          }}>
+            <Download className="mr-2 size-4" aria-hidden />
+            Installeer Shopy
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
+    {requestInstall && showInstallHelp && <InstallHelp
+      onClose={() => setShowInstallHelp(false)}
+      restoreFocus={() => menuButton.current?.focus()}
+    />}
+  </>;
 }
