@@ -197,51 +197,57 @@ test.describe.serial('mobile release flow', () => {
     await expect(page.getByRole('heading', { name: 'Instellingen' })).toBeVisible();
     await expect(page.getByRole('switch', { name: 'Help Shopy verbeteren' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Gebruiksinzichten' })).toHaveCount(0);
-    await page.route('**/api/spar/stores', route => route.fulfill({ json: [
-      'spar-aalter', 'spar-gent-leeuwstraat', 'spar-gent-joremaaie', 'spar-mechelen-lamot',
-    ] }));
     await page.route('**/api/spar/promotions', route => route.fulfill({ json: [
       { name: 'Koffie', store: 'SPAR', brand: '', size: '250 g', cents: 399, until: '2099-12-31', conditions: [] },
     ] }));
-    for (const name of ['SPAR', 'ALDI']) {
-      await page.getByRole('button', { name, exact: true }).click();
+    const finder = page.getByLabel('Winkel zoeken', { exact: true });
+    const saveStores = async () => {
+      await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
+      await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
+    };
+    const settingsSize = page.viewportSize()!;
+    await page.setViewportSize({ width: 320, height: 640 });
+    await finder.fill('8810');
+    for (const name of ['SPAR Lichtervelde', 'Proxy Delhaize Lichtervelde']) {
+      const star = page.getByRole('button', { name: name + ' toevoegen', exact: true });
+      expect(await star.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      await star.tap();
+      await expect(page.getByRole('button', { name: name + ' verwijderen' })).toHaveAttribute('aria-pressed', 'true');
     }
-    const finder = page.getByLabel(/Vestiging zoeken/);
-    await finder.fill('Gent');
-    await expect(page.getByRole('button', { name: /^SPAR Gent/ })).toHaveCount(2);
-    await expect(page.getByRole('button', { name: 'SPAR Aalter' })).toHaveCount(0);
-    await finder.fill('aal');
-    await page.getByRole('button', { name: 'SPAR Aalter' }).click();
-    await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
-    await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
+    const stores = page.getByRole('region', { name: 'Winkels kiezen' });
+    expect(await stores.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await page.setViewportSize(settingsSize);
+    await finder.fill('proxy gits');
+    await page.getByRole('button', { name: 'Proxy Delhaize Gits toevoegen' }).click();
+    await saveStores();
     await page.reload();
-    await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'Lidl', exact: true })).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByText('SPAR Aalter', { exact: true })).toBeVisible();
+    for (const name of ['SPAR Lichtervelde', 'Proxy Delhaize Lichtervelde', 'Proxy Delhaize Gits']) {
+      await expect(page.getByRole('button', { name: name + ' verwijderen' })).toBeVisible();
+    }
     await finder.fill('onbekendeplaats');
     await expect(page.getByText(/Geen vestiging gevonden/)).toBeVisible();
-    await finder.fill('gent');
-    await page.getByRole('button', { name: 'SPAR Gent Leeuwstraat' }).click();
-    await page.getByLabel('Winkel voor nieuwe vestiging').selectOption('ALDI');
-    await page.getByLabel('Vestiging van ALDI toevoegen').fill('Gent Markt');
+    const manual = page.getByRole('button', { name: 'Zelf een winkel toevoegen' });
+    await manual.click();
+    await page.getByLabel('Winkelketen').selectOption('ALDI');
+    await page.getByLabel('Gemeente of straat').fill('Gent Markt');
     await page.getByRole('button', { name: 'Vestiging toevoegen' }).click();
-    await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
-    await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
+    await saveStores();
     await page.reload();
-    for (const name of ['SPAR Gent Leeuwstraat', 'ALDI Gent Markt']) {
+    for (const name of ['Proxy Delhaize Lichtervelde', 'Proxy Delhaize Gits', 'ALDI Gent Markt']) {
       await page.getByRole('button', { name: name + ' verwijderen' }).click();
     }
-    await page.getByRole('button', { name: 'Favorieten opslaan' }).click();
-    await expect(page.getByText('Favorieten opgeslagen voor de hele familie.')).toBeVisible();
-    await expect(page.getByText('SPAR Aalter', { exact: true })).toBeVisible();
+    await manual.click();
+    await page.getByLabel('Winkelketen').selectOption('ALDI');
+    await page.getByRole('button', { name: 'Keten toevoegen', exact: true }).click();
+    await saveStores();
+    await expect(page.getByText('SPAR Lichtervelde', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Terug naar boodschappenlijst' }).click();
     await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Prijzen', exact: true }).click();
     const storeSelect = page.getByRole('combobox', { name: 'Winkel' });
     await expect(storeSelect.locator('option')).toHaveCount(2);
-    await storeSelect.selectOption('spar-aalter');
+    await storeSelect.selectOption('spar-lichtervelde');
     await page.getByRole('button', { name: 'Folder' }).click();
     await page.getByLabel('Zoek in de folder').fill('koffie');
     await expect(page.getByText('Koffie 250 g')).toBeVisible();
@@ -256,7 +262,7 @@ test.describe.serial('mobile release flow', () => {
     });
     await expect(page.getByRole('alert')).toContainText('niet beschikbaar voor je gezin');
     await page.getByRole('button', { name: 'Zelf invullen' }).tap();
-    await storeSelect.selectOption('spar-aalter');
+    await storeSelect.selectOption('spar-lichtervelde');
     await page.getByRole('button', { name: 'Vandaag', exact: true }).tap();
     await page.getByLabel('Product 1', { exact: true }).fill('Melk');
     await page.getByLabel('Prijs 1 in euro').fill('1,59');
@@ -269,7 +275,7 @@ test.describe.serial('mobile release flow', () => {
     const save = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/api/shopping/'));
     await page.getByRole('button', { name: 'Kasticket bewaren' }).click();
     expect((await save).postDataJSON()).toMatchObject({
-      action: 'recordReceipt', store: 'spar-aalter', day, totalCents: 389, listId: null, lines: [
+      action: 'recordReceipt', store: 'spar-lichtervelde', day, totalCents: 389, listId: null, lines: [
         { name: 'Melk', cents: 159, barcode: '3428271160068', discounted: false },
         { name: 'Brood', cents: 230, barcode: null, discounted: false },
       ],
@@ -306,9 +312,9 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
     await scan.click();
     await page.getByLabel('Barcode', { exact: true }).fill('3428271160068');
-    await expect(page.getByText('SPAR Aalter')).toBeVisible();
+    await expect(page.getByText('SPAR Lichtervelde')).toBeVisible();
     await expect(page.getByLabel(/Totaalprijs/)).toHaveValue('');
-    await page.getByRole('button', { name: 'Prijs overnemen van SPAR Aalter' }).click();
+    await page.getByRole('button', { name: 'Prijs overnemen van SPAR Lichtervelde' }).click();
     await expect(page.getByLabel(/Totaalprijs/)).toHaveValue('1,59');
     await page.getByRole('dialog').getByRole('button', { name: 'Sluiten' }).click();
     await page.getByRole('button', { name: 'Menu openen' }).click();

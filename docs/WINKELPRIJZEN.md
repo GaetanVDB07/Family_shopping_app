@@ -1,19 +1,19 @@
-# Winkelprijzen in Shopy 1.23
+# Winkelprijzen in Shopy 1.25
 
 ## Winkels van je familie
 
 De beheerder kiest bij **Instellingen → Favoriete winkels** de ketens waar jullie boodschappen doen. Iedereen in de familie kan daarna kastickets en rekprijzen invoeren voor deze winkels.
 
-Bij **Vestigingen** kun je meerdere locaties per keten kiezen, tot 24 voor de hele familie. Kies eerst de keten. Bij SPAR Colruyt Group zoek je met minstens twee letters in de winkelgids en tik je op een resultaat. Bij andere ketens vul je zelf de gemeente of straat in en tik je op **+**. Gebruik voor twee winkels in dezelfde gemeente ook de straatnaam. Herhaal dit voor elke locatie en tik op **Favorieten opslaan**.
+Zoek op winkelnaam, straat, gemeente of postcode. Tik op de ster naast elke winkel waar jullie komen, ook als het meerdere vestigingen van dezelfde keten zijn. De familie kan tot 24 vestigingen kiezen. Bij een plaats of postcode zie je eerst winkels in die plaats en waar mogelijk winkels tot ongeveer 10 km daarbuiten. Tik op **Meer winkels tonen** voor extra resultaten en op **Favorieten opslaan** om te bevestigen.
 
-Met het kruisje haal je een locatie uit de favorieten. Om de geschiedenis van een zelf ingevoerde locatie terug te zien, voeg je die opnieuw toe met dezelfde naam.
+Tik nog eens op een ster om een favoriet te verwijderen. Via **Zelf een winkel toevoegen** kun je een keten kiezen. Bij andere ketens dan SPAR kun je ook zelf een gemeente of straat invullen. Een zelf gekozen naam heeft een eigen geschiedenis. Voeg dezelfde naam opnieuw toe om die terug te zien. Shopy voegt die geschiedenis niet automatisch samen met een winkel uit de gids.
 
 Zonder vestiging bewaart de app prijzen per keten. Bij een andere vestiging of een wijziging van de favorieten blijft de eerdere geschiedenis bewaard. Ze verschijnt weer zodra je dezelfde selectie maakt.
 
 ## Een kasticket toevoegen
 
 1. Tik online op **Kasticket toevoegen**. Kies of maak een foto van maximaal 20 MB. Schuif de lijn onder het totaal en boven de betaalgegevens. Tik op **Met OpenAI Terra scannen** of kies **Zelf invullen**.
-2. Bij een duidelijke bon van vandaag verwerkt Shopy het ticket automatisch als winkel, aantallen en totaal kloppen en er geen kortingen of onzekere regels zijn. Zijn er producten op je lijst, dan moet elke regel eenduidig overeenkomen. Heeft de herkende keten meerdere favoriete vestigingen, dan kies je zelf de juiste winkel vóór het opslaan. Bij één vestiging gebruikt Shopy die automatisch.
+2. Bij een duidelijke bon van vandaag verwerkt Shopy het ticket automatisch als winkel, aantallen en totaal kloppen en er geen kortingen of onzekere regels zijn. Zijn er producten op je lijst, dan moet elke regel eenduidig overeenkomen. Shopy kiest een specifieke vestiging alleen bij één passende winkel met dezelfde keten, postcode, straat en huisnummer. Een leesbare gemeente of winkelformule moet ook kloppen. Bij twijfel kies je zelf, ook als je maar één vestiging hebt. Een beheerder kan een nieuwe winkel rechtstreeks vanuit het ticket toevoegen aan de gezinsfavorieten. Controleer en bewaar daarna het kasticket apart.
 3. Bij twijfel controleer je de winkel, datum en **Betaald totaal**. Controleer het eindbedrag ook als er leeggoed of een algemene korting op de bon staat. Zonder leesbaar totaal telt Shopy alleen de aangevinkte regels op. Een herkend of zelf ingevuld totaal blijft staan als je regels uitvinkt.
 4. Tik op een product om aantal, prijs per verpakking, actieprijs of barcode aan te passen. Onzekere regels staan standaard uit. Kies bij **Op je lijst** het bijbehorende product. Shopy onthoudt afwijkende productnamen per familie en winkel. Een ticket van een eerdere dag laat de openstaande producten van vandaag ongemoeid.
 5. Tik op **Kasticket bewaren**. Het betaalde totaal telt één keer mee. Aangevinkte regels worden als prijzen bijgehouden, maximaal 100 per ticket. Vink **Alleen prijzen bewaren** aan als je het budget en de lijst ongemoeid wilt laten.
@@ -59,9 +59,13 @@ Tik op het barcodepictogram naast het lege invoerveld.
 
 ## Bronnen en privacy
 
-De [winkelgids van SPAR Colruyt Group](https://www.mijnspar.be/winkels) levert vestigingen via de [sitemap](https://www.mijnspar.be/sitemap.xml). De namen zijn afgeleid van de webadressen. De folders gebruiken de publieke productlijsten van PrijsProfeet voor [SPAR](https://www.prijsprofeet.be/api/v1/products?retailer=spar_be&page_size=100&page=1) en [ALDI](https://www.prijsprofeet.be/api/v1/products?retailer=aldi_be&page_size=100&page=1) met een filter op de bron, euro, actieve status en geldigheidsperiode. Zie ook de [API-voorwaarden](https://www.prijsprofeet.be/api-voorwaarden). Er is geen koppeling met de kassa of de live rekprijzen van een filiaal.
+De winkelgids is een momentopname van [Delhaize België](https://stores.delhaize.be/nl), [de vestigingen van ALDI](https://www.aldi.be/sitemaps/.aldi-nord-sitemap-stores.xml) en de [winkelpagina’s](https://www.mijnspar.be/sitemap.xml) en [folderadressen](https://www.mijnspar.be/verantwoordelijke-uitgevers) van SPAR Colruyt Group. Sommige adressen ontbreken of zijn afgeleid van de webadressen. Voor ALDI en SPAR koppelen we plaatsnamen aan Belgische postcodes en benaderende coördinaten van [GeoNames](https://www.geonames.org/) onder [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). De zoekopdracht blijft op je toestel. Shopy vraagt geen gps-locatie.
 
-De server hergebruikt de winkelgids maximaal twaalf uur en de folder maximaal vier uur, uiterlijk tot de volgende Belgische kalenderdag. Deze opvragingen bevatten geen specifieke vestiging, ticket of zoektekst. De bestaande publieke barcodezoekfunctie verstuurt de barcode pas wanneer je daarop drukt.
+Vernieuw de gids met `node scripts/import-delhaize.mjs` en `python scripts/import-stores.py` (Python 3.10+ met PyMuPDF). Controleer gewijzigde adressen en verdwenen vestigingen voor publicatie. Behoud de bestaande winkelcodes voor de prijsgeschiedenis.
+
+De folders gebruiken de publieke productlijsten van PrijsProfeet voor [SPAR](https://www.prijsprofeet.be/api/v1/products?retailer=spar_be&page_size=100&page=1) en [ALDI](https://www.prijsprofeet.be/api/v1/products?retailer=aldi_be&page_size=100&page=1) met een filter op de bron, euro, actieve status en geldigheidsperiode. Zie ook de [API-voorwaarden](https://www.prijsprofeet.be/api-voorwaarden). Er is geen koppeling met de kassa of de live rekprijzen van een filiaal.
+
+De server hergebruikt de folder maximaal vier uur, uiterlijk tot de volgende Belgische kalenderdag. Deze opvragingen bevatten geen specifieke vestiging, ticket of zoektekst. De bestaande publieke barcodezoekfunctie verstuurt de barcode pas wanneer je daarop drukt.
 
 ## Kastickets scannen met OpenAI Terra
 

@@ -26,6 +26,7 @@ export const shoppingActionSchema = z.discriminatedUnion("action", [
     action: z.literal("favoriteStores"),
     sparStore: z.string().regex(storePattern).nullish(),
     branches: z.array(branch).max(maxBranches).optional(),
+    expectedStoreKeys: z.array(storeSchema).max(maxBranches + retailers.length).optional(),
     stores: z.array(z.enum(retailers)).max(retailers.length)
       .refine(stores => new Set(stores).size === stores.length, "Kies elke winkel maar één keer"),
   }).refine(({ stores, branches, sparStore }) => branches

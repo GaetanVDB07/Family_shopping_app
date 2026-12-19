@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { storeName } from "@shared/store-prices";
+import { branchChain, familyStores, maxBranches, storeName } from "@shared/store-prices";
 import { trackUsage } from "@/lib/usage";
 import { PriceHints } from "@/lib/price-hints";
 import { formatEuro } from "@/lib/euro";
@@ -16,6 +16,7 @@ import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/s
 import { BarcodeScanner } from "./barcode-scanner";
 
 export interface ShoppingToolsProps {
+  admin?: boolean;
   familyId?: string;
   items: GroceryItem[];
   history: GroceryItem[];
@@ -188,7 +189,18 @@ export function ShoppingTools(props: ShoppingToolsProps & {
   const picker = useRef<HTMLInputElement>(null);
   const preferred = useRef("");
   const [photo, setPhoto] = useState<File>();
-  const canImport = props.online && !!props.shopping.favoriteStores?.length;
+  const canImport = props.online && (props.shopping.favoriteStores?.length || (props.admin && props.shopping.aiReceipts));
+  async function addBranch(id: string) {
+    const chain = branchChain(id);
+    const current = familyStores(props.shopping);
+    if (current.some(store => store.id === id)) return;
+    const branches = current.filter(store => store.id !== store.chain).map(store => store.id);
+    if (!chain || branches.length >= maxBranches) throw new Error("Controleer je gezinsfavorieten.");
+    await props.onAction({
+      action: "favoriteStores", stores: [...new Set([...props.shopping.favoriteStores, chain])],
+      branches: [...branches, id], expectedStoreKeys: current.map(store => store.id),
+    });
+  }
   function choose(store = "") {
     preferred.current = store;
     picker.current?.click();
@@ -219,6 +231,7 @@ export function ShoppingTools(props: ShoppingToolsProps & {
     }} />
     {photo && <ReceiptImport key={props.familyId} familyId={props.familyId} file={photo} preferred={preferred.current} items={props.items} listId={props.listId}
       shopping={props.shopping} onAction={props.onAction} online={props.online} onClose={() => setPhoto(undefined)}
+      onAddBranch={props.admin ? addBranch : undefined}
       onRetry={() => choose(preferred.current)} />}
   </>;
 }

@@ -41,7 +41,9 @@ test('a matched ticket updates the list, budget and next shop without a second c
         return route.fulfill({ status: 502, json: { message: 'Scan unavailable' } });
       }
       count++;
-      return route.fulfill({ json: { day, chain: 'SPAR', total: 145, truncated: false, hasDiscount: false,
+      if (count === 4) return route.fulfill({ json: { day, chain: 'Delhaize', branchId: 'Delhaize:be-10044899',
+        total: 220, truncated: false, hasDiscount: false, lines: [{ name: 'Brood', cents: 220, quantity: 1 }] } });
+      return route.fulfill({ json: { day, chain: 'SPAR', branchId: 'spar-lichtervelde', total: 145, truncated: false, hasDiscount: false,
         lines: [{ name: count === 3 ? 'MELK 1L' : 'Melk', cents: 145, quantity: 1 }] } });
     });
     await page.goto('/');
@@ -106,6 +108,22 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await button('Menu openen').tap();
     await page.getByRole('menuitem', { name: 'Budget' }).tap();
     await expect(page.getByText('Deze maand met het gezin').locator('..')).toContainText('2,90');
+    await button('Sluiten').tap();
+    const newStore = page.waitForEvent('filechooser');
+    await button('Kasticket toevoegen').tap();
+    await (await newStore).setFiles({ name: 'proxy.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });
+    await button('Met OpenAI Terra scannen').tap();
+    const star = button('Toevoegen aan gezinsfavorieten');
+    await expect(star).toBeVisible();
+    await star.tap();
+    await expect(page.getByRole('combobox', { name: 'Winkel', exact: true })).toHaveValue('Delhaize:be-10044899');
+    const updated = await (await request.get(endpoint, { headers })).json();
+    expect(updated.storeKeys.sort()).toEqual(['ALDI', 'Delhaize:be-10044899', 'spar-lichtervelde']);
+    expect(updated.receipts).toHaveLength(2);
+    await button('Kasticket bewaren').tap();
+    await button('Klaar').tap();
+    expect((await (await request.get(endpoint, { headers })).json()).receipts)
+      .toContainEqual({ store: 'Delhaize:be-10044899', day, totalCents: 220 });
   } finally {
     // Let in-flight shopping refreshes finish reading their intercepted responses
     // before tearing down the family and browser context.
