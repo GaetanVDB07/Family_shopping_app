@@ -38,16 +38,14 @@ test('a matched ticket updates the list, budget and next shop without a second c
       await route.fulfill({ response, json: { ...await response.json(), aiReceipts: true } });
     });
     let count = 0;
-    let outage = true;
+    const errors = [424, 502];
     await page.route('**/receipt-scan', route => {
-      if (outage) {
-        outage = false;
-        return route.fulfill({ status: 502, json: { message: 'Scan unavailable' } });
-      }
+      const status = errors.shift();
+      if (status) return route.fulfill({ status, json: { message: 'Scan unavailable' } });
       count++;
       if (count === 4) return route.fulfill({ json: { day, chain: 'Delhaize', branchId: 'Delhaize:be-10044899',
         total: 220, truncated: false, hasDiscount: false, lines: [{ name: 'Brood', cents: 220, quantity: 1 }] } });
-      return route.fulfill({ json: { day, chain: 'SPAR', branchId: 'spar-lichtervelde', total: 145, truncated: false, hasDiscount: false,
+      return route.fulfill({ json: { day, chain: 'SPAR', branchId: count === 3 ? undefined : 'spar-lichtervelde', total: 145, truncated: false, hasDiscount: false,
         lines: [{ name: count === 3 ? 'MELK 1L' : 'Melk', cents: 145, quantity: 1 }] } });
     });
     await page.goto('/');
@@ -75,6 +73,9 @@ test('a matched ticket updates the list, budget and next shop without a second c
       expect(count).toBe(i);
       await button('Met OpenAI Terra scannen').tap();
       if (i === 0) {
+        await expect(page.getByRole('alert')).toContainText('OpenAI-tegoed voor kastickets is op');
+        await expect(button('Zelf invullen')).toBeEnabled();
+        await button('Opnieuw scannen met Terra').tap();
         await expect(page.getByRole('alert')).toContainText('Scannen met Terra is niet gelukt');
         await expect(button('Zelf invullen')).toBeVisible();
         expect((await (await request.get(endpoint, { headers })).json()).receipts).toHaveLength(0);
@@ -100,6 +101,10 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await button('Kasticket toevoegen').tap();
     await (await another).setFiles({ name: 'second.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(photo, 'base64') });
     await button('Met OpenAI Terra scannen').tap();
+    await expect(button('Kasticket bewaren')).toBeDisabled();
+    await button('Ja, SPAR Lichtervelde').tap();
+    await expect(page.getByRole('combobox', { name: 'Winkel', exact: true })).toHaveValue('spar-lichtervelde');
+    expect(count).toBe(3);
     await button('Kasticket bewaren').tap();
     await expect(page.getByRole('heading', { name: 'Mogelijk dubbel kasticket' })).toBeVisible();
     await button('Dit is een andere aankoop').tap();
