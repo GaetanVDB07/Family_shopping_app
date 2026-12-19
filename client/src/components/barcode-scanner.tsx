@@ -9,6 +9,7 @@ import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { compareStorePrices, recentPrice, familyStores, storeReference } from "@shared/store-prices";
 import { familyPrices, itemKey } from "@/lib/shopping-insights";
 import { apiRequest } from "@/lib/queryClient";
+import { trackUsage } from "@/lib/usage";
 import { usePriceHistory } from "@/hooks/use-price-history";
 import { FamilyPrices, productName, PublicPrices } from "./product-prices";
 
@@ -172,9 +173,15 @@ export function BarcodeScanner({ items, history, listId, shopping, familyId, onl
     try {
       const response = await apiRequest("GET", "/api/product?barcode=" + code);
       const result: ProductLookup = await response.json();
-      if (request.current === id) setLookup(result);
+      if (request.current === id) {
+        trackUsage(result.product ? "barcode_found" : "barcode_unknown");
+        setLookup(result);
+      }
     } catch {
-      if (request.current === id) setLookup("error");
+      if (request.current === id) {
+        trackUsage("barcode_error");
+        setLookup("error");
+      }
     }
   }
 
@@ -186,6 +193,7 @@ export function BarcodeScanner({ items, history, listId, shopping, familyId, onl
     try {
       await onAdd({ name: product.trim(), barcode: code, listId, priceCents,
         quantity: line?.quantity ?? null, unit: line?.unit ?? null });
+      trackUsage("barcode_added");
       onSuccess();
     } catch {
       setFailed(true);

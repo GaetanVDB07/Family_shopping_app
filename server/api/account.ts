@@ -19,6 +19,9 @@ export async function handleKeepalive(req: ApiRequest, res: ApiResponse) {
     const service = getSupabaseServiceClient();
     if (service) await retryPendingAccountDeletions(database, service);
     else if (isProduction()) throw new HttpError(503, 'Deletion retries not configured');
+    // Housekeeping for optional reports must never block account deletion retries.
+    await database.execute(sql`DELETE FROM shopping_private.usage_totals
+      WHERE day < (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Brussels')::date - 59`);
   }
 
   return res.status(200).json({ ok: true, message: 'keepalive ok' });

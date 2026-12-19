@@ -34,6 +34,7 @@ export async function apiRequest(
   url: string,
   data?: unknown | undefined,
   signal?: AbortSignal,
+  options?: Pick<RequestInit, "keepalive" | "referrerPolicy">,
 ): Promise<Response> {
   const token = getSessionToken?.();
   const headers: Record<string, string> = {};
@@ -47,6 +48,7 @@ export async function apiRequest(
   }
 
   const res = await fetch(url, {
+    ...options,
     signal: signal ? AbortSignal.any([signal, sessionRequests.signal]) : sessionRequests.signal,
     method,
     headers,

@@ -9,6 +9,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { storeName } from "@shared/store-prices";
+import { trackUsage } from "@/lib/usage";
 import { PriceHints } from "@/lib/price-hints";
 import { formatEuro } from "@/lib/euro";
 import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/shopping-insights";
@@ -214,7 +215,7 @@ export function ShoppingTools(props: ShoppingToolsProps & {
     <input ref={picker} type="file" accept="image/*" hidden aria-label="Ticketfoto" onChange={event => {
       const file = event.target.files?.[0];
       event.target.value = "";
-      if (file) { setActive(undefined); setPhoto(file); }
+      if (file) { trackUsage("receipt_photo"); setActive(undefined); setPhoto(file); }
     }} />
     {photo && <ReceiptImport key={props.familyId} familyId={props.familyId} file={photo} preferred={preferred.current} items={props.items} listId={props.listId}
       shopping={props.shopping} onAction={props.onAction} online={props.online} onClose={() => setPhoto(undefined)}

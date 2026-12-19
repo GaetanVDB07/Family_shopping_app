@@ -107,6 +107,9 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await page.getByRole('menuitem', { name: 'Budget' }).tap();
     await expect(page.getByText('Deze maand met het gezin').locator('..')).toContainText('2,90');
   } finally {
+    // Let in-flight shopping refreshes finish reading their intercepted responses
+    // before tearing down the family and browser context.
+    await page.unrouteAll({ behavior: 'wait' });
     await admin.from('families').delete().eq('created_by', uid);
     await admin.auth.admin.deleteUser(uid);
   }

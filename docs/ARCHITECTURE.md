@@ -364,6 +364,7 @@ Representative endpoints:
 | GET | `/api/user/families` | List user's families |
 | GET | `/api/bootstrap` | Load memberships and the preferred family's groceries |
 | POST | `/api/client-errors` | Report a bounded, authenticated error category |
+| POST | `/api/usage` | Increment automatic daily action counts from a fixed set of categories. Only the private database report reads totals |
 | POST | `/api/families` | Create a family |
 | POST | `/api/families/join` | Join by 6-digit code |
 | GET | `/api/grocery-items/:familyId` | List active items across the family's lists |

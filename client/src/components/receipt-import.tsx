@@ -3,6 +3,7 @@ import { Camera, CheckCircle2, ImagePlus, Plus } from "lucide-react";
 import { barcodePattern, brusselsDate, sameBarcode } from "@shared/product";
 import { knownProduct, packageCount, receiptItemSnapshot, sameReceiptItem, uniqueProduct } from "@shared/receipt-matching";
 import { familyStores } from "@shared/store-prices";
+import { trackUsage } from "@/lib/usage";
 import type { ShoppingAction, ShoppingData } from "@shared/shopping";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import type { Ticket } from "@shared/receipt";
@@ -98,7 +99,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
     setLines(old => old.map((line, index) => i === index ? { ...line, ...patch } : line));
   };
 
-  async function save() {
+  async function save(automatic = false) {
     if (!store || !valid || !day || day > today || saving.current || !online) return;
     const input: ShoppingAction = { action: "recordReceipt", store: store.id, day,
       ...(!pricesOnly && total ? { totalCents: total, listId } : {}),
@@ -115,12 +116,15 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
     setError("");
     try {
       await onAction(input);
+      trackUsage(manual ? "receipt_manual" : automatic ? "receipt_auto" : "receipt_reviewed");
       const count = new Set(matches.filter(Boolean)).size;
       done(pricesOnly || !total ? "Alleen prijzen bewaard bij " + store.name + "." :
         store.name + " · " + formatEuro(total) + " bij de gezinsuitgaven." +
         (count ? " Gekoppeld aan " + count + (count === 1 ? " product." : " producten.") : ""));
     } catch (e) {
       const failure = e as Pick<ShoppingData, "duplicateReceipt" | "receiptConflict"> & { status?: number };
+      if (failure?.duplicateReceipt) trackUsage("receipt_duplicate");
+      else if (!failure?.receiptConflict) trackUsage("receipt_save_error");
       if (failure?.receiptConflict) {
         setConfirmed(undefined);
         setConflict(failure.receiptConflict);
@@ -145,7 +149,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
         detected && (!preferred || preferred === detected.id) && day === today &&
         valid && (candidates.length === 0 || (matches.every((m, i) => m && packageCount(m) === Number(lines[i].quantity)) &&
           new Set(matches).size === lines.length)) &&
-        lines.every(l => l.selected && !l.warning && !l.discounted)) void save();
+        lines.every(l => l.selected && !l.warning && !l.discounted)) void save(true);
   }, []);
 
   if (conflict && total) return <div className="grid gap-3 text-sm">

@@ -27,7 +27,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     return async (method: string, path: string, data?: object, status = 200) => {
       const result = await request.fetch('/api/' + path, { method, headers, data });
       expect(result.status(), method + ' ' + path).toBe(status);
-      return result.json();
+      return status === 204 ? undefined : result.json();
     };
   }
   try {
@@ -35,6 +35,9 @@ test('lists isolate bulk operations and preserve family purchase history', async
     const member = await shopper();
     const { family: { id: familyId, code } } = await owner('POST', 'families', { name: 'Samen' }, 201);
     const { family: other } = await owner('POST', 'families', { name: 'Anders' }, 201);
+    await owner('GET', 'usage', undefined, 404);
+    await owner('POST', 'usage', { events: ['item_added'], familyId }, 400);
+    await member('POST', 'usage', { events: ['item_added'] }, 204);
     const shopping = 'shopping/' + familyId;
     const read = () => owner('GET', shopping);
     const write = (data: object) => owner('POST', shopping, data);

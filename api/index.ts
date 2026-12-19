@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import { recordClientError } from '../server/client-errors.js';
 import { authenticateUser } from '../server/api/auth.js';
 import { handleShopping } from '../server/api/shopping.js';
+import { recordUsage } from '../server/api/usage.js';
 import { handleReceiptScan } from '../server/api/receipt-scan.js';
 import { handlePriceHistory } from '../server/api/price-history.js';
 import { handleProductLookup } from '../server/api/product-lookup.js';
@@ -59,6 +60,7 @@ type Route = readonly [
 const routes: Route[] = [
   ['*', /^\/ping$/, async (_req, res) => res.status(200).json({ ok: true })],
   ['GET', /^\/cron\/keepalive$/, handleKeepalive],
+  ['POST', /^\/usage$/, recordUsage],
   ['POST', /^\/client-errors$/, async (req, res) => {
     const user = await authenticateUser(req);
     return res.status(recordClientError(user.id, req.body)).end();

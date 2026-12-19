@@ -15,7 +15,7 @@ describe("enable-rls.sql", () => {
     expect(sql).toContain('CREATE POLICY "family_members_select_own"');
     expect(sql).toContain('CREATE POLICY "families_select_member"');
     expect(sql).toContain('CREATE POLICY "grocery_items_select_member"');
-    expect(sql).toContain("user_id = auth.uid()");
+    expect(sql.match(/user_id = \(SELECT auth\.uid\(\)\)/g)).toHaveLength(3);
   });
 
   it("is idempotent via DROP POLICY IF EXISTS", () => {

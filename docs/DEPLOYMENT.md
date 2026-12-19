@@ -1,5 +1,43 @@
 # Deployment Guide
 
+## Upgrade to 1.24.0
+
+Run the versioned migration runner before switching the API to this release.
+The new private table stores one count per action and Brussels calendar day.
+Counting starts automatically for signed-in shoppers while online. Let the
+group know about these shared counts before rollout. There is no in-app
+switch, dashboard or report endpoint. No usage history or analytics identifiers
+are saved on the device.
+The normal authenticated API handles short batches of action names without a
+referrer. The server validates the names, adds counts atomically and never
+writes user, device, family, product or receipt fields to the metrics table.
+The regular authenticated keepalive prunes totals outside the 60-day window.
+The existing encrypted backup rotation also covers this table.
+
+The family access migration keeps the existing read permissions and computes
+the signed-in identity once per statement. On older databases it also sets an
+empty search path on the two legacy membership helpers. Their references to
+`public.family_members` must stay schema-qualified. Fresh installs omit them.
+Check the Supabase advisors after applying the migration. Database engine
+patches require a separate maintenance window.
+
+### Private usage report
+
+On a trusted machine, set `DATABASE_URL` explicitly using a secure environment.
+The report only needs `USAGE` on the private schema and `SELECT` on
+`shopping_private.usage_totals`. Keep database credentials out of the client.
+Run `npm run usage:report` for the last 7 days or `npm run usage:report -- 30`
+for 30 days. The report compares those days, including today, with the
+preceding period. The current day is partial. During the first weeks,
+earlier periods may include days before collection began.
+
+Treat the figures as indicators. Each shopper can contribute many actions.
+Offline activity, aborted requests and failed uploads may be missing.
+The app counts each finished scan attempt, including retries. A readable scan
+can still require review. Accepting an installation prompt does not confirm
+that the operating system installed the app. No billing or access decisions
+depend on client-reported counts.
+
 ## Upgrade to 1.15.0
 
 Apply the versioned purchase-product and family favorite store migrations

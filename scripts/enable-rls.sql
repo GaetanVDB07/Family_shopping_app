@@ -20,7 +20,7 @@ CREATE POLICY "family_members_select_own"
   ON family_members
   FOR SELECT
   TO authenticated
-  USING (user_id = auth.uid());
+  USING (user_id = (SELECT auth.uid()));
 
 DROP POLICY IF EXISTS "families_select_member" ON families;
 CREATE POLICY "families_select_member"
@@ -30,8 +30,8 @@ CREATE POLICY "families_select_member"
   USING (
     id IN (
       SELECT family_id
-      FROM family_members
-      WHERE user_id = auth.uid()
+      FROM public.family_members
+      WHERE user_id = (SELECT auth.uid())
     )
   );
 
@@ -44,8 +44,8 @@ CREATE POLICY "grocery_items_select_member"
   USING (
     family_id IN (
       SELECT family_id
-      FROM family_members
-      WHERE user_id = auth.uid()
+      FROM public.family_members
+      WHERE user_id = (SELECT auth.uid())
     )
   );
 COMMIT;
