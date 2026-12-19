@@ -1,0 +1,12 @@
+Winkelgids van Shopy
+
+Vestigingen en adressen
+Delhaize België — https://stores.delhaize.be/nl
+SPAR Colruyt Group — https://www.mijnspar.be/winkels
+ALDI België — https://www.aldi.be/sitemaps/.aldi-nord-sitemap-stores.xml
+
+Voor ALDI en SPAR zijn plaatsnamen gekoppeld aan Belgische postcodes
+en benaderende coördinaten uit GeoNames. Afstanden zijn een schatting.
+GeoNames — https://www.geonames.org/
+Brongegevens — https://download.geonames.org/export/zip/BE.zip
+CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/

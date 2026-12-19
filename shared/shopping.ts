@@ -29,7 +29,7 @@ export interface ShoppingData extends ShoppingPreferences {
     barcode?: string | null; quantity?: string | null; unit?: string | null }[];
 }
 export type ShoppingAction =
-  | { action: "favoriteStores"; stores: Retailer[]; sparStore?: string | null; branches?: string[] }
+  | { action: "favoriteStores"; stores: Retailer[]; sparStore?: string | null; branches?: string[]; expectedStoreKeys?: string[] }
   | ({ action: "recordStorePrice" } & Omit<StorePrice, "id">)
   | { action: "recordReceipt"; store: string; day: string; totalCents?: number; listId?: string | null;
       confirmedReceiptCount?: number;

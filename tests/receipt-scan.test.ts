@@ -20,7 +20,8 @@ function scan(body: unknown = { jpeg }) {
 }
 type Row = { name: string; quantity: number | null; unitCents: number | null; netCents: number | null; discounted: boolean; uncertain: boolean };
 const item: Row = { name: "Gouda", quantity: 1, unitCents: null, netCents: 315, discounted: false, uncertain: false };
-const clean = { day: "2026-12-15", chain: "SPAR", total: 315, uncertainFields: [], hasDiscount: false, truncated: false, items: [item] };
+const clean = { day: "2026-12-15", chain: "SPAR", branch: null, total: 315, uncertainFields: [], hasDiscount: false, truncated: false, items: [item] };
+const address = { format: "SPAR", city: "LICHTERVELDE", street: "STATIESTRAAT 69", postcode: "8810" };
 function reply(...texts: unknown[]) {
   api.mockResolvedValueOnce({ ok: true, json: async () => ({
     status: "completed", usage: { input_tokens: 2033, output_tokens: 1251 }, output: [{ type: "reasoning" },
@@ -109,6 +110,31 @@ it("returns a review draft with unit prices and flags uncertain amounts", async 
     input: [{ content: [{ type: "input_image", detail: "high", image_url: "data:image/jpeg;base64," + jpeg }] }],
   });
 });
+it("resolves a printed branch in the existing scan and returns only its directory key", async () => {
+  const ticket = await read({ branch: address });
+  expect(ticket.branchId).toBe("spar-lichtervelde");
+  expect(ticket.branchUnclear).toBeUndefined();
+  expect(JSON.stringify(ticket)).not.toMatch(/STATIESTRAAT|8810/);
+  expect(api).toHaveBeenCalledOnce();
+  expect(execute).toHaveBeenCalledTimes(2);
+});
+it("recognises Proxy Delhaize without confusing a different Delhaize format", async () => {
+  const branch = { format: "Proxy Delhaize", city: "Gent", street: "Sint-Margrietstraat 31 A", postcode: "9000" };
+  const ticket = await read({ chain: "Delhaize", branch });
+  expect(ticket.branchId).toBe("Delhaize:be-10040221");
+  const conflicting = await read({ chain: "Delhaize", branch: { ...branch, format: "AD Delhaize" } });
+  expect(conflicting.branchId).toBeUndefined();
+  expect(conflicting.branchUnclear).toBe(true);
+});
+it.each([
+  { uncertainFields: ["chain"] }, { uncertainFields: ["branch"] },
+  { branch: { ...address, city: "Aalter" } }, { branch: { ...address, street: "private address" } },
+])("requires branch review without returning uncertain or unmatched text %o", async override => {
+  const ticket = await read({ branch: address, ...override });
+  expect(ticket.branchId).toBeUndefined();
+  expect(ticket.branchUnclear).toBe(true);
+  expect(JSON.stringify(ticket)).not.toMatch(/STATIESTRAAT|8810|private address|Aalter/);
+});
 it("fails closed on errors and incomplete results, without retries or leaking upstream details", async () => {
   api.mockResolvedValueOnce({ ok: false, status: 401 })
     .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "incomplete" }) })
@@ -156,13 +182,13 @@ it("reports a total that differs from the rows without balancing either side", a
 });
 it("rechecks the same crop independently, including repeated lines, quantities and a linked discount", async () => {
   const steak = { ...item, name: "Rumsteak", netCents: 1266 };
-  reply({ ...clean, day: null, hasDiscount: true, total: 3178, items: [
+  reply({ ...clean, branch: address, day: null, hasDiscount: true, total: 3178, items: [
     steak, { ...steak, netCents: 918 }, { ...item, quantity: 2, unitCents: 315, netCents: 630 },
     { ...item, name: "Aardappelen", netCents: 374, discounted: true },
   ] });
   reply({ day: "2026-12-02", total: 3178, amounts: [1256, 918, 630, 374], truncated: false });
   const result = await scan() as unknown as Ticket;
-  expect(result).toMatchObject({ day: "2026-12-02", total: 3178, hasDiscount: true, lines: [
+  expect(result).toMatchObject({ branchId: "spar-lichtervelde", day: "2026-12-02", total: 3178, hasDiscount: true, lines: [
     { name: "Rumsteak", cents: 1256, rechecked: true }, { name: "Rumsteak", cents: 918 },
     { quantity: 2, cents: 315 }, { discounted: true, cents: 374 },
   ] });
@@ -173,7 +199,7 @@ it("rechecks the same crop independently, including repeated lines, quantities a
   expect(body).toMatchObject({ store: false, model: "gpt-6.1-terra",
     input: [{ content: [{ image_url: "data:image/jpeg;base64," + jpeg }] }],
     text: { format: { strict: true, name: "receipt_amounts" } } });
-  expect(JSON.stringify(body)).not.toMatch(/1266|3178|Rumsteak/);
+  expect(JSON.stringify(body)).not.toMatch(/1266|3178|Rumsteak|STATIESTRAAT|8810/);
 });
 it("requires confirmation even when a re-read balances an otherwise clean ticket", async () => {
   reply({ ...clean, total: 305 });
@@ -311,10 +337,10 @@ it("requires every safety field in the strict output format", async () => {
   const body = JSON.parse(api.mock.calls[0][1].body);
   const { schema } = body.text.format;
   expect(body.max_output_tokens).toBe(8000);
-  for (const object of [schema, schema.properties.items.items]) {
+  for (const object of [schema, schema.properties.items.items, schema.properties.branch.anyOf[0]]) {
     expect(object.additionalProperties).toBe(false);
     expect([...object.required].sort()).toEqual(Object.keys(object.properties).sort());
   }
-  expect(schema.required).toEqual(expect.arrayContaining(["uncertainFields", "hasDiscount"]));
+  expect(schema.required).toEqual(expect.arrayContaining(["uncertainFields", "hasDiscount", "branch"]));
   expect(schema.properties.items.items.required).toContain("unitCents");
 });

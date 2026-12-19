@@ -146,6 +146,18 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
       }
       case 'favoriteStores': {
         const { stores, branches } = input;
+        // withGroceryWrite already holds the family lock, including the first save.
+        if (input.expectedStoreKeys) {
+          const current = await tx.execute<{ keys: string[] }>(sql`
+            SELECT ${activeStoreKeys} AS keys FROM shopping_private.shopping_preferences p
+            WHERE p.family_id = ${familyId}
+          `);
+          const keys = current.rows[0]?.keys ?? [];
+          const expected = new Set(input.expectedStoreKeys);
+          if (keys.length !== expected.size || keys.some(key => !expected.has(key))) {
+            throw new HttpError(409, 'De gezinsfavorieten zijn gewijzigd. Controleer de nieuwe lijst.');
+          }
+        }
         const spar = branches?.filter(key => key.startsWith("spar-"));
         // Keep simple selections readable by older versions. A client that only
         // knows about one branch must never overwrite a multi-location setup.

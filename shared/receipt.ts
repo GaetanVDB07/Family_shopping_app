@@ -12,6 +12,9 @@ export type TicketLine = {
 export interface Ticket {
   day: string;
   chain?: Retailer;
+  // Only the directory key leaves the scan endpoint, never the printed address.
+  branchId?: string;
+  branchUnclear?: boolean;
   lines: TicketLine[];
   total?: number;
   hasDiscount: boolean;

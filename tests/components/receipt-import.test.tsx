@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { ReceiptImport } from "@/components/receipt-import";
 import type { Ticket } from "@shared/receipt";
+import type { Retailer } from "@shared/retailers";
 import type { GroceryItem } from "@shared/schema";
 import { apiRequest } from "@/lib/queryClient";
 import { defaultShopping } from "@/lib/shopping-lists";
@@ -16,7 +17,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function openTicket(aiReceipts = true, items: GroceryItem[] = [], storeKeys?: string[]) {
+function openTicket(aiReceipts = true, items: GroceryItem[] = [], storeKeys?: string[], options: {
+  preferred?: string; favorites?: Retailer[]; onAddBranch?: (id: string) => Promise<void>;
+} = {}) {
   const close = vi.fn();
   const onAction = vi.fn().mockResolvedValue(undefined);
   const retry = vi.fn();
@@ -26,11 +29,12 @@ function openTicket(aiReceipts = true, items: GroceryItem[] = [], storeKeys?: st
     static revokeObjectURL = revoke;
   });
   const file = new File(["private"], "receipt.png", { type: "image/png" });
-  const view = (products: GroceryItem[]) => <ReceiptImport file={file} items={products}
-    familyId="demo" shopping={{ ...defaultShopping, aiReceipts, storeKeys, favoriteStores: ["ALDI", "SPAR"], sparStore: "spar-aalter" }}
-    preferred="" onAction={onAction} onRetry={retry} onClose={close} online />;
+  const view = (products: GroceryItem[], keys = storeKeys, favorites = options.favorites) => <ReceiptImport file={file} items={products}
+    familyId="demo" shopping={{ ...defaultShopping, aiReceipts, storeKeys: keys, favoriteStores: favorites ?? ["ALDI", "SPAR"], sparStore: "spar-aalter" }}
+    preferred={options.preferred ?? ""} onAddBranch={options.onAddBranch} onAction={onAction} onRetry={retry} onClose={close} online />;
   const result = render(view(items));
-  return { ...result, onAction, retry, revoke, update: (next: GroceryItem[]) => result.rerender(view(next)) };
+  return { ...result, onAction, retry, revoke, update: (next: GroceryItem[]) => result.rerender(view(next)),
+    refreshStores: (keys: string[], favorites: Retailer[]) => result.rerender(view(items, keys, favorites)) };
 }
 
 async function startScan(ticket: Ticket, failure?: unknown) {
@@ -70,6 +74,68 @@ it("only submits the chosen top portion to Terra on explicit consent and saves a
 
 const sample: Ticket = { chain: "ALDI", day: "2025-01-19", hasDiscount: false, truncated: false,
   lines: [{ name: "Melk", cents: 109 }] };
+
+const sparTicket = (): Ticket => ({ ...sample, chain: "SPAR", branchId: "spar-lichtervelde", day: brusselsDate(), total: 109 });
+
+it("saves a verified favourite branch even with multiple locations of that chain", async () => {
+  const { onAction } = openTicket(true, [], ["spar-aalter", "spar-lichtervelde"]);
+  await startScan(sparTicket());
+  await screen.findByText("Opgeslagen");
+  expect(onAction).toHaveBeenCalledOnce();
+  expect(onAction.mock.calls[0][0]).toMatchObject({ store: "spar-lichtervelde" });
+  expect(onAction.mock.calls[0][0]).not.toHaveProperty("branchId");
+});
+
+it.each<Partial<Ticket>>([
+  { branchId: undefined }, { branchId: "spar-unknown" }, { branchId: "spar-aalter" },
+  { branchUnclear: true }, { chain: undefined }, { chain: "ALDI" },
+])("asks before using even a single favourite with missing or conflicting evidence %o", async override => {
+  const { onAction } = openTicket(true, [], ["spar-lichtervelde"]);
+  await startScan({ ...sparTicket(), ...override });
+  expect(await screen.findByRole("combobox", { name: "Winkel" })).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Kasticket bewaren" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Toevoegen aan gezinsfavorieten" })).toBeNull();
+  expect(onAction).not.toHaveBeenCalled();
+});
+
+it("requires a fresh choice if the selected store contradicts the address", async () => {
+  const { onAction } = openTicket(true, [], ["spar-lichtervelde", "spar-aalter"], { preferred: "spar-aalter" });
+  await startScan(sparTicket());
+  expect(await screen.findByRole("combobox", { name: "Winkel" })).toHaveValue("");
+  expect(onAction).not.toHaveBeenCalled();
+});
+
+it("lets admins confirm an unfamiliar branch without saving a receipt until explicitly requested", async () => {
+  const onAddBranch = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+  const { onAction, refreshStores } = openTicket(true, [], [], { favorites: [], onAddBranch });
+  await startScan(sparTicket());
+  const add = await screen.findByRole("button", { name: "Toevoegen aan gezinsfavorieten" });
+  expect(screen.getByText(/Statiestraat 69/i)).toBeVisible();
+  expect(onAddBranch).not.toHaveBeenCalled();
+  fireEvent.click(add);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Winkel toevoegen mislukt/);
+  expect(screen.getByLabelText("Product 1")).toHaveValue("Melk");
+  fireEvent.click(add);
+  await waitFor(() => expect(onAddBranch).toHaveBeenCalledTimes(2));
+  expect(onAddBranch).toHaveBeenCalledWith("spar-lichtervelde");
+  refreshStores(["spar-lichtervelde"], ["SPAR"]);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Winkel" })).toHaveValue("spar-lichtervelde"));
+  expect(onAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Kasticket bewaren" }));
+  await screen.findByText("Opgeslagen");
+  expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ store: "spar-lichtervelde" }));
+});
+
+it("offers directory search with zero favourites and an unreadable address", async () => {
+  const onAddBranch = vi.fn().mockResolvedValue(undefined);
+  const { onAction } = openTicket(true, [], [], { favorites: [], onAddBranch });
+  await startScan({ ...sparTicket(), branchId: undefined, branchUnclear: true });
+  const search = await screen.findByRole("searchbox", { name: "Winkel zoeken" });
+  fireEvent.change(search, { target: { value: "Lichtervelde" } });
+  fireEvent.click(screen.getByRole("button", { name: /Toevoegen .*SPAR .*Statiestraat 69/i }));
+  await waitFor(() => expect(onAddBranch).toHaveBeenCalledWith("spar-lichtervelde"));
+  expect(onAction).not.toHaveBeenCalled();
+});
 
 it("asks for the branch before saving a balanced ticket from a chain with two locations", async () => {
   const { onAction } = openTicket(true, [], ["ALDI", "spar-aalter", "spar-lichtervelde"]);

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BranchPicker } from "@/components/branch-picker";
-import { familyStores } from "@shared/store-prices";
+import { branchChain, familyStores } from "@shared/store-prices";
 import { useTheme } from "next-themes";
 import { useLocation, useParams } from "wouter";
 import {
@@ -26,7 +26,7 @@ import { readLists } from "@/lib/shopping-lists";
 import { purgeAllOfflineData, purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
 import { toastApiError } from "@/lib/api-error";
 import { useAuth } from "@/hooks/use-auth";
-import { favoriteStores, retailers, type Retailer } from "@shared/retailers";
+import { favoriteStores } from "@shared/retailers";
 import { useCurrentFamily } from "@/hooks/use-current-family";
 import { useFamilyStatus, userFamiliesQueryKey } from "@/hooks/use-family-status";
 import { useGroceryItems } from "@/hooks/use-grocery-items";
@@ -66,29 +66,32 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
   userId: string; familyId: string; familyName: string; admin: boolean; online: boolean;
 }) {
   const { shopping, act, loading, error, retry, revoked } = useShopping(userId, familyId, online);
-  const saved = favoriteStores(shopping.favoriteStores);
-  const [draft, setDraft] = useState<Retailer[]>();
-  const selected = draft ?? saved;
-  const savedBranches = familyStores(shopping).filter(s => s.id !== s.chain).map(s => s.id);
-  const [locations, setLocations] = useState<string[]>();
-  const branches = familyStores({ favoriteStores: selected, storeKeys: locations ?? savedBranches })
-    .filter(s => s.id !== s.chain).map(s => s.id);
-
+  const saved = familyStores(shopping);
+  const savedIds = saved.map(store => store.id);
+  const [draft, setDraft] = useState<{ ids: string[]; original: string[]; stale?: boolean }>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const changed = branches.length !== savedBranches.length || branches.some(key => !savedBranches.includes(key)) ||
-    retailers.some(store => saved.includes(store) !== selected.includes(store));
+  const sameAsSaved = (ids: string[]) => ids.length === savedIds.length && ids.every(id => savedIds.includes(id));
+  const conflict = draft && !busy && (draft.stale || !sameAsSaved(draft.original));
 
   async function save() {
+    if (!draft || conflict || busy) return;
+    const stores = favoriteStores(draft.ids.map(id => branchChain(id) ?? id));
+    const branches = draft.ids.filter(id => branchChain(id));
     setBusy(true);
     setMessage("");
     try {
-      await act({ action: "favoriteStores", stores: selected, branches });
-      setLocations(undefined);
+      await act({ action: "favoriteStores", stores, branches, expectedStoreKeys: draft.original });
       setDraft(undefined);
       setMessage("Favorieten opgeslagen voor de hele familie.");
     } catch (reason) {
-      setMessage((reason as { status?: number }).status === 403
+      const status = (reason as { status?: number }).status;
+      if (status === 409) {
+        setDraft({ ...draft, stale: true });
+        await retry();
+        return;
+      }
+      setMessage(status === 403
         ? "Alleen de familiebeheerder kan de winkels wijzigen."
         : "Opslaan mislukt. Controleer je verbinding en probeer opnieuw.");
     } finally {
@@ -102,33 +105,38 @@ function FamilyStores({ userId, familyId, familyName, admin, online }: {
       <CardTitle role="heading" aria-level={2} className="flex items-center gap-2 text-base">
         <Store className="family-ink h-5 w-5" />Favoriete winkels
       </CardTitle>
-      <CardDescription className="[overflow-wrap:anywhere]">Kies waar {familyName} winkelt. Iedereen kan voor deze winkels kastickets en rekprijzen bewaren.</CardDescription>
+      <CardDescription className="[overflow-wrap:anywhere]">Kies de winkels van {familyName}. Iedereen in de familie deelt dezelfde favorieten.</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-3 p-4 pt-0">
       {!online ? <p className="text-sm">Ga online om de favoriete winkels te bekijken.</p>
         : error ? <Button variant="outline" onClick={() => void retry()}>Winkels opnieuw laden</Button>
         : loading ? <p role="status" className="text-sm">Winkels laden…</p>
         : !admin ? <>
-          <p className="text-sm font-medium">{saved.length ? familyStores(shopping).map(store => store.name).join(" · ") : "Nog geen favoriete winkels gekozen."}</p>
+          <p className="text-sm font-medium [overflow-wrap:anywhere]">{saved.length ? saved.map(store => store.name).join(" · ") : "Nog geen favoriete winkels gekozen."}</p>
           <p className="text-sm text-muted-foreground">De familiebeheerder kan de winkels wijzigen.</p>
         </> : <>
-      <div role="group" aria-label="Favoriete winkels" className="flex flex-wrap gap-2">
-        {retailers.map(store => {
-          const active = selected.includes(store);
-          return <Button key={store} type="button" aria-pressed={active} disabled={busy}
-            className="rounded-full px-3" variant={active ? "default" : "outline"}
-            onClick={() => {
+          <BranchPicker key={savedIds.join(",")} value={draft?.ids ?? savedIds} disabled={busy || !!conflict}
+            onChange={ids => {
               setMessage("");
-              setDraft(active ? selected.filter(value => value !== store) : [...selected, store]);
-            }}>{store}</Button>;
-        })}
-      </div>
-      {selected.length > 0 && <BranchPicker chains={selected} value={branches} disabled={busy}
-        onChange={next => { setLocations(next); setMessage(""); }} />}
-      {message && <p role="status" className="text-sm">{message}</p>}
-      {(changed || busy) && <Button disabled={busy} onClick={() => void save()}>
-        {busy ? "Opslaan…" : "Favorieten opslaan"}
-      </Button>}
+              // Undoing a branch choice must not remove a previously saved whole chain.
+              const restored = savedIds.filter(chain => draft?.ids.some(id => branchChain(id) === chain)
+                && !ids.some(id => branchChain(id) === chain));
+              const next = [...ids, ...restored];
+              setDraft(sameAsSaved(next) ? undefined : { ids: next, original: draft?.original ?? savedIds });
+            }} />
+          {(message || draft) && <div className="sticky bottom-0 flex flex-wrap gap-2 bg-card pt-2 pb-[env(safe-area-inset-bottom)]">
+            {message && <p role="status" className="w-full text-sm">{message}</p>}
+            {conflict && <p role="alert" className="w-full text-sm">
+              De favorieten zijn intussen gewijzigd. Bekijk de nieuwe lijst en kies opnieuw.
+            </p>}
+            {draft && !conflict && <Button className="grow px-3" disabled={busy} onClick={() => void save()}>
+              {busy ? "Opslaan…" : "Favorieten opslaan"}
+            </Button>}
+            {draft && <Button variant="outline" className="grow px-3" disabled={busy} onClick={() => {
+              setDraft(undefined);
+              setMessage("");
+            }}>{conflict ? "Nieuwe lijst bekijken" : "Annuleren"}</Button>}
+          </div>}
       </>}
     </CardContent>
   </Card>;
