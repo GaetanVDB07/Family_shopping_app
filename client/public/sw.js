@@ -1,6 +1,9 @@
 const SERVICE_WORKER_VERSION = new URL(self.location.href).searchParams.get('v') || 'unknown';
 const CACHE_NAME = `family-shopping-app-v${SERVICE_WORKER_VERSION}`;
-const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
+const APP_SHELL = [
+  '/', '/index.html', '/favicon.svg', '/manifest.webmanifest',
+  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-icon-512.png', '/icons/apple-touch-icon.png',
+];
 // The build includes lazy page chunks for an offline restart on the first visit.
 const OFFLINE_ASSETS = [];
 

@@ -153,6 +153,9 @@ async function restoreAndVerify(dumpPath) {
     ], { capture: true }).stdout.trim();
     const migrations = report.has_ledger
       ? scalar('SELECT name FROM shopping_private.schema_migrations').split(/\r?\n/) : [];
+    if (migrations.includes('20261216150000_usage_totals.sql')) {
+      report.usage_totals = Number(scalar('SELECT count(*) FROM shopping_private.usage_totals'));
+    }
     if (migrations.includes('20261215110000_receipt_reliability.sql') || report.has_receipt_links) {
       report.scan_budget_months = Number(scalar('SELECT count(*) FROM shopping_private.receipt_ai_budget'));
     }
@@ -203,6 +206,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     '--table=shopping_private.recurring_items', '--table=shopping_private.purchases',
     '--table=shopping_private.receipts', '--table=shopping_private.receipt_aliases',
     '--table=shopping_private.receipt_ai_budget',
+    '--table=shopping_private.usage_totals',
     '--file=/backup/application.dump',
   ], { capture: true });
   return dumpPath;

@@ -2,6 +2,7 @@ import { useState, useCallback, useMemo, useEffect, useRef, lazy, Suspense } fro
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { apiRequest, getActiveUserId } from "@/lib/queryClient";
+import { trackUsage } from "@/lib/usage";
 import { getCachedGroceryItems, setCachedGroceryItems } from "@/lib/offline-grocery-cache";
 import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
 import { changedValues, expectedValues, groceryValues, type GroceryValues } from "@/lib/offline-grocery-queue";
@@ -113,6 +114,10 @@ export default function GroceryList() {
   const others = usePresence(online && !lists.revoked ? familyId : undefined, listId);
   const [activeTool, setActiveTool] = useState<string>();
   const openTool = (tool?: string) => {
+    if (tool === "Scan") trackUsage("barcode_open");
+    if (tool === "Budget") trackUsage("budget_open");
+    if (tool === "Tips") trackUsage("tips_open");
+    if (tool === "Prijzen") trackUsage("prices_open");
     if (tool) setToolsUsed(true);
     setActiveTool(tool);
   };
@@ -289,7 +294,10 @@ export default function GroceryList() {
       const response = await apiRequest("POST", "/api/grocery-items", { ...data, familyId });
       return response.json();
     },
-    onSuccess: confirmItem,
+    onSuccess: item => {
+      confirmItem(item);
+      trackUsage("item_added");
+    },
     onError: (error) => {
       toastApiError(toast, error, "Kon item niet toevoegen. Probeer het opnieuw.");
     },
@@ -306,7 +314,10 @@ export default function GroceryList() {
     onMutate: ({ id, completed }) => optimisticallyUpdate(rows =>
       rows.map(row => row.id === id ? { ...row, completed } : row)
     ),
-    onSuccess: confirmItem,
+    onSuccess: (item, { completed }) => {
+      confirmItem(item);
+      if (completed) trackUsage("item_checked");
+    },
     onError: (err, _variables, rollback) => {
       rollback?.();
       notifyWriteError(err, "Kon item niet bijwerken. Probeer het opnieuw.");

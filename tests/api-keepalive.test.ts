@@ -124,6 +124,7 @@ describe('/api/cron/keepalive auth (#79)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ ok: true, message: 'keepalive ok' });
     expect(pgQuery).toHaveBeenCalledWith('select 1');
+    expect(JSON.stringify(execute.mock.calls.at(-1))).toContain('DELETE FROM shopping_private.usage_totals');
   });
 
   it('still clears expired join attempts and flags a missing production deletion client', async () => {

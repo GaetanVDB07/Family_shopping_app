@@ -67,6 +67,8 @@ test('shared shopping respects membership, live updates and a cached family swit
     expect(await read()).toEqual([{ id: item.id }]);
     const visible = await member.client.from('families').select('id');
     expect(visible.data).toEqual([{ id: a.id }]);
+    const memberships = await member.client.from('family_members').select('user_id,family_id');
+    expect(memberships.data).toEqual([{ user_id: member.id, family_id: a.id }]);
     const privateCode = await member.client.from('families').select('code');
     expect(privateCode.error?.code).toBe('42501');
     const forbiddenWrite = await member.client.from('grocery_items')
