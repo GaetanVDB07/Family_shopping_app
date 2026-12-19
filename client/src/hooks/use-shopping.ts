@@ -46,7 +46,7 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
     try {
       updated = await (await apiRequest("POST", endpoint, input)).json();
     } catch (error) {
-      if (input.action === "recordReceipt" && (error as { status?: number })?.status === 409 &&
+      if ((input.action === "recordReceipt" || input.action === "favoriteStores") && (error as { status?: number })?.status === 409 &&
           getActiveUserId() === userId) {
         await Promise.all([client.invalidateQueries({ queryKey }),
           client.invalidateQueries({ queryKey: ["/api/grocery-items", familyId] })]);

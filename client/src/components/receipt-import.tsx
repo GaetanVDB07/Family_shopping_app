@@ -3,6 +3,7 @@ import { Camera, CheckCircle2, ImagePlus, Plus } from "lucide-react";
 import { barcodePattern, brusselsDate, sameBarcode } from "@shared/product";
 import { knownProduct, packageCount, receiptItemSnapshot, sameReceiptItem, uniqueProduct } from "@shared/receipt-matching";
 import { familyStores } from "@shared/store-prices";
+import { directoryStore, searchStores, type DirectoryStore } from "@shared/store-directory";
 import { trackUsage } from "@/lib/usage";
 import type { ShoppingAction, ShoppingData } from "@shared/shopping";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
@@ -20,19 +21,33 @@ const validQuantity = (value: string) => /^[1-9]\d{0,2}$/.test(value);
 type Props = Pick<ShoppingToolsProps, "shopping" | "onAction" | "online" | "familyId"> & {
   items?: ShoppingToolsProps["items"]; listId?: string | null;
   file: File; preferred: string; onRetry: () => void; onClose: () => void;
+  onAddBranch?: (id: string) => Promise<void>;
 };
 
 type Link = ReturnType<typeof receiptItemSnapshot> & { id: number };
 
-function Review({ ticket, shopping, preferred, onAction, online, done, onClose, items = [], listId = null, manual, busy, setBusy }: Props & {
+function branchLabel(branch: DirectoryStore) {
+  const address = [branch.street, branch.postcode].filter(Boolean).join(", ");
+  return [`${branch.format} ${branch.city}`, address].filter(Boolean).join(" · ");
+}
+
+function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, done, onClose, items = [], listId = null, manual, busy, setBusy }: Props & {
   busy: boolean; setBusy: (busy: boolean) => void;
   ticket: Ticket; done: (message: string, duplicate?: boolean) => void; manual: boolean;
 }) {
   const stores = familyStores(shopping);
   const matchingStores = stores.filter(store => store.chain === ticket.chain);
-  const detected = matchingStores.length === 1 ? matchingStores[0] : undefined;
-  const [storeId, setStore] = useState(detected?.id ?? (ticket.chain ? "" : preferred || (stores.length === 1 ? stores[0].id : "")));
+  // A single saved location is no evidence that the shopper visited that branch.
+  const branch = ticket.branchId && !ticket.branchUnclear ? directoryStore(ticket.branchId) : undefined;
+  const candidate = branch && branch.chain === ticket.chain ? branch : undefined;
+  const detected = matchingStores.find(s => !ticket.branchUnclear &&
+    s.id === (ticket.branchId ? candidate?.id : ticket.chain) && (!preferred || preferred === s.id));
+  const [storeId, setStore] = useState(manual ? preferred || (stores.length === 1 ? stores[0].id : "") : detected?.id ?? "");
   const store = stores.find(s => s.id === storeId);
+  const unsaved = candidate && !stores.some(s => s.id === candidate.id) ? candidate : undefined;
+  const [query, setQuery] = useState("");
+  const results = !store && onAddBranch && query.trim().length >= 2 ? searchStores(query, 5) : [];
+  const [branchError, setBranchError] = useState("");
   const [day, setDay] = useState(ticket.day);
   const [totalText, setTotalText] = useState<string>();
   const [pricesOnly, setPricesOnly] = useState(false);
@@ -99,6 +114,30 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
     setLines(old => old.map((line, index) => i === index ? { ...line, ...patch } : line));
   };
 
+  function chooseStore(id: string) {
+    setStore(id);
+    setLinks({});
+    setChecked(false);
+    setBranchError("");
+    setQuery("");
+  }
+
+  async function addStore(id: string) {
+    if (!onAddBranch || saving.current || !online) return;
+    saving.current = true;
+    setBusy(true);
+    setBranchError("");
+    try {
+      await onAddBranch(id);
+      chooseStore(id);
+    } catch {
+      setBranchError("Winkel toevoegen mislukt. Controleer je gezinsfavorieten of probeer opnieuw.");
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
   async function save(automatic = false) {
     if (!store || !valid || !day || day > today || saving.current || !online) return;
     const input: ShoppingAction = { action: "recordReceipt", store: store.id, day,
@@ -146,7 +185,7 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
     if (started.current) return;
     started.current = true;
     if (!manual && !ticket.hasDiscount && !ticket.truncated && ticket.total === sum &&
-        detected && (!preferred || preferred === detected.id) && day === today &&
+        detected && day === today &&
         valid && (candidates.length === 0 || (matches.every((m, i) => m && packageCount(m) === Number(lines[i].quantity)) &&
           new Set(matches).size === lines.length)) &&
         lines.every(l => l.selected && !l.warning && !l.discounted)) void save(true);
@@ -173,13 +212,38 @@ function Review({ ticket, shopping, preferred, onAction, online, done, onClose, 
       <legend className="sr-only">Controleer het kasticket</legend>
       <label className="grid min-w-0 gap-1 font-medium">Winkel
         <select ref={storeInput} className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base" required
-          value={store?.id ?? ""} onChange={event => { setStore(event.target.value); setLinks({}); setChecked(false); }}>
+          value={store?.id ?? ""} onChange={event => chooseStore(event.target.value)}>
           <option value="">Kies een winkel</option>
           {stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </label>
-      {matchingStores.length > 1 && !store && <p role="status">Bij welke {ticket.chain} heb je gewinkeld? Kies de vestiging.</p>}
-      {ticket.chain && !matchingStores.length && <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten. Controleer de winkel voor je opslaat.</p>}
+      {!store && <>
+        {unsaved ? <div className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
+          <p role="status">We herkenden <strong>{branchLabel(unsaved)}</strong>. Deze winkel staat nog niet bij jullie favorieten.</p>
+          {onAddBranch && <Button type="button" className="h-auto min-h-11 whitespace-normal" disabled={!online} onClick={() => addStore(unsaved.id)}>
+            <Plus />Toevoegen aan gezinsfavorieten
+          </Button>}
+        </div> : ticket.chain && (matchingStores.length > 0
+          ? <p role="status">Bij welke {ticket.chain} heb je gewinkeld? Kies de vestiging.</p>
+          : <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten.</p>)}
+        {onAddBranch ? <details className="min-w-0" open={!stores.length && !unsaved}>
+          <summary className="min-h-11 cursor-pointer py-3 font-medium">Andere winkel toevoegen</summary>
+          <Input type="search" className="text-base" aria-label="Winkel zoeken" placeholder="Winkel, gemeente of postcode" maxLength={80}
+            value={query} onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
+          {query.trim().length >= 2 && !results.length && <p role="status" className="mt-2">Geen winkel gevonden. Probeer een andere gemeente of postcode.</p>}
+          {results.map(shop => {
+            const known = stores.some(s => s.id === shop.id);
+            return <Button key={shop.id} type="button" variant="outline" disabled={!online}
+              className="mt-2 h-auto min-h-11 w-full justify-start whitespace-normal text-left"
+              onClick={() => known ? chooseStore(shop.id) : addStore(shop.id)}>
+              {known ? "Kiezen" : "Toevoegen"} · {branchLabel(shop)}
+            </Button>;
+          })}
+        </details> : (unsaved || !matchingStores.length) &&
+          <p>Ontbreekt je winkel? Vraag een gezinsbeheerder om die toe te voegen.</p>}
+        {branchError && <p role="alert">{branchError}</p>}
+      </>}
       <div className="flex items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1 font-medium">Aankoopdatum
           <Input ref={dayInput} type="date" min="1900-01-01" max={today} required value={day} onChange={e => { setDay(e.target.value); setLinks({}); setChecked(false); }} />

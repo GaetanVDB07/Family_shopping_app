@@ -50,7 +50,9 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect((await read()).favoriteStores).toEqual([]);
     await member('POST', shopping, favorites, 403);
     await owner('POST', shopping, { ...favorites, stores: ['Unknown'] }, 400);
-    expect((await write(favorites)).favoriteStores).toEqual(favorites.stores);
+    expect((await write({ ...favorites, expectedStoreKeys: [] })).favoriteStores).toEqual(favorites.stores);
+    await owner('POST', shopping, { ...favorites, stores: ['Delhaize'], branches: ['Delhaize:be-10044899'], expectedStoreKeys: [] }, 409);
+    expect((await write({ ...favorites, expectedStoreKeys: ['ALDI', 'SPAR'] })).favoriteStores).toEqual(favorites.stores);
     expect((await member('GET', shopping)).favoriteStores).toEqual(favorites.stores);
     expect((await owner('GET', 'shopping/' + other.id)).favoriteStores).toEqual([]);
     const branch = { ...favorites, sparStore: 'spar-aalter' };
