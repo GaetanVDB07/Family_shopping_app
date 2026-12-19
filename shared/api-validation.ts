@@ -23,6 +23,13 @@ const observation = {
 
 export const shoppingActionSchema = z.discriminatedUnion("action", [
   z.strictObject({
+    action: z.literal("correctReceipt"), id: z.uuid(), revision: z.int().nonnegative(),
+    totalCents: z.int().positive().max(99_999_999),
+    lines: z.array(z.strictObject({
+      quantity: z.int().min(1).max(999), cents: z.int().positive().max(999999), discounted: z.boolean(),
+    })).max(100),
+  }),
+  z.strictObject({
     action: z.literal("favoriteStores"),
     sparStore: z.string().regex(storePattern).nullish(),
     branches: z.array(branch).max(maxBranches).optional(),

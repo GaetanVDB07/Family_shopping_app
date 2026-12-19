@@ -1,4 +1,4 @@
-# Winkelprijzen in Shopy 1.25
+# Winkelprijzen in Shopy 1.26
 
 ## Winkels van je familie
 
@@ -17,6 +17,20 @@ Zonder vestiging bewaart de app prijzen per keten. Bij een andere vestiging of e
 3. Bij twijfel controleer je de winkel, datum en **Betaald totaal**. Controleer het eindbedrag ook als er leeggoed of een algemene korting op de bon staat. Zonder leesbaar totaal telt Shopy alleen de aangevinkte regels op. Een herkend of zelf ingevuld totaal blijft staan als je regels uitvinkt.
 4. Tik op een product om aantal, prijs per verpakking, actieprijs of barcode aan te passen. Onzekere regels staan standaard uit. Kies bij **Op je lijst** het bijbehorende product. Shopy onthoudt afwijkende productnamen per familie en winkel. Een ticket van een eerdere dag laat de openstaande producten van vandaag ongemoeid.
 5. Tik op **Kasticket bewaren**. Het betaalde totaal telt één keer mee. Aangevinkte regels worden als prijzen bijgehouden, maximaal 100 per ticket. Vink **Alleen prijzen bewaren** aan als je het budget en de lijst ongemoeid wilt laten.
+
+Bij een gelijkaardige naam kan Shopy **Koppel aan …** voorstellen. Zo kan **MELK VOLLE 1L** passen bij **Volle melk** op je lijst. Je beslist zelf of het klopt. Pas als je de koppeling bevestigt en het ticket bewaart, kan Shopy de naam bij die winkel onthouden. Verschillende barcodes, tegenstrijdige verpakkingen of meerdere mogelijke producten geven geen suggestie.
+
+## Een bewaard kasticket verbeteren
+
+Open **Menu → Budget → Recente kastickets** en kies **Bekijk**. Elk gezinslid kan online het betaalde totaal aanpassen. Bij tickets die vanaf 1.26 met totaal zijn bewaard, kun je ook op een product tikken om het aantal, de stukprijs of de aanduiding **Actieprijs** te wijzigen. Bij oudere tickets is alleen het totaal betrouwbaar aan het ticket gekoppeld. De winkel, datum, productnamen en koppelingen blijven vast.
+
+Wijkt de som af van het betaalde totaal? Neem de som over of bevestig wat je werkelijk betaalde, bijvoorbeeld bij leeggoed. Tik op **Wijzigingen bewaren**. Shopy werkt de uitgaven en de prijzen van die aankoop samen bij. Een latere aankoop blijft voorrang krijgen. Een al opnieuw geopend product wordt niet opnieuw afgevinkt. Heeft iemand het ticket intussen aangepast, laad dan eerst de laatste versie.
+
+## Verpakkingen vergelijken
+
+Bij **Menu → Prijzen → Overzicht** toont Shopy waar mogelijk de prijs per kilogram, liter of stuk. Tik bij een prijs op **Vergelijk** om de laatste gewone prijzen voor dezelfde productnaam naast elkaar te zien, met de winkel, verpakking, datum en bron. Zo kost koffie van € 3,25 voor 250 g € 13 per kg en koffie van € 6 voor 500 g € 12 per kg. Controleer zelf of de producten vergelijkbaar zijn. Kortingen tellen niet mee in dit overzicht.
+
+Shopy leest een duidelijke inhoud aan het eind van de naam, zoals **250 g**, **1,5 l**, **6 × 33 cl** of **12 stuks**. Het aantal gekochte verpakkingen staat daar los van. De vergelijking verandert de geschatte prijs op je lijst niet.
 
 ## Gezinsbudget
 

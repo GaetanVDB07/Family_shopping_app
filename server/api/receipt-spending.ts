@@ -26,10 +26,14 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
   // Two shoppers confirming the same second purchase (or a lost response)
   // cannot both advance the count. Keep the original fingerprint for retries.
   const { rows: [prior] } = await tx.execute<{ count: number; exact: boolean }>(sql`
-    SELECT count(*)::int AS count, coalesce(bool_or(fingerprint = ${canonical}), false) AS exact
-    FROM shopping_private.receipts
-    WHERE family_id = ${familyId} AND day = ${input.day}
-      AND store = ${input.store} AND total_cents = ${input.totalCents}
+    SELECT count(*)::int AS count, coalesce(bool_or(fingerprint = ${canonical} OR previous), false) AS exact
+    FROM (
+      SELECT r.fingerprint, r.total_cents, EXISTS (
+        SELECT 1 FROM shopping_private.receipt_revisions v
+        WHERE v.family_id = r.family_id AND v.receipt_id = r.id AND v.fingerprint = ${canonical}
+      ) AS previous FROM shopping_private.receipts r
+      WHERE r.family_id = ${familyId} AND r.day = ${input.day} AND r.store = ${input.store}
+    ) candidates WHERE total_cents = ${input.totalCents} OR previous
   `);
   if (prior.count && prior.count !== input.confirmedReceiptCount) return prior;
   const fingerprint = prior.exact
@@ -59,6 +63,7 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
       AND (purchased_at AT TIME ZONE 'Europe/Brussels')::date = ${input.day}
   `);
   const linked = new Map<Candidate, number>();
+  const itemIds = new Map<Receipt["lines"][number], number>();
   const aliases = new Map<string, { name: string; barcode: string | null } | null>();
   for (const line of input.lines) {
     if (line.skipMatch) continue;
@@ -71,6 +76,7 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
     }
     if (!item) continue;
     if (!line.matchId && !item.completed && packageCount(item) !== (line.quantity ?? 1)) continue;
+    if (item.id) itemIds.set(line, item.id);
     linked.set(item, (linked.get(item) ?? 0) + line.cents * (line.quantity ?? 1));
     line.barcode ??= item.barcode;
     if (line.matchId) {
@@ -87,6 +93,13 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
       }
     }
   }
+  const details = input.lines.map((line, i) => sql`(${familyId}, ${receipt.id}, 0, ${i},
+    ${line.name}, ${line.barcode}, ${line.quantity ?? 1}, ${line.cents}, ${line.discounted}, ${itemIds.get(line) ?? null})`);
+  await tx.execute(sql`
+    INSERT INTO shopping_private.receipt_lines
+      (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id)
+    VALUES ${sql.join(details, sql`, `)}
+  `);
   const purchases = [...linked.keys()].flatMap(r => r.purchase ? [r.purchase] : []);
   if (purchases.length) await tx.execute(sql`
     UPDATE shopping_private.purchases SET receipt_id = ${receipt.id}

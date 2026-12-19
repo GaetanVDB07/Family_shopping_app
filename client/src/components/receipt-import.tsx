@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, CheckCircle2, ImagePlus, Plus } from "lucide-react";
 import { barcodePattern, brusselsDate, sameBarcode } from "@shared/product";
-import { knownProduct, packageCount, receiptItemSnapshot, sameReceiptItem, uniqueProduct } from "@shared/receipt-matching";
+import { knownProduct, packageCount, receiptItemSnapshot, sameReceiptItem, suggestedProduct, uniqueProduct } from "@shared/receipt-matching";
 import { familyStores } from "@shared/store-prices";
 import { directoryStore, searchStores, type DirectoryStore } from "@shared/store-directory";
 import { trackUsage } from "@/lib/usage";
@@ -90,6 +90,9 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     if (match && (match.completed || packageCount(match) === Number(line.quantity))) return match;
   });
   const rechecked = ticket.lines.findIndex(line => line.rechecked);
+  const suggestions = lines.map((line, i) => line.selected && store && !pricesOnly &&
+    links[i] === undefined && !matches[i] && !line.warning
+    ? suggestedProduct(line, candidates) : undefined);
   const reason = total && sum !== total
     ? "Verschil van " + formatEuro(Math.abs(sum - total))
     : ticket.truncated ? "Onvolledig ticket"
@@ -316,6 +319,12 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
             ? <span className="grid gap-1 text-right">Samen<strong className="leading-[44px]">{formatEuro(Number(line.quantity) * parsePriceCents(line.amount)!)}</strong></span> : null}
         </div>
         {line.selected && staleLink(index) && <p role="alert">Je lijst is gewijzigd. Kies opnieuw of laat de regel los van je lijst.</p>}
+        {suggestions[index] && <Button type="button" variant="outline"
+          className="h-auto min-h-11 whitespace-normal break-words text-left" onClick={() => {
+            const item = suggestions[index]!;
+            setLinks(old => ({ ...old, [index]: { id: item.id, ...receiptItemSnapshot(item) } }));
+            setChecked(false);
+          }}>Koppel aan {suggestions[index].name}</Button>}
         {line.selected && !pricesOnly && (candidates.length > 0 || staleLink(index)) && <label className="grid gap-1 text-xs">
           Op je lijst
           <select className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base"

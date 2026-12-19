@@ -10,8 +10,17 @@ export interface ShoppingPreferences {
   icon: FamilyIcon;
   budgetCents: number | null;
 }
+export interface ReceiptSummary {
+  id?: string;
+  revision?: number;
+  store: string;
+  day: string;
+  totalCents: number;
+}
+export type SavedLine = { name: string; quantity: number; cents: number; discounted: boolean };
+export type ReceiptDetail = Required<ReceiptSummary> & { lines: SavedLine[] };
 export interface ShoppingData extends ShoppingPreferences {
-  receipts?: { store: string; day: string; totalCents: number }[];
+  receipts?: ReceiptSummary[];
   aliases?: { store: string; label: string; product: string; barcode: string | null }[];
   priceHints?: StorePrice[];
   duplicateReceipt?: boolean;
@@ -29,6 +38,8 @@ export interface ShoppingData extends ShoppingPreferences {
     barcode?: string | null; quantity?: string | null; unit?: string | null }[];
 }
 export type ShoppingAction =
+  | { action: "correctReceipt"; id: string; revision: number; totalCents: number;
+      lines: Pick<SavedLine, "quantity" | "cents" | "discounted">[] }
   | { action: "favoriteStores"; stores: Retailer[]; sparStore?: string | null; branches?: string[]; expectedStoreKeys?: string[] }
   | ({ action: "recordStorePrice" } & Omit<StorePrice, "id">)
   | { action: "recordReceipt"; store: string; day: string; totalCents?: number; listId?: string | null;

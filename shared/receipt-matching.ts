@@ -1,4 +1,5 @@
 import { sameBarcode } from "./product.js";
+import { packSize } from "./pack-size.js";
 import type { ShoppingData } from "./shopping.js";
 
 type Product = { name: string; barcode?: string | null };
@@ -26,6 +27,23 @@ export function uniqueProduct<T extends Product>(line: Product, candidates: T[])
   const codes = line.barcode ? candidates.filter(c => sameBarcode(c.barcode, line.barcode!)) : [];
   const matches = codes.length ? codes : candidates.filter(c =>
     !(line.barcode && c.barcode) && productKey(c.name) === productKey(line.name));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+// Weaker matches are suggestions only. A shopper must explicitly confirm one
+// before it can check off a product or teach the store-specific alias.
+export function suggestedProduct<T extends Product>(line: Product, candidates: T[]) {
+  const words = (value: string) => productKey(value).normalize("NFD").replace(/\p{M}/gu, "")
+    .replace(/[.,'’()-]/g, " ").trim().split(/\s+/).sort().join(" ");
+  const pack = packSize(line.name);
+  const key = words(pack?.label ?? line.name);
+  if (key.length < 3 || !/\p{L}/u.test(key)) return;
+  const matches = candidates.filter(item => {
+    if (item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)) return false;
+    const other = packSize(item.name);
+    if (pack && other && (pack.unit !== other.unit || pack.amount !== other.amount || pack.count !== other.count)) return false;
+    return key === words(other?.label ?? item.name);
+  });
   return matches.length === 1 ? matches[0] : undefined;
 }
 

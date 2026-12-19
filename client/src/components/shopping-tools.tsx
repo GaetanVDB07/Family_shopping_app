@@ -1,6 +1,7 @@
 import { useContext, useRef, useState } from "react";
 import { CalendarDays, Plus, ReceiptText, X } from "lucide-react";
 import { ReceiptImport } from "./receipt-import";
+import { ReceiptEditor } from "./receipt-editor";
 import { PriceTools } from "./price-tools";
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import type { ShoppingData, ShoppingAction } from "@shared/shopping";
@@ -27,12 +28,18 @@ export interface ShoppingToolsProps {
   online: boolean;
 }
 
-function Budget({ items, shopping, online }: Pick<ShoppingToolsProps, "items" | "shopping" | "online">) {
+function Budget({ items, shopping, online, familyId, onAction }: ShoppingToolsProps) {
+  const [editing, setEditing] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [limit, setLimit] = useState(6);
   const { total, remaining, months, estimated, unknown } = budgetSummary(items, shopping.purchases, new Date(), shopping.receipts, useContext(PriceHints)?.estimate);
   const spent = months[2].cents;
   const balance = shopping.budgetCents == null ? null : shopping.budgetCents - spent;
   const max = Math.max(...months.map(m => m.cents), 1);
+  if (editing && familyId) return <ReceiptEditor key={editing} familyId={familyId} id={editing}
+    online={online} onAction={onAction} close={done => { setEditing(""); setSaved(!!done); }} />;
   return <div className="grid gap-5 text-sm tabular-nums">
+    {saved && <p role="status" className="font-medium family-ink">Kasticket bijgewerkt.</p>}
     <div className="space-y-2 rounded-xl bg-muted p-4">
       <h3 className="font-medium">Deze lijst</h3>
       <p className="text-2xl font-bold">{unknown === items.length && unknown > 0 ? "Nog geen prijzen" : formatEuro(total)}</p>
@@ -52,10 +59,14 @@ function Budget({ items, shopping, online }: Pick<ShoppingToolsProps, "items" | 
     </div>}
     {online && !!shopping.receipts?.length && <section>
       <h3 className="font-semibold">Recente kastickets</h3>
-      {shopping.receipts.slice(0, 6).map((r, i) => <p key={i} className="flex justify-between gap-2 py-1">
-        <span>{r.day.split("-").reverse().join("/")} · {storeName(r.store)}</span>
+      {shopping.receipts.slice(0, limit).map((r, i) => <button key={r.id ?? i}
+        className="flex min-h-12 w-full items-center gap-2 border-b py-2 text-left" disabled={!r.id || !familyId}
+        onClick={() => setEditing(r.id!)}>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{r.day.split("-").reverse().join("/")} · {storeName(r.store)}</span>
         <strong>{formatEuro(r.totalCents)}</strong>
-      </p>)}
+        {r.id && familyId && <span className="family-ink">Bekijk</span>}
+      </button>)}
+      {shopping.receipts.length > limit && <Button variant="ghost" onClick={() => setLimit(limit + 10)}>Meer kastickets</Button>}
     </section>}
     {online && <figure className="space-y-2">
       <figcaption className="font-semibold">Uitgaven per maand</figcaption>

@@ -4,6 +4,7 @@ import { authenticateUser } from '../server/api/auth.js';
 import { handleShopping } from '../server/api/shopping.js';
 import { recordUsage } from '../server/api/usage.js';
 import { handleReceiptScan } from '../server/api/receipt-scan.js';
+import { handleReceiptDetail } from '../server/api/receipt-corrections.js';
 import { handlePriceHistory } from '../server/api/price-history.js';
 import { handleProductLookup } from '../server/api/product-lookup.js';
 import { handleStores } from '../server/api/stores.js';
@@ -73,6 +74,7 @@ const routes: Route[] = [
   ['GET', /^\/(spar\/stores|spar\/promotions|aldi\/promotions)$/, handleStores],
   ['GET', /^\/shopping\/([^/]+)$/, handleShopping],
   ['POST', /^\/shopping\/([^/]+)\/receipt-scan$/, handleReceiptScan],
+  ['POST', /^\/shopping\/([^/]+)\/receipt-detail$/, handleReceiptDetail],
   ['POST', /^\/shopping\/([^/]+)\/prices$/, handlePriceHistory],
   ['POST', /^\/shopping\/([^/]+)$/, handleShopping],
   ['POST', /^\/families$/, handleCreateFamily],
