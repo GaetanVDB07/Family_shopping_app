@@ -11,6 +11,8 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { CameraReader } from "./barcode-scanner";
 import { productName } from "./product-prices";
+import { UnitComparison, useUnitComparisons } from "./unit-comparison";
+import { unitPrice } from "@shared/pack-size";
 import type { ShoppingToolsProps } from "./shopping-tools";
 
 const date = (day: string) => day.split("-").reverse().join("/");
@@ -42,11 +44,14 @@ function Offers({ onAdd, listId, folder }: ShoppingToolsProps & { folder: string
     {error && <p role="alert">Toevoegen mislukt. Probeer opnieuw.</p>}
     {results.slice(0, count).map((p, index) => {
       const name = productName({ ...p, image: null });
+      const unit = unitPrice(p.name + " " + p.size, p.cents);
       const done = added.includes(name);
       return <div key={index} className="grid min-w-0 gap-1 border-b pb-3">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium [overflow-wrap:anywhere]">{name}</span>
-          <strong className="shrink-0 text-base tabular-nums">{formatEuro(p.cents)}</strong>
+          <strong className="shrink-0 text-right text-base tabular-nums">{formatEuro(p.cents)}
+            {unit && <span className="block text-xs font-normal">{formatEuro(unit.perUnit)}/{unit.unit}</span>}
+          </strong>
         </div>
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">{[...p.conditions, "t/m " + date(p.until)].join(" · ")}</span>
@@ -136,6 +141,7 @@ function RecordPrice({ store, onAction, onSaved }: Pick<ShoppingToolsProps, "onA
 }
 
 function History({ shopping, onAction, store, familyId }: ShoppingToolsProps & { store: string }) {
+  const comparisons = useUnitComparisons(shopping.priceHints);
   const [search, setSearch] = useState("");
   const [remove, setRemove] = useState("");
   const [error, setError] = useState(false);
@@ -152,23 +158,26 @@ function History({ shopping, onAction, store, familyId }: ShoppingToolsProps & {
     {history.loading && <p role="status">Prijzen laden…</p>}
     {history.error && <Button variant="outline" onClick={history.load}>Overige prijzen opnieuw laden</Button>}
     {!prices.length && !history.loading && !history.error && <p>{search ? "Geen prijs gevonden." : "Nog geen prijzen. Voeg een kasticket toe of kies Invoeren voor één prijs."}</p>}
-    {prices.slice(0, count).map(p => <div key={p.id} className="flex items-center gap-2 border-b pb-2">
-      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <p className="font-medium">{p.name}</p>
-        <p className="text-xs text-muted-foreground">{date(p.day)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
-          {p.discounted && " · Korting"}{!recentPrice(p.day) && " · Ouder dan 30 dagen"}</p>
-        {p.barcode && <p className="text-xs text-muted-foreground">{p.barcode}</p>}
+    {prices.slice(0, count).map(p => <div key={p.id} className="grid min-w-0 border-b pb-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <p className="font-medium">{p.name}</p>
+          <p className="text-xs text-muted-foreground">{date(p.day)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
+            {p.discounted && " · Korting"}{!recentPrice(p.day) && " · Ouder dan 30 dagen"}</p>
+          {p.barcode && <p className="text-xs text-muted-foreground">{p.barcode}</p>}
+        </div>
+        <strong>{formatEuro(p.cents)}</strong>
+        {p.source === "shelf" && (remove === p.id ? <div className="grid">
+          <Button size="sm" variant="destructive" onClick={async () => {
+            setError(false);
+            try { await onAction({ action: "removeStorePrice", id: p.id }); setRemove(""); }
+            catch { setError(true); }
+          }}>Verwijder</Button>
+          <Button size="sm" variant="ghost" onClick={() => setRemove("")}>Annuleer</Button>
+        </div> : <Button size="icon" variant="ghost" aria-label={"Prijs verwijderen van " + p.name}
+          onClick={() => setRemove(p.id)}><Trash2 /></Button>)}
       </div>
-      <strong>{formatEuro(p.cents)}</strong>
-      {p.source === "shelf" && (remove === p.id ? <div className="grid">
-        <Button size="sm" variant="destructive" onClick={async () => {
-          setError(false);
-          try { await onAction({ action: "removeStorePrice", id: p.id }); setRemove(""); }
-          catch { setError(true); }
-        }}>Verwijder</Button>
-        <Button size="sm" variant="ghost" onClick={() => setRemove("")}>Annuleer</Button>
-      </div> : <Button size="icon" variant="ghost" aria-label={"Prijs verwijderen van " + p.name}
-        onClick={() => setRemove(p.id)}><Trash2 /></Button>)}
+      <UnitComparison price={p} groups={comparisons} />
     </div>)}
     {prices.length > count && <Button variant="outline" onClick={() => setCount(count + 10)}>Meer prijzen</Button>}
     {prices.length <= count && history.hasMore && !history.error &&

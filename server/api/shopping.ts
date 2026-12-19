@@ -8,6 +8,8 @@ import { listIdSchema, shoppingActionSchema } from '../../shared/api-validation.
 import { authenticateUser } from './auth.js';
 import { receiptAiEnabled } from './receipt-scan.js';
 import { recordSpending } from './receipt-spending.js';
+import { correctReceipt } from './receipt-corrections.js';
+import { priceHistory, priceObservations } from './price-history.js';
 import { getDatabase, type Database, type Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
 import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from './http.js';
@@ -69,7 +71,8 @@ async function readShopping(db: Database, familyId: string, userId: string) {
     SELECT coalesce(p.color, 'teal') AS color, coalesce(p.icon, 'home') AS icon, p.budget_cents AS "budgetCents",
       coalesce(p.favorite_stores, '{}'::text[]) AS "favoriteStores",
       p.spar_store AS "sparStore", p.store_keys AS "storeKeys",
-      coalesce((SELECT json_agg(json_build_object('day', day, 'store', store, 'totalCents', total_cents) ORDER BY day DESC)
+      coalesce((SELECT json_agg(json_build_object('id', id, 'revision', revision, 'day', day, 'store', store,
+        'totalCents', total_cents) ORDER BY day DESC, recorded_at DESC, id DESC)
         FROM shopping_private.receipts WHERE family_id = m.family_id
           AND day >= current_date - interval '13 months'), '[]') AS receipts,
       coalesce((SELECT json_agg(item_id) FROM shopping_private.purchases WHERE family_id = m.family_id
@@ -89,7 +92,7 @@ async function readShopping(db: Database, familyId: string, userId: string) {
               min(cents) OVER batch = max(cents) OVER batch AS consistent
             FROM (
               SELECT *, coalesce(lpad(barcode, 14, '0'), 'name:' || lower(name)) AS product_key
-              FROM shopping_private.store_prices WHERE family_id = m.family_id AND NOT discounted
+              FROM ${priceObservations} WHERE family_id = m.family_id AND NOT discounted
                 AND store = ANY(${activeStoreKeys})
                 AND (source = 'receipt' OR observed_on >= current_date - 31)
             ) prices
@@ -101,7 +104,7 @@ async function readShopping(db: Database, familyId: string, userId: string) {
         'barcode', barcode, 'cents', cents, 'day', observed_on, 'source', source, 'discounted', discounted)
         ORDER BY observed_on DESC, created_at DESC, id DESC)
         FROM unnest(${activeStoreKeys}) AS favorite(key)
-        CROSS JOIN LATERAL (SELECT * FROM shopping_private.store_prices
+        CROSS JOIN LATERAL (SELECT * FROM ${priceHistory}
           WHERE family_id = m.family_id AND store = favorite.key
           ORDER BY observed_on DESC, created_at DESC, id DESC LIMIT ${pricePageSize}) recent), '[]') AS "storePrices",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
@@ -176,6 +179,9 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         if (!saved.rowCount) throw new HttpError(409, 'Vernieuw de app om meerdere vestigingen te beheren.');
         break;
       }
+      case 'correctReceipt':
+        await correctReceipt(tx, familyId, input);
+        break;
       case 'recordReceipt':
       case 'recordStorePrice': {
         const current = await tx.execute(sql`
@@ -188,7 +194,7 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
         if (input.action === 'recordReceipt' && input.totalCents != null) {
           await assertShoppingList(tx, familyId, input.listId);
           conflict = await recordSpending(tx, familyId, input);
-          if (conflict) break;
+          break;
         }
         const lines = input.action === 'recordReceipt' ? input.lines : [input];
         const source = input.action === 'recordReceipt' ? 'receipt' : input.source;

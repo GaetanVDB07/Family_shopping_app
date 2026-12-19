@@ -77,6 +77,22 @@ const sample: Ticket = { chain: "ALDI", day: "2025-01-19", hasDiscount: false, t
 
 const sparTicket = (): Ticket => ({ ...sample, chain: "SPAR", branchId: "spar-lichtervelde", day: brusselsDate(), total: 109 });
 
+it("only links a suggested package after the shopper accepts it", async () => {
+  const item = { id: 21, name: "Volle melk", completed: false, quantity: "1" } as GroceryItem;
+  const { onAction } = openTicket(true, [item]);
+  await startScan({ ...sample, day: brusselsDate(), total: 109, lines: [{ name: "MELK VOLLE 1L", cents: 109 }] });
+  const suggest = await screen.findByRole("button", { name: "Koppel aan Volle melk" });
+  expect(onAction).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Koppel regel 1")).toHaveValue("");
+  fireEvent.click(suggest);
+  expect(screen.getByLabelText("Koppel regel 1")).toHaveValue("21");
+  expect(onAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Kasticket bewaren" }));
+  await waitFor(() => expect(onAction).toHaveBeenCalledWith(expect.objectContaining({
+    lines: [expect.objectContaining({ matchId: 21, expectedItem: expect.objectContaining({ name: "Volle melk" }) })],
+  })));
+});
+
 it("saves a verified favourite branch even with multiple locations of that chain", async () => {
   const { onAction } = openTicket(true, [], ["spar-aalter", "spar-lichtervelde"]);
   await startScan(sparTicket());
