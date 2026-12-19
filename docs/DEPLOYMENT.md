@@ -1,5 +1,19 @@
 # Deployment Guide
 
+## Upgrade to 1.26.0
+
+Back up the database, run the versioned migration runner with `--dry-run` and apply
+`20261219163000_receipt_corrections.sql` before deploying the 1.26 API. This adds
+the import time and revision number to receipts and creates two private tables.
+The updated backup drill includes both tables. Original photos are never stored.
+
+Existing receipts keep their totals and their original price observations. They
+have no verifiable line mapping, so only the total can be edited. New paid
+receipts keep versioned lines. Price history combines their current revision
+with older observations and price-only imports. A rollback to 1.25 keeps the
+data but hides those new line prices until the 1.26 API is restored. Keep the
+new tables and columns in place.
+
 ## Upgrade to 1.24.0
 
 Run the versioned migration runner before switching the API to this release.

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import pg from 'pg';
 import { expect, test } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
 
@@ -210,7 +211,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     const both = await Promise.all([write(paid), member('POST', shopping, { ...paid, lines: [...paid.lines].reverse() })]);
     expect(both.filter(data => data.duplicateReceipt)).toHaveLength(1);
     const after = await read();
-    expect(after.receipts).toEqual([{ day, store: 'ALDI', totalCents: 501 }]);
+    expect(after.receipts).toEqual([{ id: expect.any(String), revision: 0, day, store: 'ALDI', totalCents: 501 }]);
     expect(after.purchases).toEqual(priorPurchases.filter((p: { listId: string | null }) => p.listId !== null));
     expect(after.aliases).toContainEqual(expect.objectContaining({ store: 'ALDI', label: 'melk vol 1l', product: 'Melk' }));
     expect(after.priceHints).toContainEqual(expect.objectContaining({ name: 'MELK VOL 1L', cents: 159 }));
@@ -282,7 +283,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     ]));
     const next = await write({ ...receipt, day, totalCents: 702, lines: [weighted, weighted] });
     expect(next.priceHints).toContainEqual(expect.objectContaining({ name: weighted.name, cents: 351 }));
-    expect(next.receipts).toContainEqual({ day, store: 'ALDI', totalCents: 702 });
+    expect(next.receipts).toContainEqual(expect.objectContaining({ day, store: 'ALDI', totalCents: 702 }));
     expect((await history({ store: 'ALDI', search: weighted.name })).prices).toHaveLength(1);
 
     // Reusing a learned label for different products must invalidate the alias.
@@ -293,7 +294,55 @@ test('lists isolate bulk operations and preserve family purchase history', async
       { ...paid.lines[0], matchId: milkB.id, quantity: 1, cents: 176 },
     ] });
     expect(ambiguous.aliases).not.toContainEqual(expect.objectContaining({ label: 'melk vol 1l' }));
-    expect(ambiguous.receipts).toContainEqual({ day, store: 'ALDI', totalCents: 335 });
+    expect(ambiguous.receipts).toContainEqual(expect.objectContaining({ day, store: 'ALDI', totalCents: 335 }));
+
+    // A correction must keep the original receipt order and the list links.
+    const id = after.receipts[0].id;
+    await owner('POST', 'shopping/' + other.id + '/receipt-detail', { id }, 404);
+    await member('POST', 'shopping/' + other.id + '/receipt-detail', { id }, 404);
+    const detail = await member('POST', shopping + '/receipt-detail', { id });
+    const lines = detail.lines.map((l: { name: string }) => l.name === 'Brood'
+      ? { cents: 211, quantity: 2, discounted: false } : { cents: 140, quantity: 1, discounted: false });
+    const correction = { action: 'correctReceipt', id, revision: 0, totalCents: 562, lines };
+    await owner('POST', 'shopping/' + other.id, correction, 404);
+    await member('POST', 'shopping/' + other.id, correction, 403);
+    await owner('POST', shopping, { ...correction, lines: [] }, 400);
+    const saved = await member('POST', shopping, correction);
+    expect(saved.receipts).toHaveLength(ambiguous.receipts.length);
+    expect(saved.receipts).toContainEqual({ id, day, store: 'ALDI', totalCents: 562, revision: 1 });
+    await owner('POST', shopping, correction, 409);
+    expect((await owner('GET', 'grocery-items/' + familyId))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: bread.id, completed: true, priceCents: 422 }),
+      expect.objectContaining({ id: main.id, completed: true, priceCents: null }),
+    ]));
+    expect((await history({ store: 'ALDI', search: 'Brood' })).prices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ cents: 211, discounted: false }), expect.objectContaining({ cents: 205, discounted: true }),
+    ]));
+    expect((await write(paid)).duplicateReceipt).toBe(true);
+    expect((await write({ ...receipt, day, totalCents: 562, lines: detail.lines.map((l: {name: string}, i: number) =>
+      ({ ...lines[i], name: l.name, barcode: null })) })).duplicateReceipt).toBe(true);
+    expect((await read()).receipts).toEqual(saved.receipts);
+
+    // Simulate a 1.25 ticket. Only its total is recoverable. Two competing
+    // updates must never create two expenses or invent missing products.
+    const dbUrl = process.env.DATABASE_URL;
+    if (!dbUrl || !['127.0.0.1', 'localhost'].includes(new URL(dbUrl).hostname)) throw Error('Local database required');
+    const db = new pg.Client({ connectionString: dbUrl });
+    await db.connect();
+    const legacy = randomUUID();
+    try {
+      await db.query("INSERT INTO shopping_private.receipts (family_id, id, day, store, total_cents, fingerprint) VALUES ($1, $2, $3, 'ALDI', 400, $4)",
+        [familyId, legacy, day, randomUUID()]);
+    } finally { await db.end(); }
+    const oldDetail = await owner('POST', shopping + '/receipt-detail', { id: legacy });
+    expect(oldDetail.lines).toEqual([]);
+    await owner('POST', shopping, { ...correction, id: legacy }, 400);
+    await write({ ...correction, id: legacy, totalCents: 405, lines: [] });
+    await member('POST', shopping, { ...correction, id: legacy, totalCents: 406, lines: [] }, 409);
+    const revised = await read();
+    expect(revised.receipts).toHaveLength(saved.receipts.length + 1);
+    expect(revised.receipts).toContainEqual({ id: legacy, day, store: 'ALDI', totalCents: 405, revision: 1 });
+    expect(revised.storePrices).toEqual(saved.storePrices);
   } finally {
     if (users[0]) await admin.from('families').delete().eq('created_by', users[0]);
     await Promise.all(users.map(id => admin.auth.admin.deleteUser(id)));

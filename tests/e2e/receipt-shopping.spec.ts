@@ -29,6 +29,10 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await post({ action: 'favoriteStores', stores: ['SPAR', 'ALDI'], sparStore: 'spar-lichtervelde' });
     await post({ action: 'recordStorePrice', name: 'Melk', store: 'ALDI', cents: 165, day,
       source: 'shelf', barcode: null, discounted: false });
+    await post({ action: 'recordStorePrice', name: 'Koffie 250 g', store: 'ALDI', cents: 325, day,
+      source: 'receipt', barcode: null, discounted: false });
+    await post({ action: 'recordStorePrice', name: 'Koffie 500 g', store: 'spar-lichtervelde', cents: 600, day,
+      source: 'receipt', barcode: null, discounted: false });
     await page.route('**' + endpoint, async route => {
       const response = await route.fetch();
       await route.fulfill({ response, json: { ...await response.json(), aiReceipts: true } });
@@ -123,7 +127,29 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await button('Kasticket bewaren').tap();
     await button('Klaar').tap();
     expect((await (await request.get(endpoint, { headers })).json()).receipts)
-      .toContainEqual({ store: 'Delhaize:be-10044899', day, totalCents: 220 });
+      .toContainEqual(expect.objectContaining({ store: 'Delhaize:be-10044899', day, totalCents: 220 }));
+    await button('Menu openen').tap();
+    await page.getByRole('menuitem', { name: 'Budget' }).tap();
+    await page.getByRole('button', { name: /Proxy Delhaize Lichtervelde.*Bekijk/ }).tap();
+    await page.locator('summary').filter({ hasText: 'Brood' }).tap();
+    await page.getByLabel('Per stuk (€)', { exact: true }).fill('2,40');
+    await page.getByRole('button', { name: /Gebruik .*2,40 als totaal/ }).tap();
+    await button('Wijzigingen bewaren').tap();
+    await expect(page.getByText('Kasticket bijgewerkt.')).toBeVisible();
+    await expect(page.getByText('Deze maand met het gezin').locator('..')).toContainText('5,30');
+    const corrected = await (await request.get(endpoint, { headers })).json();
+    expect(corrected.receipts).toHaveLength(3);
+    expect(corrected.storePrices).toContainEqual(expect.objectContaining({ name: 'Brood', cents: 240 }));
+    expect(corrected.storePrices).not.toContainEqual(expect.objectContaining({ name: 'Brood', cents: 220 }));
+    await button('Sluiten').tap();
+    await button('Menu openen').tap();
+    await page.getByRole('menuitem', { name: 'Prijzen', exact: true }).tap();
+    await page.getByRole('combobox', { name: 'Winkel', exact: true }).selectOption('ALDI');
+    await page.getByText('Vergelijk 2 prijzen', { exact: false }).tap();
+    await expect(page.getByText(/SPAR Lichtervelde .*12,00\/kg/)).toBeVisible();
+    await expect(page.getByText(/ALDI .*13,00\/kg/)).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
   } finally {
     // Let in-flight shopping refreshes finish reading their intercepted responses
     // before tearing down the family and browser context.

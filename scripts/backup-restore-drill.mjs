@@ -168,6 +168,10 @@ async function restoreAndVerify(dumpPath) {
         throw new Error('Restore drill lost the link between purchases and receipts.');
       }
     }
+    if (migrations.includes('20261219163000_receipt_corrections.sql')) {
+      report.receipt_lines = Number(scalar('SELECT count(*) FROM shopping_private.receipt_lines'));
+      report.receipt_revisions = Number(scalar('SELECT count(*) FROM shopping_private.receipt_revisions'));
+    }
     return report;
   } finally {
     if (containerStarted) {
@@ -205,6 +209,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
     '--table=shopping_private.spar_prices', '--table=shopping_private.store_prices',
     '--table=shopping_private.recurring_items', '--table=shopping_private.purchases',
     '--table=shopping_private.receipts', '--table=shopping_private.receipt_aliases',
+    '--table=shopping_private.receipt_lines', '--table=shopping_private.receipt_revisions',
     '--table=shopping_private.receipt_ai_budget',
     '--table=shopping_private.usage_totals',
     '--file=/backup/application.dump',

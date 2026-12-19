@@ -8,6 +8,24 @@ import { authenticateUser } from "./auth.js";
 import { getDatabase } from "./database.js";
 import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from "./http.js";
 
+// Older receipts and price-only imports remain in store_prices. New paid
+// receipts contribute only their current revision, with the original timestamp.
+export const priceObservations = sql`(
+  SELECT id, family_id, store, name, barcode, cents, observed_on, source, discounted, created_at
+  FROM shopping_private.store_prices
+  UNION ALL
+  SELECT l.id, r.family_id, r.store, l.name, l.barcode, l.cents, r.day, 'receipt', l.discounted, r.recorded_at
+  FROM shopping_private.receipts r JOIN shopping_private.receipt_lines l
+    ON l.family_id = r.family_id AND l.receipt_id = r.id AND l.revision = r.revision
+) observations`;
+
+// Collapse identical observations for display, keeping every underlying ticket.
+export const priceHistory = sql`(
+  SELECT DISTINCT ON (family_id, store, observed_on, barcode, name, cents, source, discounted) *
+  FROM ${priceObservations}
+  ORDER BY family_id, store, observed_on, barcode, name, cents, source, discounted, created_at DESC, id DESC
+) history`;
+
 const query = z.union([
   z.strictObject({ barcode: z.string().regex(barcodePattern) }),
   z.strictObject({
@@ -31,12 +49,12 @@ export async function handlePriceHistory(req: ApiRequest, res: ApiResponse, id: 
     SELECT * FROM (
       SELECT *, row_number() OVER (PARTITION BY store, discounted
         ORDER BY (source = 'receipt') DESC, observed_on DESC, created_at DESC, id DESC) AS position
-      FROM shopping_private.store_prices
+      FROM ${priceHistory}
       WHERE family_id = m.family_id AND store = ANY(${activeStoreKeys})
         AND barcode IS NOT NULL AND lpad(barcode, 14, '0') = ${input.barcode.padStart(14, "0")}
     ) ranked WHERE position <= 6
   ` : sql`
-    SELECT * FROM shopping_private.store_prices
+    SELECT * FROM ${priceHistory}
     WHERE family_id = m.family_id AND store = ${input.store}
       AND store = ANY(${activeStoreKeys})
       ${cursor}
