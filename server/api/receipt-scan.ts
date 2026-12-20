@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { brusselsDate } from "../../shared/product.js";
 import { maxReceiptBase64, type Ticket } from "../../shared/receipt.js";
-import { receiptBranchId } from "../../shared/receipt-branch.js";
+import { matchReceiptBranch } from "../../shared/receipt-branch.js";
 import { retailers } from "../../shared/retailers.js";
 import { directoryStores } from "../../shared/store-directory.js";
 import { authenticateUser } from "./auth.js";
@@ -95,8 +95,7 @@ const multipack = /\b(\d{1,3})\s*[x×*]\s*\d/i;
 function review(data: z.infer<typeof extraction>): Ticket {
   const unsure = new Set(data.uncertainFields);
   const chain = unsure.has("chain") ? undefined : data.chain ?? undefined;
-  const branchId = chain && data.branch && !unsure.has("branch")
-    ? receiptBranchId(chain, data.branch, directoryStores) : undefined;
+  const branch = chain && data.branch ? matchReceiptBranch(chain, data.branch, directoryStores) : {};
   const day = z.iso.date().safeParse(unsure.has("day") ? null : data.day);
   const total = !unsure.has("total") && data.total && data.total > 0 && data.total <= 99_999_999 ? data.total : undefined;
   const lines = data.items.map(item => {
@@ -121,8 +120,10 @@ function review(data: z.infer<typeof extraction>): Ticket {
   });
   return {
     day: day.success && day.data >= "1900-01-01" && day.data <= brusselsDate() ? day.data : "",
-    chain, total, lines, branchId,
-    branchUnclear: !branchId && (data.branch || unsure.has("branch")) ? true : undefined,
+    chain, total, lines,
+    ...(unsure.has("branch") || (!chain && data.branch)
+      ? { branchUnclear: true, branchHint: branch.branchId ?? branch.branchHint, formatHint: branch.formatHint }
+      : branch),
     truncated: data.truncated || lines.length >= 100,
     hasDiscount: data.hasDiscount || lines.some(line => line.discounted),
   };
@@ -142,7 +143,7 @@ function reserve(family: string) {
 async function requestRead(db: Database, family: string, jpeg: string, pass: "scan" | "verify", signal: AbortSignal): Promise<unknown> {
   const verify = pass === "verify";
   reserve(family);
-  const settle = await reserveScan(db);
+  const reservation = await reserveScan(db);
   try {
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST", redirect: "error", signal,
@@ -156,16 +157,38 @@ async function requestRead(db: Database, family: string, jpeg: string, pass: "sc
           strict: true, schema: verify ? verificationSchema : schema } },
       }),
     });
-    if (!response.ok) throw new Error();
+    if (!response.ok) {
+      // Only refund known pre-generation refusals. Never log the body, which
+      // can include request data, or forward any provider text to the browser.
+      const { status } = response;
+      const body = await response.json().catch(() => null);
+      const error = body?.error;
+      const credit = (status === 429 || status === 402) &&
+        [error?.code, error?.type].some(value =>
+          value === "credit_balance_exhausted" || value === "insufficient_quota" || value === "billing_hard_limit_reached");
+      const rejected = !body?.usage && !body?.output && (credit ||
+        (status === 429 && (error?.code === "rate_limit_exceeded" || error?.type === "rate_limit_error")) ||
+        ([400, 401, 403, 404, 413, 422].includes(status) &&
+          ["authentication_error", "permission_error", "invalid_request_error", "not_found_error"].includes(error?.type)));
+      console.warn("Receipt scan rejected", { pass, status, credit, rejected });
+      if (rejected) await reservation.releaseRejected().catch(() => console.error("Receipt AI reservation retained"));
+      // 402 is already used by Shopy's own monthly cap.
+      if (credit) throw new HttpError(424, "Het OpenAI-tegoed voor kastickets is op.");
+      if (status === 429) throw new HttpError(429, "Te veel scans. Probeer het later opnieuw.");
+      throw new Error();
+    }
     const result = await response.json();
-    await settle(result.usage).catch(() => console.error("Receipt AI reservation retained"));
+    await reservation.recordUsage(result.usage)
+      .catch(() => console.error("Receipt AI reservation retained"));
     if (result.status !== "completed") throw new Error();
     const messages = result.output.filter((item: { type: string }) => item.type === "message");
     if (messages.length !== 1) throw new Error();
     const { content } = messages[0];
     if (content.length !== 1 || content[0].type !== "output_text") throw new Error();
     return JSON.parse(content[0].text);
-  } catch {
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    if (signal.aborted) throw new HttpError(504, "Het scannen duurde te lang.");
     throw new HttpError(502, "Scannen met Terra is niet gelukt. Probeer het later opnieuw of vul je kasticket zelf in.");
   }
 }

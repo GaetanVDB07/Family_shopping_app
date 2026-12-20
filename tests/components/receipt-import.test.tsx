@@ -114,6 +114,46 @@ it.each<Partial<Ticket>>([
   expect(onAction).not.toHaveBeenCalled();
 });
 
+const gits = "Delhaize:be-10043547";
+const proxyTicket: Ticket = { ...sample, chain: "Delhaize", day: brusselsDate(), total: 109 };
+
+it.each([{}, { branchUnclear: true }, { branchUnclear: true, formatHint: "Proxy Delhaize" }])(
+  "offers the only matching favourite without silently saving it %o", async evidence => {
+    const { onAction } = openTicket(true, [], [gits, "spar-lichtervelde"], { favorites: ["Delhaize", "SPAR"] });
+    await startScan({ ...proxyTicket, ...evidence });
+    const confirm = await screen.findByRole("button", { name: "Ja, Proxy Delhaize Gits" });
+    const store = screen.getByRole("combobox", { name: "Winkel" });
+    expect(store).toHaveValue("");
+    const save = screen.getByRole("button", { name: "Kasticket bewaren" });
+    expect(save).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(store).toHaveValue(gits);
+    expect(onAction).not.toHaveBeenCalled();
+    fireEvent.click(save);
+    await screen.findByText("Opgeslagen");
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ store: gits }));
+    expect(apiRequest).toHaveBeenCalledOnce();
+  });
+
+it("narrows multiple favourites by a partial address and withdraws a stale suggestion", async () => {
+  const { refreshStores, onAction } = openTicket(true, [], [gits, "Delhaize:be-10044899"], { favorites: ["Delhaize"] });
+  await startScan({ ...proxyTicket, branchHint: gits, branchUnclear: true });
+  await screen.findByRole("button", { name: "Ja, Proxy Delhaize Gits" });
+  refreshStores(["Delhaize:be-10044899"], ["Delhaize"]);
+  expect(screen.queryByRole("button", { name: /^Ja,/ })).toBeNull();
+  expect(onAction).not.toHaveBeenCalled();
+});
+
+it.each([{ branchHint: null }, { branchHint: "Delhaize:be-10044899" },
+  { formatHint: "AD Delhaize" }, { branchId: "Delhaize:be-10044899" }])(
+  "never suggests a favourite against conflicting evidence %o", async evidence => {
+    const { onAction } = openTicket(true, [], [gits], { favorites: ["Delhaize"] });
+    await startScan({ ...proxyTicket, ...evidence, branchUnclear: true });
+    expect(await screen.findByRole("combobox", { name: "Winkel" })).toHaveValue("");
+    expect(screen.queryByRole("button", { name: /^Ja,/ })).toBeNull();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
 it("requires a fresh choice if the selected store contradicts the address", async () => {
   const { onAction } = openTicket(true, [], ["spar-lichtervelde", "spar-aalter"], { preferred: "spar-aalter" });
   await startScan(sparTicket());
@@ -221,10 +261,12 @@ it("keeps a pending save bound to its photo and ignores duplicate submissions", 
 
 it.each([
   [{ status: 402 }, /maandbudget/],
+  [{ status: 424 }, /OpenAI-tegoed voor kastickets is op/],
+  [{ status: 504 }, /duurde te lang/],
   [{ status: 429 }, /Te veel scans/],
   [{ status: 403 }, /niet beschikbaar/],
   [{ status: 503 }, /Scannen met Terra is niet gelukt/],
-  [new DOMException("timeout", "TimeoutError"), /Scannen met Terra is niet gelukt/],
+  [new DOMException("timeout", "TimeoutError"), /duurde te lang/],
   [new TypeError("fetch failed"), /Scannen met Terra is niet gelukt/],
 ] as const)("warns without retrying or saving after a failed scan (%o)", async (failure, message) => {
   const { onAction } = openTicket();
@@ -232,6 +274,19 @@ it.each([
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(screen.getByRole("button", { name: "Zelf invullen" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: /Op dit toestel/ })).toBeNull();
+  expect(apiRequest).toHaveBeenCalledOnce();
+  expect(onAction).not.toHaveBeenCalled();
+});
+
+it("offers manual entry first when credit runs out without making a second request", async () => {
+  const { onAction } = openTicket();
+  await startScan(sample, { status: 424 });
+  await screen.findByRole("alert");
+  const manual = screen.getByRole("button", { name: "Zelf invullen" });
+  const retry = screen.getByRole("button", { name: "Opnieuw scannen met Terra" });
+  expect(manual.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(manual);
+  expect(await screen.findByLabelText("Product 1")).toHaveValue("");
   expect(apiRequest).toHaveBeenCalledOnce();
   expect(onAction).not.toHaveBeenCalled();
 });
