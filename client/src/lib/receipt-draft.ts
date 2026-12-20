@@ -7,7 +7,7 @@ const text = z.string().max(200);
 const amount = z.number().int().min(0).max(99_999_999);
 const line = z.object({
   name: text, amount: text, barcode: text, quantity: text, selected: z.boolean(),
-  discounted: z.boolean(), warning: text.optional(),
+  discounted: z.boolean(), warning: text.optional(), variableWeight: z.boolean().optional(),
 });
 const draft = z.object({
   ticket: z.object({
@@ -19,7 +19,7 @@ const draft = z.object({
     })).max(50).optional(),
     lines: z.array(z.object({
       name: text, cents: amount, quantity: z.number().int().optional(), rechecked: z.boolean().optional(),
-      warning: text.optional(), discounted: z.boolean().optional(),
+      warning: text.optional(), discounted: z.boolean().optional(), variableWeight: z.boolean().optional(),
     })).min(1).max(100),
   }),
   storeId: text, day: text, totalText: text.optional(), pricesOnly: z.boolean(),

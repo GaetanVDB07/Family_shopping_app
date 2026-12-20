@@ -17,7 +17,7 @@ export interface ReceiptSummary {
   day: string;
   totalCents: number;
 }
-export type SavedLine = { name: string; quantity: number; cents: number; discounted: boolean };
+export type SavedLine = { name: string; quantity: number; cents: number; discounted: boolean; variableWeight?: boolean };
 export type ReceiptDetail = Required<ReceiptSummary> & { lines: SavedLine[] };
 export interface ShoppingData extends ShoppingPreferences {
   receipts?: ReceiptSummary[];
@@ -45,7 +45,7 @@ export type ShoppingAction =
   | { action: "recordReceipt"; store: string; day: string; totalCents?: number; listId?: string | null;
       confirmedReceiptCount?: number;
       lines: (Pick<StorePrice, "name" | "barcode" | "cents" | "discounted"> & {
-        quantity?: number; matchId?: number | null;
+        quantity?: number; variableWeight?: boolean; matchId?: number | null;
         expectedItem?: { name: string; quantity: string | null; unit: string | null; barcode: string | null };
         skipMatch?: boolean;
       })[] }

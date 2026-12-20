@@ -445,6 +445,45 @@ it("keeps the original line numbers, signed adjustments and hidden prices when c
   ] });
 });
 
+it("includes weighed portions in spending without eight manual selections or an automatic save", async () => {
+  const { onAction } = openTicket();
+  const portions = Array.from({ length: 8 }, (_, i) => ({ name: "Biefstuk", cents: 200 + i, variableWeight: true }));
+  await startScan({ ...sample, day: brusselsDate(), total: 1628, lines: portions });
+  await screen.findByText("8 gewogen producten");
+  expect(onAction).not.toHaveBeenCalled();
+  expect(screen.queryByText(/te controleren/)).toBeNull();
+  fireEvent.click(screen.getByText("Kasticket bewaren"));
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0]).toMatchObject({ totalCents: 1628, lines: portions });
+});
+it("shows the weighed lines when amounts disagree and lets the shopper correct the row total", async () => {
+  const { onAction } = openTicket();
+  await startScan({ ...sample, total: 1490, hasDiscount: true, lines: [
+    { name: "RUMSTEAK", variableWeight: true, cents: 710 }, { name: "RUMSTEAK", variableWeight: true, cents: 500 },
+    { name: "Kaas", cents: 200, discounted: true }, { name: "Melk", cents: 90 },
+  ] });
+  const save = await screen.findByRole("button", { name: "Kasticket bewaren" });
+  expect(save).toBeDisabled();
+  expect(screen.getByText(/Verschil van.*0,10/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /RUMSTEAK.*7,10/ }));
+  expect(screen.queryByLabelText("Aantal 1")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Prijs 1 in euro"), { target: { value: "7,00" } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0].lines[0]).toMatchObject({ quantity: 1, cents: 700, variableWeight: true });
+});
+it("omits weighed totals from a prices-only import", async () => {
+  const { onAction } = openTicket();
+  await startScan({ ...sample, total: 415, lines: [
+    { name: "Biefstuk", cents: 315, variableWeight: true }, { name: "Melk", cents: 100 },
+  ] });
+  fireEvent.click(await screen.findByLabelText("Alleen prijzen bewaren"));
+  expect(screen.getByLabelText("Regel 1 bewaren")).toBeDisabled();
+  fireEvent.click(screen.getByText("1 prijs bewaren"));
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0].lines).toEqual([expect.objectContaining({ name: "Melk", cents: 100 })]);
+});
 it("never resubmits a recovered scan automatically or sends the photo again", async () => {
   const onAction = vi.fn();
   const onClose = vi.fn();

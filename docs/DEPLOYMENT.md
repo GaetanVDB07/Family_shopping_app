@@ -1,5 +1,14 @@
 # Deployment Guide
 
+## Upgrade to 1.27.0
+
+Back up the database, run the migration runner with `--dry-run`, then apply
+`20261220180000_variable_weight_receipts.sql` before deploying the 1.27 API.
+This adds a flag to private receipt lines. Existing rows default to false.
+Older clients can still submit receipts. The flag is preserved on correction.
+Check a receipt containing weighed products in Budget. Those amounts should
+remain visible there and stay out of store prices and barcode estimates.
+
 ## Upgrade to 1.26.0
 
 Back up the database, run the versioned migration runner with `--dry-run` and apply

@@ -5,6 +5,7 @@ export type TicketLine = {
   cents: number;
   warning?: string;
   quantity?: number;
+  variableWeight?: boolean;
   discounted?: boolean;
   rechecked?: boolean;
 };

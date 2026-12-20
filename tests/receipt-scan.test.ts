@@ -36,7 +36,7 @@ async function read(data: object) {
 // Mirrors the facts in the draft that the app needs before it saves without review.
 function savesItself(ticket: Ticket) {
   return !!ticket.chain && ticket.day === "2026-12-15" && !ticket.hasDiscount && !ticket.adjustments?.length && !ticket.truncated && ticket.lines.length > 0 &&
-    ticket.lines.every(line => line.name && line.cents && !line.warning && !line.discounted && !line.rechecked) &&
+    ticket.lines.every(line => line.name && line.cents && !line.warning && !line.discounted && !line.rechecked && !line.variableWeight) &&
     ticket.total === ticket.lines.reduce((sum, line) => sum + line.cents * (line.quantity ?? 1), 0);
 }
 // Moves past the per-minute scan limit between tests without waiting.
@@ -120,6 +120,39 @@ it("keeps basket discounts and deposits out of product prices and never guesses 
   expect(uncertain.adjustments?.[0].cents).toBeNull();
   expect(api).toHaveBeenCalledTimes(2);
   await expect(read({ adjustments: [{ kind: "return", cents: -100 }] })).rejects.toMatchObject({ status: 502 });
+});
+it("keeps all eight butcher and deli portions selected without treating them as unit prices", async () => {
+  const items = ["RUMSTEAK (RUND)", "Fijnkost salami V 2,9kg", "Kipfilet 1,4kg V 1,4kg",
+    "Abdijkaas 29% V.G. V 2,1kg"].flatMap((name, i) => [
+      { ...item, name, netCents: 320 + i }, { ...item, name, netCents: 410 + i },
+    ]);
+  const ticket = await read({ items, total: items.reduce((sum, i) => sum + i.netCents, 0) });
+  expect(ticket.lines.map(line => line.cents)).toEqual(items.map(i => i.netCents));
+  expect(ticket.lines.every(line => line.variableWeight && line.quantity === 1 && !line.warning)).toBe(true);
+  expect(savesItself(ticket)).toBe(false);
+  expect(api).toHaveBeenCalledOnce();
+});
+it("accepts a measured loose purchase with a row amount and still flags an unclear reading", async () => {
+  const weighed = { ...item, name: "Appels 0,532 kg", quantity: null };
+  const ticket = await read({ items: [weighed, { ...weighed, uncertain: true }], total: 630 });
+  expect(ticket.lines[0]).toMatchObject({ variableWeight: true, cents: 315, quantity: 1 });
+  expect(ticket.lines[0].warning).toBeUndefined();
+  expect(ticket.lines[1].warning).toBe("Moeilijk leesbaar");
+  expect(savesItself(ticket)).toBe(false);
+});
+it.each(["Steak 200g", "Biefstuk 2x100 g", "Steak sauce", "Salami 250 g", "Abdijkaas 2,1kg",
+  "Kipfilet 0,2kg V 1,4kg", "Chocolade V 1,4kg"])(
+  "does not infer variable weight from an ordinary pack or a marker alone: %s", async name => {
+    const ticket = await read({ items: [{ ...item, name }, { ...item, name, netCents: 325 }], total: 640 });
+    expect(ticket.lines.every(line => !line.variableWeight && !!line.warning)).toBe(true);
+  });
+it("does not suppress conflicts or unclear readings for cuts with a unit price or missing evidence", async () => {
+  const cut = { ...item, name: "Biefstuk" };
+  for (const patch of [{ unitCents: 325 }, { uncertain: true }, { quantity: 2 }]) {
+    const ticket = await read({ items: [cut, { ...cut, netCents: 325, ...patch }], total: 640, truncated: true });
+    expect(ticket.lines.some(line => line.variableWeight)).toBe(false);
+    expect(ticket.lines[1].warning).toBeTruthy();
+  }
 });
 it("preserves repeated products but flags conflicting ordinary prices for the same pack", async () => {
   const first = { ...item, name: "Gouda 500g" };
@@ -333,12 +366,15 @@ it.each<[string, Partial<Row>]>([
   ["a row that cannot be divided", { quantity: 3, unitCents: 33, netCents: 100 }],
   ["a discounted row above its normal price", { quantity: 2, unitCents: 200, netCents: 630, discounted: true }],
   ["loose goods without a count", { quantity: null }],
-  ["loose goods returned as a package", { name: "Tomaten 0,532 kg" }],
-  ["a price per kilo", { name: "Appels 1,99/kg" }],
   ["an impossible count", { quantity: 0 }],
 ])("asks to check the package price for %s", async (_, row) => {
   const ticket = await read({ total: row.netCents ?? 315, items: [{ ...item, ...row }] });
   expect(ticket.lines[0].warning).toBe("Controleer de prijs per stuk");
+  expect(savesItself(ticket)).toBe(false);
+});
+it.each(["Tomaten 0,532 kg", "Appels 1,99/kg"])("keeps a weight returned as a package under review: %s", async name => {
+  const ticket = await read({ items: [{ ...item, name }] });
+  expect(ticket.lines[0]).toMatchObject({ warning: "Controleer het regelbedrag", variableWeight: true });
   expect(savesItself(ticket)).toBe(false);
 });
 it("accepts a linked discount on a confirmed package price, but keeps it for review", async () => {

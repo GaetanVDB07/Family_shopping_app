@@ -77,6 +77,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
   const [lines, setLines] = useState<Draft[]>(() => resume?.lines ?? ticket.lines.map(line => ({
     name: line.name, amount: priceInputValue(line.cents || null), barcode: "", quantity: String(line.quantity ?? 1),
     discounted: line.discounted ?? line.warning === "Mogelijke korting",
+    variableWeight: line.variableWeight,
     selected: !line.warning, warning: line.warning,
   })));
   const [backupFailed, setBackupFailed] = useState(false);
@@ -85,10 +86,12 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     setBackupFailed(!writeReceiptDraft(draftKey, { ticket, day, storeId, totalText, pricesOnly, links, lines }));
   }, [draftKey, manual, ticket, day, storeId, totalText, pricesOnly, links, lines]);
   const today = brusselsDate();
-  const selected = lines.filter(l => l.selected);
+  const included = (line: Draft) => line.selected && !(pricesOnly && line.variableWeight);
+  const selected = lines.filter(included);
+  const weighedCount = lines.filter(line => line.variableWeight && line.selected).length;
   // Only a printed or explicitly entered total can cover unreviewed lines.
   const estimated = ticket.total == null && totalText === undefined;
-  const sum = (estimated ? selected : lines).reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0) *
+  const sum = (estimated ? lines.filter(line => line.selected) : lines).reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0) *
     (validQuantity(l.quantity) ? Number(l.quantity) : 0), adjustmentTotal(ticket.adjustments));
   const total = totalText === undefined ? ticket.total ?? sum : parsePriceCents(totalText, 99_999_999);
   const separate = !pricesOnly && confirmed?.store === storeId && confirmed.day === day && confirmed.total === total;
@@ -101,11 +104,11 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     if (link !== undefined) return link ? candidates.find(c => c.id === link.id && sameReceiptItem(c, link)) : undefined;
     const product = knownProduct(line, storeId);
     const match = uniqueProduct(product, candidates);
-    if (match && (match.completed || packageCount(match) === Number(line.quantity))) return match;
+    if (match && (match.completed || (!line.variableWeight && packageCount(match) === Number(line.quantity)))) return match;
   });
   const rechecked = ticket.lines.findIndex(line => line.rechecked);
   const suggestions = lines.map((line, i) => line.selected && store && !pricesOnly &&
-    links[i] === undefined && !matches[i] && !line.warning
+    links[i] === undefined && !matches[i] && !line.warning && !line.variableWeight
     ? suggestedProduct(line, candidates) : undefined);
   const reason = total && sum !== total
     ? "Verschil van " + formatEuro(Math.abs(sum - total))
@@ -114,13 +117,13 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     : !manual && ticket.total == null ? "Geen ticketbedrag herkend"
     : ticket.adjustments?.length ? "Controleer de aparte bedragen" : "";
   const staleLink = (index: number) => !pricesOnly && !!links[index] && !matches[index];
-  const invalidIndex = lines.findIndex((line, index) => line.selected && (
+  const invalidIndex = lines.findIndex((line, index) => included(line) && (
     staleLink(index) || !line.name.trim() || !validQuantity(line.quantity) || !parsePriceCents(line.amount) ||
     (line.barcode && !barcodePattern.test(line.barcode))));
   const valid = (pricesOnly || (!!total && total > 0 && total <= 99_999_999)) && (!reason || checked) && selected.length > 0 && invalidIndex < 0;
   const compact = ticket.lines.length > 3;
   // Keep the original line numbers and don't hide the active field after an edit.
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(!!ticket.total && ticket.total !== sum);
   const [initialReview] = useState(() => lines.map((line, i) =>
     !!(line.warning || line.discounted || ticket.lines[i]?.rechecked || suggestions[i] || !line.selected)));
   const review = lines.map((line, i) => initialReview[i] || !line.selected || i >= ticket.lines.length ||
@@ -131,7 +134,8 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
   const [editDetails, setEditDetails] = useState(!compact || !storeId || !day || !total || estimated || sum !== total || pricesOnly);
   const summary = !editDetails && store && day && day <= today && total && !pricesOnly;
   const missing = !store ? "Kies een winkel" : !day || day > today ? "Controleer de aankoopdatum" :
-    invalidIndex >= 0 ? "Controleer regel " + (invalidIndex + 1) : !selected.length ? "Vink een product aan" : "";
+    invalidIndex >= 0 ? "Controleer regel " + (invalidIndex + 1) :
+    !selected.length && !(pricesOnly && weighedCount) ? "Vink een product aan" : "";
   const firstProblem = useRef<HTMLDivElement>(null);
   const storeInput = useRef<HTMLSelectElement>(null);
   const dayInput = useRef<HTMLInputElement>(null);
@@ -139,7 +143,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     setChecked(false);
     if (!focused) setShowAll(true);
     if (compact) setExpanded(old => new Set(old).add(i));
-    if ("name" in patch || "barcode" in patch || "quantity" in patch) {
+    if ("name" in patch || "barcode" in patch || "quantity" in patch || "variableWeight" in patch) {
       setLinks(old => { const next = { ...old }; delete next[i]; return next; });
     }
     setLines(old => old.map((line, index) => i === index ? { ...line, ...patch } : line));
@@ -174,9 +178,10 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     const input: ShoppingAction = { action: "recordReceipt", store: store.id, day,
       ...(!pricesOnly && total ? { totalCents: total, listId } : {}),
       ...(separate && { confirmedReceiptCount: confirmed.count }),
-      lines: lines.flatMap((line, i) => line.selected ? [{
+      lines: lines.flatMap((line, i) => included(line) ? [{
         name: line.name.trim(), cents: parsePriceCents(line.amount)!, quantity: Number(line.quantity),
         barcode: line.barcode || null, discounted: line.discounted,
+        ...(line.variableWeight && { variableWeight: true }),
         matchId: matches[i]?.id ?? null,
         ...(links[i] === null && { skipMatch: true }),
         ...(matches[i] && { expectedItem: receiptItemSnapshot(matches[i]) }),
@@ -220,7 +225,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
         detected && day === today &&
         valid && (candidates.length === 0 || (matches.every((m, i) => m && packageCount(m) === Number(lines[i].quantity)) &&
           new Set(matches).size === lines.length)) &&
-        lines.every(l => l.selected && !l.warning && !l.discounted)) void save(true);
+        lines.every(l => l.selected && !l.warning && !l.discounted && !l.variableWeight)) void save(true);
   }, []);
 
   if (conflict && total) return <div className="grid gap-3 text-sm">
@@ -323,12 +328,16 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
       {ticket.hasDiscount && (!ticket.adjustments?.some(row => row.kind === "discount") || lines.some(line => line.discounted)) &&
         <p className="font-medium">Controleer de actieprijs en de korting per product.</p>}
       {ticket.truncated && <p role="status">Alleen de eerste 100 regels zijn ingelezen.</p>}
+      {weighedCount > 0 && <p className="rounded-lg bg-muted p-3 text-sm">
+        <strong>{weighedCount === 1 ? "1 gewogen product" : weighedCount + " gewogen producten"}</strong>
+        {pricesOnly ? " · Overgeslagen bij alleen prijzen bewaren." : " · Alleen het betaalde bedrag telt mee. Shopy schat hiermee geen stukprijzen."}
+      </p>}
       <div>
         <h3 className="font-semibold">{focused ? reviewCount + (reviewCount === 1 ? " product" : " producten") + " te controleren"
           : lines.length === 1 ? "1 product" : lines.length + " producten"}</h3>
-        <p className="text-xs text-muted-foreground">{focused ? (lines.length - reviewCount === 1 ? "1 andere regel is al aangevinkt." :
+        <p className="text-xs text-muted-foreground">{focused && !pricesOnly ? (lines.length - reviewCount === 1 ? "1 andere regel is al aangevinkt." :
           (lines.length - reviewCount) + " andere regels zijn al aangevinkt.") :
-          compact ? "Tik op een regel om die aan te passen." : "Controleer de prijs per verpakking."}
+          compact ? "Tik op een regel om die aan te passen." : weighedCount ? "Controleer de betaalde bedragen." : "Controleer de prijs per verpakking."}
           {!pricesOnly && candidates.length > 0 && " Gekoppelde producten worden afgevinkt en niet dubbel geteld."}</p>
         {canFocus && <Button type="button" className="mt-2 min-h-11 w-full" variant="outline"
           onClick={() => { stopCamera(); setShowAll(!showAll); }}>
@@ -341,14 +350,14 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
             ref={index === Math.max(0, invalidIndex) ? firstProblem : undefined}>
             <label className="flex size-11 shrink-0 items-center">
               <input type="checkbox" className="size-5 accent-primary" aria-label={"Regel " + (index + 1) + " bewaren"}
-                checked={line.selected} onChange={e => change(index, { selected: e.target.checked })} />
+                checked={included(line)} disabled={pricesOnly && line.variableWeight} onChange={e => change(index, { selected: e.target.checked })} />
             </label>
             <button type="button" className="grid min-h-11 min-w-0 flex-1 grid-cols-[1fr_auto] items-center gap-x-2 text-left"
               onClick={() => { setShowAll(true); setExpanded(old => new Set(old).add(index)); }}>
               <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{line.name}</span>
-              <span className="tabular-nums">{line.quantity} × {line.amount}</span>
+              <span className="tabular-nums">{!line.variableWeight && line.quantity + " × "}{line.amount}</span>
               <span className="col-span-2 text-xs text-muted-foreground">
-                {line.discounted && "Actieprijs · "}{matches[index]?.name ?? (candidates.length && !pricesOnly ? "Niet gekoppeld" : "Aanpassen")}
+                {line.variableWeight && "Gewogen · "}{line.discounted && "Actieprijs · "}{matches[index]?.name ?? (candidates.length && !pricesOnly ? "Niet gekoppeld" : "Aanpassen")}
               </span>
             </button>
           </div>
@@ -361,24 +370,28 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
         <div className="flex min-w-0 items-center">
           <label className="flex size-11 shrink-0 cursor-pointer items-center justify-start">
             <input type="checkbox" className="size-5 accent-primary" aria-label={"Regel " + (index + 1) + " bewaren"}
-              checked={line.selected} onChange={e => change(index, { selected: e.target.checked })} />
+              checked={included(line)} disabled={pricesOnly && line.variableWeight} onChange={e => change(index, { selected: e.target.checked })} />
           </label>
           <Textarea aria-label={"Product " + (index + 1)} rows={line.name.length > 22 ? 2 : 1}
             className="min-h-11 min-w-0 flex-1 resize-none px-2 [field-sizing:content]" value={line.name}
             maxLength={100} onChange={e => change(index, { name: e.target.value.replace(/[\r\n]+/g, " ") })} placeholder="Product" />
         </div>
         <div className="flex flex-wrap items-end justify-between gap-2 text-xs">
-          <label className="grid gap-1">Aantal
+          {!line.variableWeight && <label className="grid gap-1">Aantal
             <Input aria-label={"Aantal " + (index + 1)} inputMode="numeric" maxLength={3}
               className="w-14 px-2 text-center" value={line.quantity}
               aria-invalid={!validQuantity(line.quantity)}
               onChange={e => change(index, { quantity: e.target.value })} />
-          </label>
-          <label className="grid gap-1">Per stuk (€)
+          </label>}
+          <label className="grid gap-1">{line.variableWeight ? "Regelbedrag (€)" : "Per stuk (€)"}
             <Input aria-label={"Prijs " + (index + 1) + " in euro"} className="w-24 px-2 text-right tabular-nums"
               inputMode="decimal" value={line.amount} onChange={e => change(index, { amount: e.target.value })} placeholder="0,00" />
           </label>
-          {validQuantity(line.quantity) && parsePriceCents(line.amount)
+          {ticket.lines[index]?.variableWeight && <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" className="size-5 accent-primary" checked={!!line.variableWeight}
+              disabled={line.quantity !== "1"} onChange={e => change(index, { variableWeight: e.target.checked })} />Gewogen
+          </label>}
+          {!line.variableWeight && validQuantity(line.quantity) && parsePriceCents(line.amount)
             ? <span className="grid gap-1 text-right">Samen<strong className="leading-[44px]">{formatEuro(Number(line.quantity) * parsePriceCents(line.amount)!)}</strong></span> : null}
         </div>
         {line.selected && staleLink(index) && <p role="alert">Je lijst is gewijzigd. Kies opnieuw of laat de regel los van je lijst.</p>}
@@ -445,8 +458,9 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
         {reason}. Ik heb de geselecteerde prijzen gecontroleerd.
       </label>}
       {error && <p role="alert">{error}</p>}
+      {pricesOnly && weighedCount > 0 && !selected.length && <p role="status">Zet ‘Alleen prijzen bewaren’ uit om gewogen producten bij je uitgaven te bewaren.</p>}
       {selected.length > 0 && selected.length < lines.length && <p className="text-xs text-muted-foreground">
-        Je bewaart {selected.length} van de {lines.length} productprijzen.
+        Je bewaart {selected.length} van de {lines.length} regels.
       </p>}
       {!online && <p role="status">Verbind opnieuw om de prijzen te bewaren.</p>}
       <Button type="submit" disabled={!store || !day || day > today || busy || !valid || !online}>

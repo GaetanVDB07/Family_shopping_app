@@ -43,11 +43,12 @@ test('a matched ticket updates the list, budget and next shop without a second c
       const status = errors.shift();
       if (status) return route.fulfill({ status, json: { message: 'Scan unavailable' } });
       count++;
-      if (count === 5) return route.fulfill({ json: { day, chain: 'ALDI', total: 685,
+      if (count === 5) return route.fulfill({ json: { day, chain: 'ALDI', total: 1485,
         truncated: false, hasDiscount: true,
         adjustments: [{ kind: 'discount', cents: 100 }, { kind: 'deposit', cents: 25 }],
         lines: [{ name: 'Wortelen', cents: 150 }, { name: 'Appels', cents: 230, warning: 'Moeilijk leesbaar' },
-          { name: 'Peren', cents: 180 }, { name: 'Water', cents: 200 }] } });
+          { name: 'Peren', cents: 180 }, { name: 'Water', cents: 200 },
+          { name: 'Biefstuk', cents: 470, variableWeight: true }, { name: 'Biefstuk', cents: 330, variableWeight: true }] } });
       if (count === 4) return route.fulfill({ json: { day, chain: 'Delhaize', branchId: 'Delhaize:be-10044899',
         total: 220, truncated: false, hasDiscount: false, lines: [{ name: 'Brood', cents: 220, quantity: 1 }] } });
       return route.fulfill({ json: { day, chain: 'SPAR', branchId: count === 3 ? undefined : 'spar-lichtervelde', total: 145, truncated: false, hasDiscount: false,
@@ -167,7 +168,10 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await button('Met OpenAI Terra scannen').tap();
     await expect(page.getByText('1 product te controleren')).toBeVisible();
     await expect(page.getByText('Wortelen', { exact: true })).toHaveCount(0);
-    await button('Alle 4 producten tonen').tap();
+    await expect(page.getByText('2 gewogen producten')).toBeVisible();
+    await button('Alle 6 producten tonen').tap();
+    await expect(page.getByLabel('Regel 5 bewaren')).toBeChecked();
+    await expect(page.getByLabel('Regel 6 bewaren')).toBeChecked();
     await expect(page.getByText('Wortelen', { exact: true })).toBeVisible();
     await button('Alleen te controleren regels tonen').tap();
     await page.getByLabel('Product 2').fill('Appels Jonagold');
@@ -176,6 +180,7 @@ test('a matched ticket updates the list, budget and next shop without a second c
     const usage = page.waitForResponse(response => response.url().endsWith('/api/usage') &&
       response.request().postDataJSON().events.includes('receipt_resumed'));
     await button('Kasticket hervatten').tap();
+    await expect(page.getByText('2 gewogen producten')).toBeVisible();
     await expect(page.getByLabel('Product 2')).toHaveValue('Appels Jonagold');
     await expect(page.getByLabel('Regel 2 bewaren')).toBeChecked();
     expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -188,9 +193,16 @@ test('a matched ticket updates the list, budget and next shop without a second c
     await expect(button('Kasticket toevoegen')).toBeVisible();
     const final = await (await request.get(endpoint, { headers })).json();
     expect(final.receipts).toHaveLength(4);
-    expect(final.receipts).toContainEqual(expect.objectContaining({ store: 'ALDI', totalCents: 685 }));
+    expect(final.receipts).toContainEqual(expect.objectContaining({ store: 'ALDI', totalCents: 1485 }));
     expect(final.storePrices).toContainEqual(expect.objectContaining({ name: 'Appels Jonagold', cents: 230 }));
     expect(final.storePrices).toContainEqual(expect.objectContaining({ name: 'Water', cents: 200 }));
+    expect(final.storePrices).not.toContainEqual(expect.objectContaining({ name: 'Biefstuk' }));
+    await button('Menu openen').tap();
+    await page.getByRole('menuitem', { name: 'Budget' }).tap();
+    await page.getByRole('button', { name: /ALDI.*Bekijk/ }).tap();
+    await page.locator('summary').filter({ hasText: 'Biefstuk' }).first().tap();
+    await expect(page.getByLabel('Regelbedrag (€)', { exact: true }).first()).toHaveValue('4,70');
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
   } finally {
     // Let in-flight shopping refreshes finish reading their intercepted responses
     // before tearing down the family and browser context.

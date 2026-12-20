@@ -2,7 +2,7 @@ import { z } from "zod";
 import { brusselsDate } from "../../shared/product.js";
 import { adjustmentTotal, maxReceiptBase64, type Ticket } from "../../shared/receipt.js";
 import { matchReceiptBranch } from "../../shared/receipt-branch.js";
-import { priceKey } from "../../shared/receipt-matching.js";
+import { priceKey, productKey } from "../../shared/receipt-matching.js";
 import { retailers } from "../../shared/retailers.js";
 import { directoryStores } from "../../shared/store-directory.js";
 import { authenticateUser } from "./auth.js";
@@ -83,7 +83,8 @@ List chain, branch, day or total in uncertainFields if its characters are unclea
 Set hasDiscount=true if any discount, coupon or price reduction is printed anywhere, even if not linked to a product.
 Preserve product names, sizes, order and repeated purchases. Exclude codes, personal data, payment details, deposits,
 loyalty lines, coupons, VAT, tender and change. For each item give whole package count (1 for one package,
-null for loose weighted goods). A multipack such as 6x33cl is one package. unitCents is the printed price of one package
+null for loose weighted goods). Preserve printed weights and deli markers such as "V 2,1kg" in the name.
+Never use a price per kg as unitCents. A multipack such as 6x33cl is one package. unitCents is the printed price of one package
 before discount; use null if it is not printed and never calculate it. netCents is for the entire row after any clearly
 linked product discount, and discounted=true if discounted. Do not spread global discounts.
 In adjustments list ONLY separate entries that actually change the final total, in printed order, or [].
@@ -100,6 +101,35 @@ const discountText = /\b(?:korting|remise|reductie|r[ée]duction|ristourne|coupo
 const weighed = /\d[.,]\d{3}\s*kg\b|\/\s*kg\b/i;
 const multipack = /\b(\d{1,3})\s*[x×*]\s*\d/i;
 
+// Belgian deli counters sometimes print the weight of the whole wheel or
+// joint after "V", not the weight sold. Require independent evidence from
+// repeated portions. A fixed pack, count or printed unit price rules this out.
+const freshCut = /\b(?:rumsteak|rumsteck|rumpsteak|biefstuk|entrec[oô]te|steak|rosbief|rundfilet|varkenshaasje|kotelet|escalope|filet pur)(?:\s+\(?(?:rund|varken|boeuf|bœuf|porc)\)?)?$/iu;
+const deli = /\b(?:[\p{L}]*kaas|fromage|salami|kipfilet|[\p{L}]*ham|jambon|[\p{L}]*worst|[\p{L}]*pat[eé]|brie|charcuterie)\b/iu;
+const bulkMarker = /\s+(\d{1,2}[.,]\d{1,2}\s*kg)\s+v\s+\1$|\s+v\s+\d{1,2}[.,]\d{1,2}\s*kg$/iu;
+const fixedPack = /\d\s*(?:kg|g|gr|gram|ml|cl|l|st(?:uks?)?)\b|\b(?:pak|verpakking|pack|duo|multipack)\b/iu;
+
+function repeatedPortions(items: z.infer<typeof extraction>["items"]) {
+  const amounts = new Map<string, Set<number> | null>();
+  for (const item of items) {
+    const key = productKey(item.name);
+    const previous = amounts.get(key);
+    if (previous === null) continue;
+    if (item.unitCents !== null || (item.quantity !== 1 && item.quantity !== null) ||
+        item.uncertain || item.discounted || !item.netCents || item.netCents < 1 || item.netCents > 999_999 ||
+        discountText.test(key) || notProduct.test(key) || multipack.test(key)) {
+      amounts.set(key, null);
+      continue;
+    }
+    const bulk = bulkMarker.test(key) && deli.test(key);
+    const label = bulk ? key.replace(bulkMarker, "") : key;
+    if ((bulk || freshCut.test(key)) && !fixedPack.test(label)) {
+      amounts.set(key, (previous ?? new Set()).add(item.netCents));
+    }
+  }
+  return (name: string) => (amounts.get(productKey(name))?.size ?? 0) > 1;
+}
+
 // The app may save a draft without review when its lines add up to the total. Amounts that
 // merely reconcile are not proof, so leave out or flag everything the receipt does not confirm.
 function review(data: z.infer<typeof extraction>): Ticket {
@@ -108,15 +138,20 @@ function review(data: z.infer<typeof extraction>): Ticket {
   const branch = chain && data.branch ? matchReceiptBranch(chain, data.branch, directoryStores) : {};
   const day = z.iso.date().safeParse(unsure.has("day") ? null : data.day);
   const total = !unsure.has("total") && data.total && data.total > 0 && data.total <= 99_999_999 ? data.total : undefined;
+  const repeated = repeatedPortions(data.items);
   const lines = data.items.map(item => {
-    const quantity = item.quantity && item.quantity > 0 && item.quantity <= 999 ? item.quantity : undefined;
+    const name = item.name.replace(/[\p{C}\s]+/gu, " ").trim();
+    const portion = repeated(name);
+    const variableWeight = portion || ((item.quantity === null || item.quantity === 1) &&
+      item.unitCents === null && weighed.test(name) && !multipack.test(name) && !notProduct.test(name));
+    const quantity = variableWeight ? 1 :
+      item.quantity && item.quantity > 0 && item.quantity <= 999 ? item.quantity : undefined;
     const { netCents: net, unitCents: unit } = item;
     const cents = net && net > 0 && net <= 999_999 * (quantity ?? 1)
       ? Math.round(net / (quantity ?? 1)) : 0;
-    const name = item.name.replace(/[\p{C}\s]+/gu, " ").trim();
     const reduced = (net != null && net <= 0) || discountText.test(name);
     // Dividing a row is only safe when the printed package price confirms the count.
-    const agrees = !!quantity && !weighed.test(name) &&
+    const agrees = portion || (variableWeight && item.quantity === null) || !!quantity && !weighed.test(name) &&
       (quantity === 1 || Number(multipack.exec(name)?.[1]) !== quantity) &&
       (net == null || (net === cents * quantity && (unit == null ? quantity === 1 :
         item.discounted ? net <= unit * quantity : net === unit * quantity)));
@@ -124,9 +159,10 @@ function review(data: z.infer<typeof extraction>): Ticket {
       /\d{8}|@|https?:|www\./i.test(name);
     const warning = notProduct.test(name) ? "Mogelijk geen product" :
       reduced && (!item.discounted || !cents) ? "Mogelijke korting" :
-      !agrees ? "Controleer de prijs per stuk" :
+      !agrees ? (variableWeight ? "Controleer het regelbedrag" : "Controleer de prijs per stuk") :
       unclear ? "Moeilijk leesbaar" : undefined;
-    return { name: name.slice(0, 100), cents, quantity, discounted: item.discounted || reduced, warning };
+    return { name: name.slice(0, 100), cents, quantity, discounted: item.discounted || reduced, warning,
+      ...(variableWeight && { variableWeight: true }) };
   });
   return {
     day: day.success && day.data >= "1900-01-01" && day.data <= brusselsDate() ? day.data : "",
@@ -264,12 +300,12 @@ export async function handleReceiptScan(req: ApiRequest, res: ApiResponse, id: s
   // automatically trust two different ordinary prices for the same pack.
   const amounts = new Map<string, Set<number>>();
   for (const line of ticket.lines) {
-    if (line.discounted || line.warning) continue;
+    if (line.variableWeight || line.discounted || line.warning) continue;
     const key = priceKey(line.name);
     amounts.set(key, (amounts.get(key) ?? new Set()).add(line.cents));
   }
   for (const line of ticket.lines) {
-    if (!line.discounted && !line.warning && (amounts.get(priceKey(line.name))?.size ?? 0) > 1) {
+    if (!line.variableWeight && !line.discounted && !line.warning && (amounts.get(priceKey(line.name))?.size ?? 0) > 1) {
       line.warning = "Verschillende prijzen voor hetzelfde product";
     }
   }

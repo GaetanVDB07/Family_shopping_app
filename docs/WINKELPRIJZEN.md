@@ -19,7 +19,13 @@ Zonder vestiging bewaart de app prijzen per keten. Bij een andere vestiging of e
 4. Tik op een product om aantal, prijs per verpakking, actieprijs of barcode aan te passen. Onzekere regels staan standaard uit. Kies bij **Op je lijst** het bijbehorende product. Shopy onthoudt afwijkende productnamen per familie en winkel. Een ticket van een eerdere dag laat de openstaande producten van vandaag ongemoeid.
 5. Tik op **Kasticket bewaren**. Het betaalde totaal telt één keer mee. Aangevinkte regels worden als prijzen bijgehouden, maximaal 100 per ticket. Vink **Alleen prijzen bewaren** aan als je het budget en de lijst ongemoeid wilt laten.
 
-Op langere tickets zie je eerst de regels die aandacht vragen, bijvoorbeeld een onzekere prijs, een actie of een voorgestelde koppeling. Met **Alle … producten tonen** controleer je ook de andere regels. Herhaalde aankopen blijven aparte regels. Verschillende gewone prijzen voor hetzelfde product op één ticket vragen om controle.
+Op langere tickets zie je eerst de regels die aandacht vragen, bijvoorbeeld een onzekere prijs, een actie of een voorgestelde koppeling. Met **Alle … producten tonen** controleer je ook de andere regels. Bij een verschil met het betaalde totaal zie je meteen alle regels.
+
+### Gewogen producten
+
+Twee stukken vlees of kaas kunnen dezelfde naam en een ander bedrag hebben. Bij herkenbare gewogen porties laat Shopy beide regels aangevinkt. Controleer het ticket en bewaar het zelf. Als je een vaste verpakking herkent, tik je op de regel en vink je **Gewogen** uit. Bij twijfel over een bedrag of bij verschillende stukprijzen voor een vaste verpakking blijft controle nodig.
+
+Per gewogen portie bewaart Shopy het betaalde regelbedrag in **Budget**. Daar kun je het later verbeteren. Het bedrag is geen prijs per kilo of per verpakking en verandert je eerdere winkelprijzen niet. Met **Alleen prijzen bewaren** sla je gewogen regels over.
 
 Een korting op het hele mandje, waarborg en teruggebracht leeggoed staan apart. Ze wijzigen de prijs per product niet. Een korting op één product zit al in de nettoprijs van die regel. Controleer de aparte bedragen en het gedrukte totaal vóór je bewaart. In de uitgaven blijft het betaalde totaal staan. De aparte bedragen worden niet als product of als afzonderlijke uitgave opgeslagen.
 
@@ -102,7 +108,7 @@ Als de productregels samen afwijken van het gedrukte totaal, kan Shopy dezelfde 
 
 Leest Terra precies één gewone productprijs anders en kloppen het aantal regels, het gedrukte totaal en de nieuwe som? Shopy toont de voorgestelde prijs bij die regel. Controleer de regel op de foto en bevestig vóór het bewaren. Bij meerdere verschillen, onvoldoende budget of een mislukte controle blijven de eerste gegevens staan om zelf na te kijken.
 
-Controleer de suggesties, vooral aantallen, gewichten, kortingen en de gekozen vestiging. Het bedrag in het invoerveld is de prijs per verpakking. Bij meerdere verpakkingen vergelijkt Shopy het aantal en de gedrukte stukprijs met het regelbedrag. Bij twijfel blijft de regel uitgevinkt. Bij een betaling met bijvoorbeeld twee maaltijdcheques gebruik je het volledige bedrag bij **Te betalen**. Shopy bewaart de geselecteerde prijzen en, tenzij je alleen prijzen kiest, het ticketbedrag en de bijbehorende koppelingen.
+Controleer de suggesties, vooral aantallen, gewichten, kortingen en de gekozen vestiging. Bij meerdere verpakkingen vergelijkt Shopy het aantal en de gedrukte stukprijs met het regelbedrag. Bij twijfel blijft de regel uitgevinkt. Bij een betaling met bijvoorbeeld twee maaltijdcheques gebruik je het volledige bedrag bij **Te betalen**. Shopy bewaart de geselecteerde prijzen en, tenzij je alleen prijzen kiest, het ticketbedrag en de bijbehorende koppelingen.
 
 ## Instellingen voor de beheerder
 
