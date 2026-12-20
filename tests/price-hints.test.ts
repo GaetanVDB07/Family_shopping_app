@@ -15,6 +15,35 @@ function hints(priceHints: StorePrice[], extra: Partial<ShoppingData> = {}) {
 }
 
 describe("price hint products", () => {
+  it("suggests family products without pricing a partial name or crossing pack sizes", () => {
+    const index = hints([row({ name: "Koffie donker 250 g", cents: 260 }),
+      row({ name: "Koffie donker 500 g", cents: 480 }), row({ name: "Koffie licht 250 g", discounted: true }),
+      row({ name: "Koffie licht 1 kg", store: "Lidl" })]);
+    expect(index.estimate({ name: "Koffie" })).toBeUndefined();
+    expect(index.alternatives({ name: "koffie" }).map(p => p.price.cents)).toEqual([260, 480]);
+    expect(index.alternatives({ name: "Dónker koffie 0,25 kg" }).map(p => p.name)).toEqual(["Koffie donker 250 g"]);
+    expect(index.alternatives({ name: "Koffie 2x250 g" })).toEqual([]);
+    expect(index.alternatives({ name: "Koffie", barcode: milk })).toEqual([]);
+  });
+
+  it("previews what a rename will actually cost, excluding ambiguous products", () => {
+    const index = hints([row({ name: "Volle melk", barcode: milk, day: "2025-01-01" }),
+      row({ name: "Huismerk vol", barcode: milk, cents: 179 }),
+      row({ name: "Magere melk", barcode: milk }), row({ name: "Magere melk", barcode: other })]);
+    expect(index.alternatives({ name: "melk" })).toMatchObject([
+      { name: "Volle melk", price: { cents: 179, storeName: "ALDI" } },
+    ]);
+    expect(index.line({ name: "Volle melk", quantity: "2" })?.cents).toBe(358);
+  });
+
+  it("uses a recent purchase only on its own list and gives receipts priority", () => {
+    const data = { purchases: [{ name: "Melk", listId: "a", purchasedAt: today, priceCents: 205 }] };
+    const item = { name: "Melk", listId: "a" };
+    expect(hints([], data).line(item)?.cents).toBe(205);
+    expect(hints([], data).line({ ...item, listId: "b" })).toBeUndefined();
+    expect(hints([row({ day: "2025-01-01" })], data).line(item)?.cents).toBe(165);
+  });
+
   it("uses the last paid price for equivalent sizes without merging different packages", () => {
     const index = hints([row({ name: "Koffie 250 g", day: "2025-01-01" }),
       row({ name: "Koffie 0,25 kg", cents: 220 }), row({ name: "Koffie 2x125g", cents: 340 })]);
