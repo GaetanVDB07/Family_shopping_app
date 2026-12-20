@@ -163,7 +163,8 @@ function History({ shopping, onAction, store, familyId }: ShoppingToolsProps & {
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <p className="font-medium">{p.name}</p>
           <p className="text-xs text-muted-foreground">{date(p.day)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
-            {p.discounted && " · Korting"}{!recentPrice(p.day) && " · Ouder dan 30 dagen"}</p>
+            {p.discounted ? " · Actieprijs, buiten de schatting" : !recentPrice(p.day)
+              ? p.source === "receipt" ? " · Ouder dan 30 dagen" : " · Verlopen" : " · Recent"}</p>
           {p.barcode && <p className="text-xs text-muted-foreground">{p.barcode}</p>}
         </div>
         <strong>{formatEuro(p.cents)}</strong>

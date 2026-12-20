@@ -15,6 +15,15 @@ function hints(priceHints: StorePrice[], extra: Partial<ShoppingData> = {}) {
 }
 
 describe("price hint products", () => {
+  it("uses the last paid price for equivalent sizes without merging different packages", () => {
+    const index = hints([row({ name: "Koffie 250 g", day: "2025-01-01" }),
+      row({ name: "Koffie 0,25 kg", cents: 220 }), row({ name: "Koffie 2x125g", cents: 340 })]);
+    expect(index.suggest).toHaveLength(2);
+    expect(index.estimate({ name: "Koffie 250g" })).toBe(220);
+    expect(index.estimate({ name: "Koffie 2 x 125 g" })).toBe(340);
+    expect(index.estimate({ name: "Koffie" })).toBeUndefined();
+    expect(hints([row({ source: "shelf" })]).label(price)).toContain("rekprijs");
+  });
   it("never lets a newer price with only the same name replace an exact barcode", () => {
     const index = hints([row({ cents: 999 }), row({ name: "Halfvolle melk", barcode: milk, day: "2026-03-20" }),
       row({ store: "Colruyt", cents: 888 })]);

@@ -16,10 +16,38 @@ export function sameReceiptItem(a: ListProduct, b: ListProduct) {
 
 export const productKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-BE");
 
+// Equivalent printed measures can share history. Keep the pack count, so
+// 2 x 500 ml is never equivalent to one 1 l bottle. Leave unclear sizes alone.
+export function priceKey(name: string) {
+  const pack = packSize(name);
+  return pack ? JSON.stringify([productKey(pack.label), pack.count, pack.amount, pack.unit]) : productKey(name);
+}
+
+export function receiptLookup(aliases: ShoppingData["aliases"]) {
+  type Alias = NonNullable<ShoppingData["aliases"]>[number];
+  const index = new Map<string, Alias | null>();
+  const key = (store: string, label: string) => store + "\n" + priceKey(label);
+  for (const alias of aliases ?? []) {
+    const id = key(alias.store, alias.label);
+    const previous = index.get(id);
+    if (previous === null || (previous && (productKey(previous.product) !== productKey(alias.product) ||
+        (previous.barcode && alias.barcode && !sameBarcode(previous.barcode, alias.barcode))))) {
+      index.set(id, null);
+    } else index.set(id, previous?.barcode ? previous : alias);
+  }
+  return (line: Product, store: string) => {
+    const match = index.get(key(store, line.name));
+    if (!match || (match.barcode && line.barcode && !sameBarcode(match.barcode, line.barcode))) return line;
+    const printed = packSize(line.name);
+    const product = packSize(match.product);
+    if (printed && product && (printed.unit !== product.unit || printed.amount !== product.amount ||
+        printed.count !== product.count)) return line;
+    return { name: match.product, barcode: line.barcode || match.barcode };
+  };
+}
+
 export function knownProduct(line: Product, store: string, aliases: ShoppingData["aliases"]) {
-  const match = aliases?.find(a => a.store === store && a.label === productKey(line.name));
-  if (!match || (match.barcode && line.barcode && !sameBarcode(match.barcode, line.barcode))) return line;
-  return { name: match.product, barcode: line.barcode || match.barcode };
+  return receiptLookup(aliases)(line, store);
 }
 
 // Never let a similar description override a different barcode. A tie needs review.

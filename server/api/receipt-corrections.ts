@@ -19,7 +19,7 @@ export async function handleReceiptDetail(req: ApiRequest, res: ApiResponse, id:
   const { rows } = await db.execute<ReceiptDetail>(sql`
     SELECT r.id, r.revision, r.store, r.day::text, r.total_cents AS "totalCents",
       coalesce((SELECT json_agg(json_build_object('name', name, 'quantity', quantity,
-        'cents', cents, 'discounted', discounted) ORDER BY position)
+        'cents', cents, 'discounted', discounted, 'variableWeight', variable_weight) ORDER BY position)
         FROM shopping_private.receipt_lines
         WHERE family_id = r.family_id AND receipt_id = r.id AND revision = r.revision), '[]') AS lines
     FROM shopping_private.receipts r
@@ -41,13 +41,16 @@ export async function correctReceipt(tx: Transaction, familyId: string, input: C
   if (!receipt) throw new HttpError(404, "Kasticket niet gevonden.");
   if (receipt.revision !== input.revision) throw new HttpError(409, "Het kasticket is intussen gewijzigd.");
   const { rows } = await tx.execute<StoredLine>(sql`
-    SELECT name, barcode, quantity, cents, discounted, item_id AS "itemId"
+    SELECT name, barcode, quantity, cents, discounted, item_id AS "itemId", variable_weight AS "variableWeight"
     FROM shopping_private.receipt_lines
     WHERE family_id = ${familyId} AND receipt_id = ${input.id} AND revision = ${input.revision}
     ORDER BY position
   `);
   if (rows.length !== input.lines.length) throw new HttpError(400, "Controleer het aantal regels.");
   const lines = rows.map((row, i) => ({ ...row, ...input.lines[i] }));
+  if (lines.some(line => line.variableWeight && line.quantity !== 1)) {
+    throw new HttpError(400, "Vul voor een gewogen product het volledige regelbedrag in.");
+  }
   const changed = rows.some((r, i) => r.quantity !== lines[i].quantity || r.cents !== lines[i].cents ||
     r.discounted !== lines[i].discounted);
   if (!changed && input.totalCents === receipt.total) return;
@@ -70,10 +73,11 @@ export async function correctReceipt(tx: Transaction, familyId: string, input: C
   const revision = input.revision + 1;
   if (lines.length) {
     const values = lines.map((line, i) => sql`(${familyId}, ${input.id}, ${revision}, ${i},
-      ${line.name}, ${line.barcode}, ${line.quantity}, ${line.cents}, ${line.discounted}, ${line.itemId})`);
+      ${line.name}, ${line.barcode}, ${line.quantity}, ${line.cents}, ${line.discounted}, ${line.itemId},
+      ${line.variableWeight ?? false})`);
     await tx.execute(sql`
       INSERT INTO shopping_private.receipt_lines
-        (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id)
+        (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id, variable_weight)
       VALUES ${sql.join(values, sql`, `)}
     `);
     // Only update still-linked items. A reopened product may belong to a newer trip.
