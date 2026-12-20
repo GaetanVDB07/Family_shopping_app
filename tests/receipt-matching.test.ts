@@ -15,6 +15,14 @@ function hints(...priceHints: StorePrice[]) {
 }
 
 describe("receipt links and family estimates", () => {
+  it("recognises equivalent pack labels within a store and refuses conflicting corrections", () => {
+    const line = { name: "VOL 100 cl" };
+    expect(knownProduct(line, "spar-aalter", aliases).name).toBe("Melk");
+    expect(knownProduct(line, "ALDI", aliases)).toEqual(line);
+    expect(knownProduct(line, "spar-aalter", [{ ...aliases[0], product: "Melk 2L" }])).toEqual(line);
+    expect(knownProduct({ name: "VOL 2x500 ml" }, "spar-aalter", aliases).name).toBe("VOL 2x500 ml");
+    expect(knownProduct(line, "spar-aalter", [...aliases, { ...aliases[0], label: "vol 1000 ml", product: "Anders" }])).toEqual(line);
+  });
   it("uses only the selected store's learned names and never overrides a conflicting barcode", () => {
     const line = { name: " VOL   1L " };
     expect(knownProduct(line, "spar-aalter", aliases).name).toBe("Melk");

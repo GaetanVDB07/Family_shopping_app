@@ -248,6 +248,7 @@ it("keeps a pending save bound to its photo and ignores duplicate submissions", 
   onAction.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
   await startScan({ ...sample, day: brusselsDate(), total: 109 });
   const save = await screen.findByRole("button", { name: /Bewaren…/ });
+  fireEvent.click(screen.getByText("Foto bekijken"));
   expect(screen.getByRole("button", { name: "Uitsnede wijzigen" })).toBeDisabled();
   const another = screen.getByRole("button", { name: "Andere foto" });
   expect(another).toBeDisabled();
@@ -417,4 +418,86 @@ it("offers a new photo or manual entry after recognition fails without saving", 
   await waitFor(() => expect(screen.getByLabelText("Product 1")).toHaveValue(""));
   expect(screen.getByRole("button", { name: "Kasticket bewaren" })).toBeDisabled();
   expect(onAction).not.toHaveBeenCalled();
+});
+
+it("keeps the original line numbers, signed adjustments and hidden prices when checking a long ticket", async () => {
+  const { onAction } = openTicket();
+  await startScan({ ...sample, day: brusselsDate(), total: 565, hasDiscount: true,
+    adjustments: [{ kind: "discount", cents: 100 }, { kind: "deposit", cents: 25 }, { kind: "return", cents: 10 }],
+    lines: [{ name: "Melk", cents: 100 }, { name: "Witloof", cents: 200, warning: "Moeilijk leesbaar" },
+      { name: "Thee", cents: 150, discounted: true }, { name: "Peren", cents: 200 }] });
+  await screen.findByText("2 producten te controleren");
+  expect(screen.queryByText("Peren")).toBeNull();
+  expect(screen.getByLabelText("Regel 2 bewaren")).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText("Regel 2 bewaren"));
+  fireEvent.change(screen.getByLabelText("Product 2"), { target: { value: "Witloof 500 g" } });
+  expect(screen.getByLabelText("Product 2")).toHaveValue("Witloof 500 g");
+  fireEvent.click(screen.getByText("Alle 4 producten tonen"));
+  expect(screen.getByText("Peren")).toBeVisible();
+  const save = screen.getByRole("button", { name: "Kasticket bewaren" });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Controleer de aparte bedragen/));
+  fireEvent.click(save);
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0]).toMatchObject({ totalCents: 565, lines: [
+    { name: "Melk", cents: 100 }, { name: "Witloof 500 g", cents: 200 },
+    { name: "Thee", cents: 150, discounted: true }, { name: "Peren", cents: 200 },
+  ] });
+});
+
+it("includes weighed portions in spending without eight manual selections or an automatic save", async () => {
+  const { onAction } = openTicket();
+  const portions = Array.from({ length: 8 }, (_, i) => ({ name: "Biefstuk", cents: 200 + i, variableWeight: true }));
+  await startScan({ ...sample, day: brusselsDate(), total: 1628, lines: portions });
+  await screen.findByText("8 gewogen producten");
+  expect(onAction).not.toHaveBeenCalled();
+  expect(screen.queryByText(/te controleren/)).toBeNull();
+  fireEvent.click(screen.getByText("Kasticket bewaren"));
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0]).toMatchObject({ totalCents: 1628, lines: portions });
+});
+it("shows the weighed lines when amounts disagree and lets the shopper correct the row total", async () => {
+  const { onAction } = openTicket();
+  await startScan({ ...sample, total: 1490, hasDiscount: true, lines: [
+    { name: "RUMSTEAK", variableWeight: true, cents: 710 }, { name: "RUMSTEAK", variableWeight: true, cents: 500 },
+    { name: "Kaas", cents: 200, discounted: true }, { name: "Melk", cents: 90 },
+  ] });
+  const save = await screen.findByRole("button", { name: "Kasticket bewaren" });
+  expect(save).toBeDisabled();
+  expect(screen.getByText(/Verschil van.*0,10/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /RUMSTEAK.*7,10/ }));
+  expect(screen.queryByLabelText("Aantal 1")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Prijs 1 in euro"), { target: { value: "7,00" } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0].lines[0]).toMatchObject({ quantity: 1, cents: 700, variableWeight: true });
+});
+it("omits weighed totals from a prices-only import", async () => {
+  const { onAction } = openTicket();
+  await startScan({ ...sample, total: 415, lines: [
+    { name: "Biefstuk", cents: 315, variableWeight: true }, { name: "Melk", cents: 100 },
+  ] });
+  fireEvent.click(await screen.findByLabelText("Alleen prijzen bewaren"));
+  expect(screen.getByLabelText("Regel 1 bewaren")).toBeDisabled();
+  fireEvent.click(screen.getByText("1 prijs bewaren"));
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0].lines).toEqual([expect.objectContaining({ name: "Melk", cents: 100 })]);
+});
+it("never resubmits a recovered scan automatically or sends the photo again", async () => {
+  const onAction = vi.fn();
+  const onClose = vi.fn();
+  const resume = { ticket: sparTicket(), storeId: "spar-lichtervelde", pricesOnly: false, links: {}, day: brusselsDate(),
+    lines: [{ name: "Melk", amount: "1,09", quantity: "1", barcode: "", selected: true, discounted: false }] };
+  render(<ReceiptImport resume={resume} draftKey="local-draft" familyId="demo" preferred=""
+    shopping={{ ...defaultShopping, aiReceipts: true, favoriteStores: ["SPAR"], sparStore: "spar-lichtervelde" }}
+    onAction={onAction} onRetry={vi.fn()} onClose={onClose} online />);
+  expect(await screen.findByLabelText("Product 1")).toHaveValue("Melk");
+  expect(onAction).not.toHaveBeenCalled();
+  expect(apiRequest).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Concept wissen"));
+  expect(localStorage.getItem("local-draft")).toBeTruthy();
+  fireEvent.click(screen.getByText("Ja, concept wissen"));
+  expect(localStorage.getItem("local-draft")).toBeNull();
+  expect(onClose).toHaveBeenCalledOnce();
 });

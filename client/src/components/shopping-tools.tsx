@@ -1,4 +1,6 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { readReceiptDraft, type ReceiptDraft } from "@/lib/receipt-draft";
+import { expireReceiptDrafts, receiptKey } from "@/lib/receipt-draft-key";
 import { CalendarDays, Plus, ReceiptText, X } from "lucide-react";
 import { ReceiptImport } from "./receipt-import";
 import { ReceiptEditor } from "./receipt-editor";
@@ -17,6 +19,7 @@ import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/s
 import { BarcodeScanner } from "./barcode-scanner";
 
 export interface ShoppingToolsProps {
+  userId?: string;
   admin?: boolean;
   familyId?: string;
   items: GroceryItem[];
@@ -200,6 +203,20 @@ export function ShoppingTools(props: ShoppingToolsProps & {
   const picker = useRef<HTMLInputElement>(null);
   const preferred = useRef("");
   const [photo, setPhoto] = useState<File>();
+  const draftKey = receiptKey(props.userId, props.familyId, props.listId);
+  const [hasDraft, setHasDraft] = useState(() => !!readReceiptDraft(draftKey));
+  const [resume, setResume] = useState<ReceiptDraft>();
+  useEffect(() => {
+    const refresh = () => setHasDraft(!!readReceiptDraft(draftKey));
+    const changed = (event: StorageEvent) => { if (!event.key || event.key === draftKey) refresh(); };
+    expireReceiptDrafts();
+    window.addEventListener("storage", changed);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("storage", changed);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [draftKey]);
   const canImport = props.online && (props.shopping.favoriteStores?.length || (props.admin && props.shopping.aiReceipts));
   async function addBranch(id: string) {
     const chain = branchChain(id);
@@ -214,6 +231,14 @@ export function ShoppingTools(props: ShoppingToolsProps & {
   }
   function choose(store = "") {
     preferred.current = store;
+    const pending = readReceiptDraft(draftKey);
+    if (pending && !photo && !resume) {
+      setActive(undefined);
+      setResume(pending);
+      trackUsage("receipt_resumed");
+      return;
+    }
+    if (!props.online) { setHasDraft(false); return; }
     picker.current?.click();
   }
   return <>
@@ -230,18 +255,23 @@ export function ShoppingTools(props: ShoppingToolsProps & {
           {label === "Prijzen" && active === label && <PriceTools key={props.familyId} {...props} onTicket={choose} />}
         </DialogContent>
       </Dialog>)}
-    {!props.shoppingMode && props.online &&
-      <Button variant="outline" aria-label="Kasticket toevoegen" className="w-full rounded-xl family-ink"
-        onClick={() => canImport ? choose() : setActive("Prijzen")}>
-        <ReceiptText aria-hidden />Kasticket toevoegen
+    {!props.shoppingMode && (props.online || hasDraft) &&
+      <Button variant="outline" className="w-full rounded-xl family-ink"
+        onClick={() => canImport || hasDraft ? choose() : setActive("Prijzen")}>
+        <ReceiptText aria-hidden />{hasDraft ? "Kasticket hervatten" : "Kasticket toevoegen"}
       </Button>}
     <input ref={picker} type="file" accept="image/*" hidden aria-label="Ticketfoto" onChange={event => {
       const file = event.target.files?.[0];
       event.target.value = "";
-      if (file) { trackUsage("receipt_photo"); setActive(undefined); setPhoto(file); }
+      if (file) { trackUsage("receipt_photo"); setActive(undefined); setResume(undefined); setPhoto(file); }
     }} />
-    {photo && <ReceiptImport key={props.familyId} familyId={props.familyId} file={photo} preferred={preferred.current} items={props.items} listId={props.listId}
-      shopping={props.shopping} onAction={props.onAction} online={props.online} onClose={() => setPhoto(undefined)}
+    {(photo || resume) && <ReceiptImport key={props.familyId} familyId={props.familyId} file={photo} preferred={preferred.current} items={props.items} listId={props.listId}
+      draftKey={draftKey} resume={resume}
+      shopping={props.shopping} onAction={props.onAction} online={props.online} onClose={() => {
+        setPhoto(undefined);
+        setResume(undefined);
+        setHasDraft(!!readReceiptDraft(draftKey));
+      }}
       onAddBranch={props.admin ? addBranch : undefined}
       onRetry={() => choose(preferred.current)} />}
   </>;

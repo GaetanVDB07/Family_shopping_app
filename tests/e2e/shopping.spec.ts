@@ -343,6 +343,29 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect(revised.receipts).toHaveLength(saved.receipts.length + 1);
     expect(revised.receipts).toContainEqual({ id: legacy, day, store: 'ALDI', totalCents: 405, revision: 1 });
     expect(revised.storePrices).toEqual(saved.storePrices);
+
+    // A portion belongs to the receipt but must never become a fixed package price.
+    const portion = { name: 'Biefstuk', barcode: '12345678', discounted: false, cents: 460, variableWeight: true };
+    const cuts = { ...receipt, day, lines: [portion, { ...portion, cents: 530 }] };
+    await owner('POST', shopping, cuts, 400);
+    await owner('POST', shopping, { ...cuts, totalCents: 920, lines: [{ ...portion, quantity: 2 }] }, 400);
+    const portions = await write({ ...cuts, totalCents: 990 });
+    const portionId = portions.receipts.find((r: { totalCents: number }) => r.totalCents === 990).id;
+    const portionsDetail = () => member('POST', shopping + '/receipt-detail', { id: portionId });
+    expect((await portionsDetail()).lines).toMatchObject([
+      { variableWeight: true, cents: 460 }, { variableWeight: true, cents: 530 },
+    ]);
+    expect(portions.storePrices).not.toContainEqual(expect.objectContaining({ name: portion.name }));
+    const adjust = { action: 'correctReceipt', id: portionId, revision: 0, totalCents: 1060,
+      lines: [1, 2].map(() => ({ quantity: 1, cents: 530, discounted: false })) };
+    await owner('POST', shopping, { ...adjust, lines: [{ ...adjust.lines[0], quantity: 2 }, adjust.lines[1]] }, 400);
+    const equal = await write(adjust);
+    expect((await portionsDetail()).lines).toMatchObject([
+      { variableWeight: true, cents: 530 }, { variableWeight: true, cents: 530 },
+    ]);
+    expect(equal.priceHints).not.toContainEqual(expect.objectContaining({ name: portion.name }));
+    expect((await history({ barcode: portion.barcode })).prices).not.toContainEqual(expect.objectContaining({ name: portion.name }));
+    expect((await history({ store: 'ALDI', search: portion.name })).prices).toHaveLength(0);
   } finally {
     if (users[0]) await admin.from('families').delete().eq('created_by', users[0]);
     await Promise.all(users.map(id => admin.auth.admin.deleteUser(id)));

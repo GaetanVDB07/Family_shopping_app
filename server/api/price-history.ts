@@ -17,6 +17,7 @@ export const priceObservations = sql`(
   SELECT l.id, r.family_id, r.store, l.name, l.barcode, l.cents, r.day, 'receipt', l.discounted, r.recorded_at
   FROM shopping_private.receipts r JOIN shopping_private.receipt_lines l
     ON l.family_id = r.family_id AND l.receipt_id = r.id AND l.revision = r.revision
+  WHERE NOT l.variable_weight
 ) observations`;
 
 // Collapse identical observations for display, keeping every underlying ticket.

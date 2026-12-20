@@ -93,24 +93,24 @@ function Correction({ ticket, onAction, close, online, reload, busy, setBusy }: 
       </label>
       {!total && <p role="alert">Vul het betaalde bedrag in.</p>}
       {!lines.length ? <p>Van dit oudere kasticket kennen we alleen het totaal. De losse winkelprijzen blijven bewaard.</p>
-        : <p className="text-muted-foreground">Tik op een product om het aantal, de stukprijs of de korting te verbeteren.</p>}
+        : <p className="text-muted-foreground">Tik op een product om het bedrag of de korting te verbeteren.</p>}
       {ticket.lines.map((line, i) => {
         const row = lines[i];
-        const unit = unitPrice(line.name, row.cents);
+        const unit = !line.variableWeight && unitPrice(line.name, row.cents);
         return <details key={i} className="group min-w-0 rounded-xl border px-3">
           <summary className="flex min-h-12 cursor-pointer items-center gap-2 py-2">
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               <span className="block font-medium">{line.name}</span>
-              <span className="text-xs text-muted-foreground">{row.quantity} × {formatEuro(row.cents)}
+              <span className="text-xs text-muted-foreground">{line.variableWeight ? "Gewogen" : row.quantity + " × " + formatEuro(row.cents)}
                 {row.discounted && " · Actie"}{unit && " · " + formatEuro(unit.perUnit) + "/" + unit.unit}</span>
             </span>
             <strong>{formatEuro(row.quantity * row.cents)}</strong>
             <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden />
           </summary>
           <div className="grid grid-cols-[1fr_2fr] gap-2 pt-1">
-            <label>Aantal<Input inputMode="numeric" value={draft[i].quantity} maxLength={3}
-              aria-invalid={!row.quantity} onChange={e => update(i, { quantity: e.target.value })} /></label>
-            <label>Per stuk (€)<Input inputMode="decimal" value={draft[i].price} aria-invalid={!row.cents}
+            {!line.variableWeight && <label>Aantal<Input inputMode="numeric" value={draft[i].quantity} maxLength={3}
+              aria-invalid={!row.quantity} onChange={e => update(i, { quantity: e.target.value })} /></label>}
+            <label className={line.variableWeight ? "col-span-2" : undefined}>{line.variableWeight ? "Regelbedrag (€)" : "Per stuk (€)"}<Input inputMode="decimal" value={draft[i].price} aria-invalid={!row.cents}
               onChange={e => update(i, { price: e.target.value })} /></label>
           </div>
           <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5 accent-primary"

@@ -79,7 +79,7 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
     if (item.id) itemIds.set(line, item.id);
     linked.set(item, (linked.get(item) ?? 0) + line.cents * (line.quantity ?? 1));
     line.barcode ??= item.barcode;
-    if (line.matchId) {
+    if (line.matchId && !line.variableWeight) {
       const label = productKey(line.name);
       const previous = aliases.get(label);
       const barcode = item.barcode ?? line.barcode;
@@ -94,10 +94,11 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
     }
   }
   const details = input.lines.map((line, i) => sql`(${familyId}, ${receipt.id}, 0, ${i},
-    ${line.name}, ${line.barcode}, ${line.quantity ?? 1}, ${line.cents}, ${line.discounted}, ${itemIds.get(line) ?? null})`);
+    ${line.name}, ${line.barcode}, ${line.quantity ?? 1}, ${line.cents}, ${line.discounted}, ${itemIds.get(line) ?? null},
+    ${line.variableWeight ?? false})`);
   await tx.execute(sql`
     INSERT INTO shopping_private.receipt_lines
-      (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id)
+      (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id, variable_weight)
     VALUES ${sql.join(details, sql`, `)}
   `);
   const purchases = [...linked.keys()].flatMap(r => r.purchase ? [r.purchase] : []);

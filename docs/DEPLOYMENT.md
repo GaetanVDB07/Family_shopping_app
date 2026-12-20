@@ -1,5 +1,14 @@
 # Deployment Guide
 
+## Upgrade to 1.27.0
+
+Back up the database, run the migration runner with `--dry-run`, then apply
+`20261220180000_variable_weight_receipts.sql` before deploying the 1.27 API.
+This adds a flag to private receipt lines. Existing rows default to false.
+Older clients can still submit receipts. The flag is preserved on correction.
+Check a receipt containing weighed products in Budget. Those amounts should
+remain visible there and stay out of store prices and barcode estimates.
+
 ## Upgrade to 1.26.0
 
 Back up the database, run the versioned migration runner with `--dry-run` and apply
@@ -47,6 +56,10 @@ earlier periods may include days before collection began.
 
 Treat the figures as indicators. Each shopper can contribute many actions.
 Offline activity, aborted requests and failed uploads may be missing.
+From 1.27, `receipt_focus` counts scans that initially show just the lines
+needing review. `receipt_resumed` counts reopening a local draft and
+`receipt_link_accepted` counts taps on a suggested product link. None of
+these indicates a completed purchase. The report contains daily counts only.
 The app counts each finished scan attempt, including retries. A readable scan
 can still require review. Accepting an installation prompt does not confirm
 that the operating system installed the app. No billing or access decisions

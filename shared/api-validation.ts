@@ -52,9 +52,10 @@ export const shoppingActionSchema = z.discriminatedUnion("action", [
         name: z.string().min(1).max(200), quantity: z.string().max(20).nullable(),
         unit: z.string().max(20).nullable(), barcode: z.string().regex(barcodePattern).nullable(),
       }).optional(),
-      skipMatch: z.boolean().optional(),
+      skipMatch: z.boolean().optional(), variableWeight: z.boolean().optional(),
     }).refine(line => (!line.expectedItem || !!line.matchId) && !(line.skipMatch && line.matchId))).min(1).max(100),
-  }).refine(input => !input.confirmedReceiptCount || !!input.totalCents),
+  }).refine(input => !input.confirmedReceiptCount || !!input.totalCents)
+    .refine(input => input.lines.every(line => !line.variableWeight || (!!input.totalCents && (line.quantity ?? 1) === 1))),
   z.strictObject({ action: z.literal("removeStorePrice"), id: z.uuid() }),
   z.strictObject({ action: z.literal("createList"), name: z.string().trim().min(1).max(60)
     .refine(name => name.toLowerCase() !== "boodschappen", "De standaardlijst heet al Boodschappen") }),
