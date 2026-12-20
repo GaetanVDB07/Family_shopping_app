@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { receiptBranchId } from "../shared/receipt-branch";
+import { matchReceiptBranch, receiptBranchId } from "../shared/receipt-branch";
 import type { DirectoryStore } from "../shared/store-directory";
 
 const proxy: DirectoryStore = {
@@ -7,6 +7,21 @@ const proxy: DirectoryStore = {
 };
 const other = { ...proxy, id: "proxy-b", street: "Rue de l’Église 11" };
 const printed = { format: "PROXY DELHAIZE", postcode: "4000", city: "LIEGE", street: "Rue de l'Eglise 11 A" };
+
+it.each(["Proxy", "Delhaize", "Proxy Delhaize"])("accepts %s at the same unique Belgian address", format => {
+  expect(matchReceiptBranch("Delhaize", { ...printed, format, postcode: "B-4000",
+    street: "Rue de l'Eglise n° 11A" }, [proxy, other])).toEqual({ branchId: proxy.id });
+});
+
+it("does not use a generic brand to break a tie or override conflicting address information", () => {
+  const supermarket = { ...proxy, id: "super", format: "Delhaize" };
+  expect(matchReceiptBranch("Delhaize", { ...printed, format: "Delhaize" }, [proxy, supermarket]))
+    .toEqual({ branchUnclear: true, branchHint: null });
+  expect(matchReceiptBranch("Delhaize", { ...printed, format: "AD" }, [proxy]))
+    .toEqual({ branchUnclear: true, branchHint: null });
+  expect(receiptBranchId("Delhaize", { ...printed, format: "Proxy", street: "Rue de l'Eglise 11 B" }, [proxy]))
+    .toBeUndefined();
+});
 
 it("recognises exact printed addresses despite Belgian typography and preserves number suffixes", () => {
   expect(receiptBranchId("Delhaize", printed, [other, proxy])).toBe(proxy.id);

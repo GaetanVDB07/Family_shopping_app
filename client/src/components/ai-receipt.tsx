@@ -46,10 +46,12 @@ export function AiReceipt({ familyId, preview, online, onRead, onRetry, onManual
   const [flipped, setFlipped] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [manualFirst, setManualFirst] = useState(false);
   useEffect(() => () => pending.current?.abort(), []);
 
   async function send() {
     if (!online || pending.current || !image.current) return;
+    setManualFirst(false);
     let jpeg: string;
     try {
       jpeg = receiptCrop(image.current, cut, flipped);
@@ -73,7 +75,10 @@ export function AiReceipt({ familyId, preview, online, onRead, onRetry, onManual
       if (controller.signal.aborted) return;
       trackUsage("scan_error");
       const status = (e as { status?: number })?.status;
+      setManualFirst(status === 402 || status === 424);
       if (status === 402) setError("Het maandbudget voor scans is bereikt. Je kunt je kasticket zelf invullen.");
+      else if (status === 424) setError("Het OpenAI-tegoed voor kastickets is op. Je kunt je ticket zelf invullen.");
+      else if (status === 504 || (e as Error)?.name === "TimeoutError") setError("Het scannen duurde te lang. Probeer opnieuw of vul je kasticket zelf in.");
       else if (status === 429) setError("Te veel scans. Probeer het over een minuut opnieuw.");
       else if (status === 403) setError("Scannen is niet beschikbaar voor je gezin. Je kunt je kasticket zelf invullen.");
       else if (status === 400 || status === 413) setError("Deze foto is niet bruikbaar. Kies een andere foto.");
@@ -109,13 +114,14 @@ export function AiReceipt({ familyId, preview, online, onRead, onRetry, onManual
     {(!online || error) && <p role="alert" className="text-destructive">
       {online ? error : "Je bent offline. Maak opnieuw verbinding om te scannen."}
     </p>}
-    <Button onClick={send} disabled={!online}>
+    {manualFirst && <Button onClick={onManual}>Zelf invullen</Button>}
+    <Button onClick={send} disabled={!online} variant={manualFirst ? "outline" : "default"}>
       {busy ? <><Loader2 className="animate-spin" />Terra leest je ticket…</> :
         <><ScanLine />{error ? "Opnieuw scannen met Terra" : "Met OpenAI Terra scannen"}</>}
     </Button>
     <div className="flex justify-between">
       <Button size="sm" variant="ghost" onClick={onRetry}>Andere foto</Button>
-      <Button size="sm" variant="ghost" onClick={onManual}>Zelf invullen</Button>
+      {!manualFirst && <Button size="sm" variant="ghost" onClick={onManual}>Zelf invullen</Button>}
     </div>
   </fieldset>;
 }
