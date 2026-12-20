@@ -29,20 +29,25 @@ export async function reserveScan(db: Database) {
   if (!rows.length) throw exhausted();
   const month = rows[0].month;
   let settled = false;
-  return async (usage?: { input_tokens?: number; output_tokens?: number }) => {
+  // Settle once against the original month, even across midnight or concurrent scans.
+  async function settle(cost: number) {
     if (settled) return;
     settled = true;
-    const input = usage?.input_tokens;
-    const output = usage?.output_tokens;
-    if (!input || !Number.isSafeInteger(input) || input < 0 ||
-        output == null || !Number.isSafeInteger(output) || output < 0) return;
-    // Count all input at the higher rate. Missing usage or a failed settlement
-    // keeps the reservation, including on timeouts and process restarts.
-    const cost = Math.ceil(input * 2.5) + output * 5;
     if (!Number.isSafeInteger(cost) || cost === hold) return;
     await db.execute(sql`
       UPDATE shopping_private.receipt_ai_budget SET used_micro_usd = used_micro_usd + ${cost - hold}
       WHERE month_start = ${month}::date
     `);
+  }
+  return {
+    releaseRejected: () => settle(0),
+    async recordUsage(usage?: { input_tokens?: number; output_tokens?: number }) {
+      const input = usage?.input_tokens;
+      const output = usage?.output_tokens;
+      // Missing usage, timeouts and failed settlements keep the reservation.
+      if (!input || !Number.isSafeInteger(input) || input < 0 ||
+          output == null || !Number.isSafeInteger(output) || output < 0) return;
+      await settle(Math.ceil(input * 2.5) + output * 5);
+    },
   };
 }

@@ -42,6 +42,12 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
   const candidate = branch && branch.chain === ticket.chain ? branch : undefined;
   const detected = matchingStores.find(s => !ticket.branchUnclear &&
     s.id === (ticket.branchId ? candidate?.id : ticket.chain) && (!preferred || preferred === s.id));
+  // Never feed a suggestion into detection or auto-save. Only the shopper can accept it.
+  const possible = matchingStores.filter(s => s.id !== ticket.chain &&
+    (ticket.branchHint === undefined || ticket.branchHint === s.id) &&
+    (!ticket.formatHint || ticket.formatHint === directoryStore(s.id)?.format));
+  const suggestion = !manual && !ticket.branchId && possible.length === 1 &&
+    (!preferred || preferred === possible[0].id) ? possible[0] : undefined;
   const [storeId, setStore] = useState(manual ? preferred || (stores.length === 1 ? stores[0].id : "") : detected?.id ?? "");
   const store = stores.find(s => s.id === storeId);
   const unsaved = candidate && !stores.some(s => s.id === candidate.id) ? candidate : undefined;
@@ -213,6 +219,13 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
   }}>
     <fieldset className="grid min-w-0 gap-3" disabled={busy}>
       <legend className="sr-only">Controleer het kasticket</legend>
+      {!store && suggestion && <div className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
+        <p className="font-medium">Was je bij deze winkel?</p>
+        <Button type="button" className="h-auto min-h-11 whitespace-normal break-words"
+          onClick={() => chooseStore(suggestion.id)}>
+          <CheckCircle2 className="shrink-0" />Ja, {suggestion.name}
+        </Button>
+      </div>}
       <label className="grid min-w-0 gap-1 font-medium">Winkel
         <select ref={storeInput} className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base" required
           value={store?.id ?? ""} onChange={event => chooseStore(event.target.value)}>
@@ -226,7 +239,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
           {onAddBranch && <Button type="button" className="h-auto min-h-11 whitespace-normal" disabled={!online} onClick={() => addStore(unsaved.id)}>
             <Plus />Toevoegen aan gezinsfavorieten
           </Button>}
-        </div> : ticket.chain && (matchingStores.length > 0
+        </div> : !suggestion && ticket.chain && (matchingStores.length > 0
           ? <p role="status">Bij welke {ticket.chain} heb je gewinkeld? Kies de vestiging.</p>
           : <p role="status">We lazen {ticket.chain}. Die winkel staat niet bij jullie favorieten.</p>)}
         {onAddBranch ? <details className="min-w-0" open={!stores.length && !unsaved}>

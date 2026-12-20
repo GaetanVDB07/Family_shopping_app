@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { handleReceiptScan, receiptAiEnabled } from "../server/api/receipt-scan";
 import { HttpError, type ApiResponse } from "../server/api/http";
 import { getUserFamilyMembership } from "../server/api/grocery-lock";
@@ -134,6 +135,59 @@ it.each([
   expect(ticket.branchId).toBeUndefined();
   expect(ticket.branchUnclear).toBe(true);
   expect(JSON.stringify(ticket)).not.toMatch(/STATIESTRAAT|8810|private address|Aalter/);
+});
+const gits = { city: "Gits", postcode: "8830", street: "Stationsstraat 12", format: "Proxy" };
+it.each(["Proxy", "Delhaize", "Proxy Delhaize"])("recognises Gits printed as %s on a single scan", async format => {
+  const ticket = await read({ chain: "Delhaize", branch: { ...gits, format } });
+  expect(ticket.branchId).toBe("Delhaize:be-10043547");
+  expect(JSON.stringify(ticket)).not.toMatch(/Stationsstraat|8830/);
+  expect(api).toHaveBeenCalledOnce();
+});
+it("offers only a hint for partial or uncertain location data", async () => {
+  for (const fields of [{ branch: { ...gits, street: null } }, { branch: gits, uncertainFields: ["branch"] }]) {
+    const ticket = await read({ chain: "Delhaize", ...fields });
+    expect(ticket).toMatchObject({ branchHint: "Delhaize:be-10043547", branchUnclear: true });
+    expect(ticket.branchId).toBeUndefined();
+    expect(JSON.stringify(ticket)).not.toMatch(/Stationsstraat|8830/);
+  }
+});
+
+const rejectedResponse = (status: number, error: object) => ({
+  ok: false, status, json: async () => ({ error: { message: "private", ...error } }),
+});
+it.each([
+  [429, { type: "insufficient_quota", code: "credit_balance_exhausted" }, 424],
+  [429, { code: "insufficient_quota" }, 424],
+  [429, { code: "rate_limit_exceeded" }, 429],
+  [401, { type: "invalid_request_error" }, 502],
+  [400, { type: "invalid_request_error" }, 502],
+] as const)("releases only the rejected call's reservation for %i %o", async (status, error, expected) => {
+  const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+  api.mockResolvedValueOnce(rejectedResponse(status, error));
+  await expect(scan()).rejects.toMatchObject({ status: expected, message: expect.not.stringContaining("private") });
+  expect(api).toHaveBeenCalledOnce();
+  expect(execute).toHaveBeenCalledTimes(2);
+  const release = new PgDialect().sqlToQuery(execute.mock.calls[1][0]);
+  expect(release.sql).toContain("used_micro_usd = used_micro_usd +");
+  expect(release.params).toEqual([-60000, "2026-12-01"]);
+  expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+  log.mockRestore();
+});
+it("keeps all uncertain charges and never uses provider output as a refund instruction", async () => {
+  api.mockResolvedValueOnce(rejectedResponse(500, { type: "invalid_request_error" }))
+    .mockResolvedValueOnce({ ok: false, status: 429, json: async () => { throw new Error("not JSON"); } })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ usage: "rejected" }) })
+    .mockRejectedValueOnce(new Error("network"));
+  for (const status of [502, 429, 502, 502]) await expect(scan()).rejects.toMatchObject({ status });
+  expect(execute).toHaveBeenCalledTimes(4);
+});
+it("releases a refused verification but preserves the first read and its charge", async () => {
+  reply({ ...clean, total: 305 });
+  api.mockResolvedValueOnce(rejectedResponse(429, { code: "credit_balance_exhausted" }));
+  expect(await scan()).toMatchObject({ total: 305, lines: [{ cents: 315 }] });
+  expect(api).toHaveBeenCalledTimes(2);
+  const params = execute.mock.calls.map(([q]) => new PgDialect().sqlToQuery(q).params[0]);
+  expect(params).toEqual([60000, -48662, 60000, -60000]);
 });
 it("fails closed on errors and incomplete results, without retries or leaking upstream details", async () => {
   api.mockResolvedValueOnce({ ok: false, status: 401 })
