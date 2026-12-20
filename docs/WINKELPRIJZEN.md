@@ -63,7 +63,9 @@ Oude prijswaarnemingen uit eerdere versies worden niet achteraf als uitgaven geb
 
 ## Prijzen op de boodschappenlijst
 
-Bij het typen verschijnen bekende producten en wekelijkse suggesties. **Menu → Tips** beheert herinneringen. De lijst toont de laatst bekende normale prijzen per favoriete winkel wanneer de barcode of productnaam eenduidig overeenkomt. In **Winkelmodus** zie je een schatting met het aantal producten waarvoor nog een prijs ontbreekt. Een ingevulde totaalprijs krijgt voorrang. Voor aantallen in stuks kan Shopy de bekende prijs per verpakking vermenigvuldigen. Een schatting telt niet automatisch als uitgave.
+Bij het typen verschijnen bekende producten en wekelijkse suggesties. **Menu → Tips** beheert herinneringen. De lijst toont de laatst bekende normale prijzen per favoriete winkel wanneer de barcode of productnaam eenduidig overeenkomt. Ook producten die al op de lijst staan krijgen een schatting. Bovenaan zie je het geschatte totaal van de hele lijst, inclusief afgevinkte producten. Het aantal producten zonder prijs staat ernaast. Een ingevulde totaalprijs krijgt voorrang. Een schatting telt niet als uitgave.
+
+Staat er bijvoorbeeld **Koffie** op de lijst en kent Shopy verschillende verpakkingen? Tik op **Prijs kiezen**, kies **Koffie 250 g** en tik op **Opslaan**. Je gezin ziet de nieuwe naam op dezelfde regel. Bij twee pakken van € 3,25 verschijnt een schatting van € 6,50. Laat de totaalprijs leeg om latere kasticketprijzen te blijven volgen. Je kunt ook via het potlood een deel van een productnaam typen om suggesties te zoeken. Shopy verandert de naam pas als je opslaat.
 
 Voor elk product in elke favoriete winkel gebruikt Shopy de laatste gewone kasticketprijs van je gezin. Die blijft meetellen, ook na 30 dagen. Bij oudere prijzen staat de aankoopdatum. De aankoopdatum bepaalt welk ticket het recentst is. Bij gelijke datum telt de laatst ingevoerde prijs. Kortingen blijven zichtbaar in de geschiedenis.
 
