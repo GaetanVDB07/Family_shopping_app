@@ -2,7 +2,7 @@ import { createContext } from "react";
 import type { ShoppingData } from "@shared/shopping";
 import { compareStorePrices, familyStores, recentPrice, usablePrice, type StorePrice } from "@shared/store-prices";
 import { brusselsDate } from "@shared/product";
-import { knownProduct, packageCount, productKey } from "@shared/receipt-matching";
+import { receiptLookup, packageCount, priceKey, productKey } from "@shared/receipt-matching";
 import { formatEuro } from "./euro";
 
 type Item = { name: string; barcode?: string | null; quantity?: string | null; unit?: string | null };
@@ -14,6 +14,7 @@ const gtin = (barcode: string) => barcode.padStart(14, "0");
 
 export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
   const stores = familyStores(data);
+  const knownProduct = receiptLookup(data.aliases);
   const names = new Map<string, Price[]>();
   const codes = new Map<string, Price[]>();
   const known = new Map<string, Set<string>>();
@@ -25,23 +26,23 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
   // Aliases are learned from receipts. A shelf price was named by the family itself.
   const observed = (rows: StorePrice[] = []): Price[] => rows
     .filter(row => usablePrice(row, today) && stores.some(s => s.id === row.store))
-    .map(row => ({ ...row, ...(row.source === "receipt" && knownProduct(row, row.store, data.aliases)),
+    .map(row => ({ ...row, ...(row.source === "receipt" && knownProduct(row, row.store)),
       printed: productKey(row.name) }));
   // The server leaves promotions out of priceHints. They are no regular price, but
   // a second barcode seen there still makes a name ambiguous.
   for (const { name, barcode } of observed([...(data.priceHints ?? []), ...(data.storePrices ?? [])])) {
     if (!barcode) continue;
-    const key = productKey(name);
+    const key = priceKey(name);
     known.set(key, (known.get(key) ?? new Set()).add(gtin(barcode)));
   }
   for (const price of observed(data.priceHints ?? data.storePrices).sort(compareStorePrices)) {
     if (price.discounted) continue;
-    add(names, productKey(price.name), price);
+    add(names, priceKey(price.name), price);
     if (price.barcode) add(codes, gtin(price.barcode), price);
   }
   // A barcode match is never mixed with prices that merely share the name.
   function candidates(item: Item) {
-    const key = productKey(item.name);
+    const key = priceKey(item.name);
     const byName = names.get(key) ?? [];
     const barcodes = [...(known.get(key) ?? [])];
     if (item.barcode) {
@@ -72,7 +73,8 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
     },
     label(item: Item) {
       return lookup(item).map(row => row.storeName + " " + formatEuro(row.cents) +
-        (recentPrice(row.day, today) ? "" : " (" + row.day.split("-").reverse().join("/") + ")")).join(" · ");
+        (row.source === "shelf" ? " (rekprijs)" : recentPrice(row.day, today) ? "" :
+          " (kasticket " + row.day.split("-").reverse().join("/") + ")")).join(" · ");
     },
   };
 }

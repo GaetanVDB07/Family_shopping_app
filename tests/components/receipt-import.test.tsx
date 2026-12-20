@@ -248,6 +248,7 @@ it("keeps a pending save bound to its photo and ignores duplicate submissions", 
   onAction.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
   await startScan({ ...sample, day: brusselsDate(), total: 109 });
   const save = await screen.findByRole("button", { name: /Bewaren…/ });
+  fireEvent.click(screen.getByText("Foto bekijken"));
   expect(screen.getByRole("button", { name: "Uitsnede wijzigen" })).toBeDisabled();
   const another = screen.getByRole("button", { name: "Andere foto" });
   expect(another).toBeDisabled();
@@ -417,4 +418,47 @@ it("offers a new photo or manual entry after recognition fails without saving", 
   await waitFor(() => expect(screen.getByLabelText("Product 1")).toHaveValue(""));
   expect(screen.getByRole("button", { name: "Kasticket bewaren" })).toBeDisabled();
   expect(onAction).not.toHaveBeenCalled();
+});
+
+it("keeps the original line numbers, signed adjustments and hidden prices when checking a long ticket", async () => {
+  const { onAction } = openTicket();
+  await startScan({ ...sample, day: brusselsDate(), total: 565, hasDiscount: true,
+    adjustments: [{ kind: "discount", cents: 100 }, { kind: "deposit", cents: 25 }, { kind: "return", cents: 10 }],
+    lines: [{ name: "Melk", cents: 100 }, { name: "Witloof", cents: 200, warning: "Moeilijk leesbaar" },
+      { name: "Thee", cents: 150, discounted: true }, { name: "Peren", cents: 200 }] });
+  await screen.findByText("2 producten te controleren");
+  expect(screen.queryByText("Peren")).toBeNull();
+  expect(screen.getByLabelText("Regel 2 bewaren")).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText("Regel 2 bewaren"));
+  fireEvent.change(screen.getByLabelText("Product 2"), { target: { value: "Witloof 500 g" } });
+  expect(screen.getByLabelText("Product 2")).toHaveValue("Witloof 500 g");
+  fireEvent.click(screen.getByText("Alle 4 producten tonen"));
+  expect(screen.getByText("Peren")).toBeVisible();
+  const save = screen.getByRole("button", { name: "Kasticket bewaren" });
+  expect(save).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(/Controleer de aparte bedragen/));
+  fireEvent.click(save);
+  await screen.findByText("Opgeslagen");
+  expect(onAction.mock.calls[0][0]).toMatchObject({ totalCents: 565, lines: [
+    { name: "Melk", cents: 100 }, { name: "Witloof 500 g", cents: 200 },
+    { name: "Thee", cents: 150, discounted: true }, { name: "Peren", cents: 200 },
+  ] });
+});
+
+it("never resubmits a recovered scan automatically or sends the photo again", async () => {
+  const onAction = vi.fn();
+  const onClose = vi.fn();
+  const resume = { ticket: sparTicket(), storeId: "spar-lichtervelde", pricesOnly: false, links: {}, day: brusselsDate(),
+    lines: [{ name: "Melk", amount: "1,09", quantity: "1", barcode: "", selected: true, discounted: false }] };
+  render(<ReceiptImport resume={resume} draftKey="local-draft" familyId="demo" preferred=""
+    shopping={{ ...defaultShopping, aiReceipts: true, favoriteStores: ["SPAR"], sparStore: "spar-lichtervelde" }}
+    onAction={onAction} onRetry={vi.fn()} onClose={onClose} online />);
+  expect(await screen.findByLabelText("Product 1")).toHaveValue("Melk");
+  expect(onAction).not.toHaveBeenCalled();
+  expect(apiRequest).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Concept wissen"));
+  expect(localStorage.getItem("local-draft")).toBeTruthy();
+  fireEvent.click(screen.getByText("Ja, concept wissen"));
+  expect(localStorage.getItem("local-draft")).toBeNull();
+  expect(onClose).toHaveBeenCalledOnce();
 });

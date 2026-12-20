@@ -1,4 +1,4 @@
-# Winkelprijzen in Shopy 1.26.1
+# Winkelprijzen in Shopy 1.27
 
 ## Winkels van je familie
 
@@ -15,11 +15,21 @@ Zonder vestiging bewaart de app prijzen per keten. Bij een andere vestiging of e
 1. Tik online op **Kasticket toevoegen**. Kies of maak een foto van maximaal 20 MB. Schuif de lijn onder het totaal en boven de betaalgegevens. Tik op **Met OpenAI Terra scannen** of kies **Zelf invullen**.
 2. Bij een duidelijke bon van vandaag verwerkt Shopy het ticket automatisch als winkel, aantallen en totaal kloppen en er geen kortingen of onzekere regels zijn. Zijn er producten op je lijst, dan moet elke regel eenduidig overeenkomen. Shopy kiest een vestiging alleen bij één passende winkel met dezelfde keten, postcode, straat en huisnummer. Een leesbare gemeente of specifieke winkelformule moet ook kloppen. Bij een volledig adres kan zowel **Proxy**, **Proxy Delhaize** als **Delhaize** naar dezelfde Proxy verwijzen. Een uitdrukkelijke vermelding van **AD Delhaize** past daar niet bij.
    Bij een onvolledig adres kan Shopy één passende gezinsfavoriet voorstellen. Tik op **Ja, …** om te kiezen of gebruik de keuzelijst voor een andere winkel. Controleer en bewaar het ticket daarna zelf. Een beheerder kan ook een nieuwe winkel rechtstreeks vanuit het ticket toevoegen aan de gezinsfavorieten.
-3. Bij twijfel controleer je de winkel, datum en **Betaald totaal**. Controleer het eindbedrag ook als er leeggoed of een algemene korting op de bon staat. Zonder leesbaar totaal telt Shopy alleen de aangevinkte regels op. Een herkend of zelf ingevuld totaal blijft staan als je regels uitvinkt.
+3. Bij twijfel controleer je de winkel, datum en **Betaald totaal**. Tik op het potlood om de samenvatting te wijzigen. Zonder leesbaar totaal gebruikt Shopy de aangevinkte regels en de leesbare aparte bedragen als schatting. Controleer die altijd. Een herkend of zelf ingevuld totaal blijft staan als je regels uitvinkt.
 4. Tik op een product om aantal, prijs per verpakking, actieprijs of barcode aan te passen. Onzekere regels staan standaard uit. Kies bij **Op je lijst** het bijbehorende product. Shopy onthoudt afwijkende productnamen per familie en winkel. Een ticket van een eerdere dag laat de openstaande producten van vandaag ongemoeid.
 5. Tik op **Kasticket bewaren**. Het betaalde totaal telt één keer mee. Aangevinkte regels worden als prijzen bijgehouden, maximaal 100 per ticket. Vink **Alleen prijzen bewaren** aan als je het budget en de lijst ongemoeid wilt laten.
 
-Bij een gelijkaardige naam kan Shopy **Koppel aan …** voorstellen. Zo kan **MELK VOLLE 1L** passen bij **Volle melk** op je lijst. Je beslist zelf of het klopt. Pas als je de koppeling bevestigt en het ticket bewaart, kan Shopy de naam bij die winkel onthouden. Verschillende barcodes, tegenstrijdige verpakkingen of meerdere mogelijke producten geven geen suggestie.
+Op langere tickets zie je eerst de regels die aandacht vragen, bijvoorbeeld een onzekere prijs, een actie of een voorgestelde koppeling. Met **Alle … producten tonen** controleer je ook de andere regels. Herhaalde aankopen blijven aparte regels. Verschillende gewone prijzen voor hetzelfde product op één ticket vragen om controle.
+
+Een korting op het hele mandje, waarborg en teruggebracht leeggoed staan apart. Ze wijzigen de prijs per product niet. Een korting op één product zit al in de nettoprijs van die regel. Controleer de aparte bedragen en het gedrukte totaal vóór je bewaart. In de uitgaven blijft het betaalde totaal staan. De aparte bedragen worden niet als product of als afzonderlijke uitgave opgeslagen.
+
+Bij een gelijkaardige naam kan Shopy **Koppel aan …** voorstellen. Zo kan **MELK VOLLE 1L** passen bij **Volle melk** op je lijst. Je beslist zelf of het klopt. Pas als je de koppeling bevestigt en het ticket bewaart, kan Shopy de naam bij die winkel onthouden. Verschillende barcodes, tegenstrijdige verpakkingen of meerdere mogelijke producten geven geen suggestie. Voor prijzen en geleerde namen herkent Shopy ook gelijkwaardige maten, zoals **250 g** en **0,25 kg**. Een fles van **1 l** blijft apart van **2 × 500 ml**.
+
+## Een onderbroken scan hervatten
+
+Zodra de scan producten oplevert, bewaart Shopy de herkende gegevens en je wijzigingen tijdelijk in de browser. Er is één concept per account, gezin en lijst op dat toestel. De foto blijft buiten het concept. Een scan die nog loopt en handmatige invoer kun je niet hervatten.
+
+Tik binnen 24 uur na je laatste wijziging op **Kasticket hervatten**. Je hoeft geen nieuwe foto te sturen. Controleer je gegevens en bewaar het ticket zelf zodra je verbinding hebt. Een concept telt niet mee voor het budget. Een bevestiging dat het om een aparte aankoop gaat, moet je opnieuw geven. Met **Concept wissen** kun je opnieuw beginnen. Bij bewaren, afmelden of het verlies van toegang tot een gezin wordt het bijbehorende concept gewist. Als de browser geen gegevens kan opslaan, laat Shopy een waarschuwing zien.
 
 ## Een bewaard kasticket verbeteren
 
@@ -88,7 +98,7 @@ Bij ingeschakelde AI kies je per foto. Schuif de lijn onder het totaal en boven 
 
 Als de eerste scan mislukt, verschijnt een waarschuwing. Er wordt niets geboekt. De foto blijft in het venster staan. Tik op **Opnieuw scannen met Terra** of **Zelf invullen**.
 
-Als de productregels samen afwijken van het gedrukte totaal, kan Shopy dezelfde uitsnede één keer extra naar Terra sturen. Terra leest de datum en de bedragen opnieuw zonder de eerdere uitkomst te zien. Ook deze controle telt mee voor het maandbudget. Bij een ontbrekend totaal, een lege scan of een afgekapt ticket slaat Shopy de extra controle over.
+Als de productregels samen afwijken van het gedrukte totaal, kan Shopy dezelfde uitsnede één keer extra naar Terra sturen. Terra leest de datum en de bedragen opnieuw zonder de eerdere uitkomst te zien. Ook deze controle telt mee voor het maandbudget. Bij een ontbrekend totaal, een lege scan, een afgekapt ticket of aparte bedragen zoals waarborg slaat Shopy de extra controle over.
 
 Leest Terra precies één gewone productprijs anders en kloppen het aantal regels, het gedrukte totaal en de nieuwe som? Shopy toont de voorgestelde prijs bij die regel. Controleer de regel op de foto en bevestig vóór het bewaren. Bij meerdere verschillen, onvoldoende budget of een mislukte controle blijven de eerste gegevens staan om zelf na te kijken.
 

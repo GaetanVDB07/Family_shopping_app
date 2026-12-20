@@ -2,6 +2,7 @@ import type { GroceryItem } from "@shared/schema";
 import { clearFamilySnapshot } from "./family-snapshot";
 import { purgeQueuedGroceryMutations } from "./offline-grocery-queue";
 import { listCacheKey } from "./shopping-lists";
+import { purgeReceiptDrafts } from "./receipt-draft-key";
 
 function cachePrefix(userId: string) {
   return `grocery-items-cache:v2:${encodeURIComponent(userId)}:`;
@@ -20,6 +21,7 @@ function removeSnapshot(key: string) {
 }
 
 export function purgeGrocerySnapshots(userId: string) {
+  purgeReceiptDrafts(userId);
   const prefix = cachePrefix(userId);
   const lists = listCacheKey(userId, "");
   try {
@@ -39,6 +41,7 @@ export function purgeGrocerySnapshots(userId: string) {
 }
 
 export function purgeOfflineGroceryFamily(familyId: string, userId: string) {
+  purgeReceiptDrafts(userId, familyId);
   removeSnapshot(listCacheKey(userId, familyId));
   removeSnapshot(cacheKey(familyId, userId));
   purgeQueuedGroceryMutations(familyId, userId);

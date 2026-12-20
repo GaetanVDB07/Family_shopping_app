@@ -21,7 +21,7 @@ function scan(body: unknown = { jpeg }) {
 }
 type Row = { name: string; quantity: number | null; unitCents: number | null; netCents: number | null; discounted: boolean; uncertain: boolean };
 const item: Row = { name: "Gouda", quantity: 1, unitCents: null, netCents: 315, discounted: false, uncertain: false };
-const clean = { day: "2026-12-15", chain: "SPAR", branch: null, total: 315, uncertainFields: [], hasDiscount: false, truncated: false, items: [item] };
+const clean = { day: "2026-12-15", chain: "SPAR", branch: null, total: 315, uncertainFields: [], hasDiscount: false, adjustments: [], truncated: false, items: [item] };
 const address = { format: "SPAR", city: "LICHTERVELDE", street: "STATIESTRAAT 69", postcode: "8810" };
 function reply(...texts: unknown[]) {
   api.mockResolvedValueOnce({ ok: true, json: async () => ({
@@ -35,7 +35,7 @@ async function read(data: object) {
 }
 // Mirrors the facts in the draft that the app needs before it saves without review.
 function savesItself(ticket: Ticket) {
-  return !!ticket.chain && ticket.day === "2026-12-15" && !ticket.hasDiscount && !ticket.truncated && ticket.lines.length > 0 &&
+  return !!ticket.chain && ticket.day === "2026-12-15" && !ticket.hasDiscount && !ticket.adjustments?.length && !ticket.truncated && ticket.lines.length > 0 &&
     ticket.lines.every(line => line.name && line.cents && !line.warning && !line.discounted && !line.rechecked) &&
     ticket.total === ticket.lines.reduce((sum, line) => sum + line.cents * (line.quantity ?? 1), 0);
 }
@@ -110,6 +110,26 @@ it("returns a review draft with unit prices and flags uncertain amounts", async 
     text: { format: { strict: true, type: "json_schema" } },
     input: [{ content: [{ type: "input_image", detail: "high", image_url: "data:image/jpeg;base64," + jpeg }] }],
   });
+});
+it("keeps basket discounts and deposits out of product prices and never guesses a balancing amount", async () => {
+  const adjustments = [{ kind: "discount", cents: 100 }, { kind: "deposit", cents: 25 }, { kind: "return", cents: 10 }];
+  const ticket = await read({ total: 230, adjustments });
+  expect(ticket).toMatchObject({ adjustments, hasDiscount: true, total: 230, lines: [{ cents: 315, discounted: false }] });
+  expect(savesItself(ticket)).toBe(false);
+  const uncertain = await read({ total: 330, adjustments: [{ kind: "deposit", cents: null }] });
+  expect(uncertain.adjustments?.[0].cents).toBeNull();
+  expect(api).toHaveBeenCalledTimes(2);
+  await expect(read({ adjustments: [{ kind: "return", cents: -100 }] })).rejects.toMatchObject({ status: 502 });
+});
+it("preserves repeated products but flags conflicting ordinary prices for the same pack", async () => {
+  const first = { ...item, name: "Gouda 500g" };
+  const second = { ...item, name: "GOUDA 0,5 kg", netCents: 320 };
+  const result = await read({ items: [first, second, { ...item, name: "Gouda 250 g" }], total: 950 });
+  expect(result.lines.map(line => !!line.warning)).toEqual([true, true, false]);
+  expect(savesItself(result)).toBe(false);
+  const repeat = await read({ items: [first, first], total: 630 });
+  expect(repeat.lines).toHaveLength(2);
+  expect(savesItself(repeat)).toBe(true);
 });
 it("resolves a printed branch in the existing scan and returns only its directory key", async () => {
   const ticket = await read({ branch: address });
@@ -391,7 +411,7 @@ it("requires every safety field in the strict output format", async () => {
   const body = JSON.parse(api.mock.calls[0][1].body);
   const { schema } = body.text.format;
   expect(body.max_output_tokens).toBe(8000);
-  for (const object of [schema, schema.properties.items.items, schema.properties.branch.anyOf[0]]) {
+  for (const object of [schema, schema.properties.items.items, schema.properties.branch.anyOf[0], schema.properties.adjustments.items]) {
     expect(object.additionalProperties).toBe(false);
     expect([...object.required].sort()).toEqual(Object.keys(object.properties).sort());
   }

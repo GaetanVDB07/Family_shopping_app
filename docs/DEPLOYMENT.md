@@ -47,6 +47,10 @@ earlier periods may include days before collection began.
 
 Treat the figures as indicators. Each shopper can contribute many actions.
 Offline activity, aborted requests and failed uploads may be missing.
+From 1.27, `receipt_focus` counts scans that initially show just the lines
+needing review. `receipt_resumed` counts reopening a local draft and
+`receipt_link_accepted` counts taps on a suggested product link. None of
+these indicates a completed purchase. The report contains daily counts only.
 The app counts each finished scan attempt, including retries. A readable scan
 can still require review. Accepting an installation prompt does not confirm
 that the operating system installed the app. No billing or access decisions

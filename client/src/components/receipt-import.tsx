@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, ImagePlus, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Camera, CheckCircle2, ImagePlus, Pencil, Plus } from "lucide-react";
 import { barcodePattern, brusselsDate, sameBarcode } from "@shared/product";
-import { knownProduct, packageCount, receiptItemSnapshot, sameReceiptItem, suggestedProduct, uniqueProduct } from "@shared/receipt-matching";
+import { receiptLookup, packageCount, receiptItemSnapshot, sameReceiptItem, suggestedProduct, uniqueProduct } from "@shared/receipt-matching";
 import { familyStores } from "@shared/store-prices";
 import { directoryStore, searchStores, type DirectoryStore } from "@shared/store-directory";
 import { trackUsage } from "@/lib/usage";
 import type { ShoppingAction, ShoppingData } from "@shared/shopping";
 import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
-import type { Ticket } from "@shared/receipt";
+import { adjustmentTotal, type Ticket } from "@shared/receipt";
+import { clearReceiptDraft, writeReceiptDraft, type DraftLine as Draft, type ReceiptDraft } from "@/lib/receipt-draft";
 import type { ShoppingToolsProps } from "./shopping-tools";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -16,11 +17,12 @@ import { CameraReader } from "./barcode-scanner";
 import { AiReceipt } from "./ai-receipt";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 
-type Draft = { name: string; amount: string; barcode: string; discounted: boolean; selected: boolean; warning?: string; quantity: string };
+const adjustmentLabels = { discount: "Korting op de hele aankoop", deposit: "Waarborg", return: "Teruggebracht leeggoed" };
 const validQuantity = (value: string) => /^[1-9]\d{0,2}$/.test(value);
 type Props = Pick<ShoppingToolsProps, "shopping" | "onAction" | "online" | "familyId"> & {
   items?: ShoppingToolsProps["items"]; listId?: string | null;
-  file: File; preferred: string; onRetry: () => void; onClose: () => void;
+  file?: File; preferred: string; onRetry: () => void; onClose: () => void;
+  draftKey?: string; resume?: ReceiptDraft;
   onAddBranch?: (id: string) => Promise<void>;
 };
 
@@ -31,7 +33,7 @@ function branchLabel(branch: DirectoryStore) {
   return [`${branch.format} ${branch.city}`, address].filter(Boolean).join(" · ");
 }
 
-function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, done, onClose, items = [], listId = null, manual, busy, setBusy }: Props & {
+function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, done, onClose, items = [], listId = null, manual, busy, setBusy, draftKey, resume }: Props & {
   busy: boolean; setBusy: (busy: boolean) => void;
   ticket: Ticket; done: (message: string, duplicate?: boolean) => void; manual: boolean;
 }) {
@@ -48,16 +50,16 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     (!ticket.formatHint || ticket.formatHint === directoryStore(s.id)?.format));
   const suggestion = !manual && !ticket.branchId && possible.length === 1 &&
     (!preferred || preferred === possible[0].id) ? possible[0] : undefined;
-  const [storeId, setStore] = useState(manual ? preferred || (stores.length === 1 ? stores[0].id : "") : detected?.id ?? "");
+  const [storeId, setStore] = useState(resume?.storeId ?? (manual ? preferred || (stores.length === 1 ? stores[0].id : "") : detected?.id ?? ""));
   const store = stores.find(s => s.id === storeId);
   const unsaved = candidate && !stores.some(s => s.id === candidate.id) ? candidate : undefined;
   const [query, setQuery] = useState("");
   const results = !store && onAddBranch && query.trim().length >= 2 ? searchStores(query, 5) : [];
   const [branchError, setBranchError] = useState("");
-  const [day, setDay] = useState(ticket.day);
-  const [totalText, setTotalText] = useState<string>();
-  const [pricesOnly, setPricesOnly] = useState(false);
-  const [links, setLinks] = useState<Record<number, Link | null>>({});
+  const [day, setDay] = useState(resume?.day ?? ticket.day);
+  const [totalText, setTotalText] = useState(resume?.totalText);
+  const [pricesOnly, setPricesOnly] = useState(resume?.pricesOnly ?? false);
+  const [links, setLinks] = useState<Record<number, Link | null>>(resume?.links ?? {});
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const saving = useRef(false);
   const [error, setError] = useState("");
@@ -72,26 +74,32 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     setLines(old => old.map((line, i) => i === camera ? { ...line, barcode } : line));
     stopCamera();
   }, [camera, stopCamera]);
-  const [lines, setLines] = useState<Draft[]>(() => ticket.lines.map(line => ({
+  const [lines, setLines] = useState<Draft[]>(() => resume?.lines ?? ticket.lines.map(line => ({
     name: line.name, amount: priceInputValue(line.cents || null), barcode: "", quantity: String(line.quantity ?? 1),
     discounted: line.discounted ?? line.warning === "Mogelijke korting",
     selected: !line.warning, warning: line.warning,
   })));
+  const [backupFailed, setBackupFailed] = useState(false);
+  useEffect(() => {
+    if (!draftKey || manual) return;
+    setBackupFailed(!writeReceiptDraft(draftKey, { ticket, day, storeId, totalText, pricesOnly, links, lines }));
+  }, [draftKey, manual, ticket, day, storeId, totalText, pricesOnly, links, lines]);
   const today = brusselsDate();
   const selected = lines.filter(l => l.selected);
   // Only a printed or explicitly entered total can cover unreviewed lines.
   const estimated = ticket.total == null && totalText === undefined;
   const sum = (estimated ? selected : lines).reduce((n, l) => n + (parsePriceCents(l.amount) ?? 0) *
-    (validQuantity(l.quantity) ? Number(l.quantity) : 0), 0);
+    (validQuantity(l.quantity) ? Number(l.quantity) : 0), adjustmentTotal(ticket.adjustments));
   const total = totalText === undefined ? ticket.total ?? sum : parsePriceCents(totalText, 99_999_999);
   const separate = !pricesOnly && confirmed?.store === storeId && confirmed.day === day && confirmed.total === total;
   const candidates = items.filter(item => item.id > 0 && !shopping.linkedItems?.includes(item.id) &&
     (item.completed ? item.completedAt && brusselsDate(new Date(item.completedAt)) === day : today === day));
+  const knownProduct = useMemo(() => receiptLookup(shopping.aliases), [shopping.aliases]);
   const matches = lines.map((line, index) => {
     if (!line.selected || pricesOnly) return;
     const link = links[index];
     if (link !== undefined) return link ? candidates.find(c => c.id === link.id && sameReceiptItem(c, link)) : undefined;
-    const product = knownProduct(line, storeId, shopping.aliases);
+    const product = knownProduct(line, storeId);
     const match = uniqueProduct(product, candidates);
     if (match && (match.completed || packageCount(match) === Number(line.quantity))) return match;
   });
@@ -103,13 +111,25 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     ? "Verschil van " + formatEuro(Math.abs(sum - total))
     : ticket.truncated ? "Onvolledig ticket"
     : rechecked >= 0 ? "Controleer de nieuwe prijs op regel " + (rechecked + 1)
-    : !manual && ticket.total == null ? "Geen ticketbedrag herkend" : "";
+    : !manual && ticket.total == null ? "Geen ticketbedrag herkend"
+    : ticket.adjustments?.length ? "Controleer de aparte bedragen" : "";
   const staleLink = (index: number) => !pricesOnly && !!links[index] && !matches[index];
   const invalidIndex = lines.findIndex((line, index) => line.selected && (
     staleLink(index) || !line.name.trim() || !validQuantity(line.quantity) || !parsePriceCents(line.amount) ||
     (line.barcode && !barcodePattern.test(line.barcode))));
-  const valid = (pricesOnly || (!!total && total <= 99_999_999)) && (!reason || checked) && selected.length > 0 && invalidIndex < 0;
+  const valid = (pricesOnly || (!!total && total > 0 && total <= 99_999_999)) && (!reason || checked) && selected.length > 0 && invalidIndex < 0;
   const compact = ticket.lines.length > 3;
+  // Keep the original line numbers and don't hide the active field after an edit.
+  const [showAll, setShowAll] = useState(false);
+  const [initialReview] = useState(() => lines.map((line, i) =>
+    !!(line.warning || line.discounted || ticket.lines[i]?.rechecked || suggestions[i] || !line.selected)));
+  const review = lines.map((line, i) => initialReview[i] || !line.selected || i >= ticket.lines.length ||
+    i === invalidIndex || staleLink(i) || expanded.has(i) || !!suggestions[i]);
+  const reviewCount = review.filter(Boolean).length;
+  const canFocus = compact && reviewCount > 0 && reviewCount < lines.length;
+  const focused = canFocus && !showAll;
+  const [editDetails, setEditDetails] = useState(!compact || !storeId || !day || !total || estimated || sum !== total || pricesOnly);
+  const summary = !editDetails && store && day && day <= today && total && !pricesOnly;
   const missing = !store ? "Kies een winkel" : !day || day > today ? "Controleer de aankoopdatum" :
     invalidIndex >= 0 ? "Controleer regel " + (invalidIndex + 1) : !selected.length ? "Vink een product aan" : "";
   const firstProblem = useRef<HTMLDivElement>(null);
@@ -117,6 +137,8 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
   const dayInput = useRef<HTMLInputElement>(null);
   const change = (i: number, patch: Partial<Draft>) => {
     setChecked(false);
+    if (!focused) setShowAll(true);
+    if (compact) setExpanded(old => new Set(old).add(i));
     if ("name" in patch || "barcode" in patch || "quantity" in patch) {
       setLinks(old => { const next = { ...old }; delete next[i]; return next; });
     }
@@ -193,7 +215,8 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    if (!manual && !ticket.hasDiscount && !ticket.truncated && ticket.total === sum &&
+    if (focused && !resume) trackUsage("receipt_focus");
+    if (!manual && !resume && !ticket.adjustments?.length && !ticket.hasDiscount && !ticket.truncated && ticket.total === sum &&
         detected && day === today &&
         valid && (candidates.length === 0 || (matches.every((m, i) => m && packageCount(m) === Number(lines[i].quantity)) &&
           new Set(matches).size === lines.length)) &&
@@ -206,7 +229,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     </h3>
     <p>Je gezin heeft op {day.split("-").reverse().join("/")} bij {store?.name} al {conflict.count === 1
       ? "een kasticket" : conflict.count + " kastickets"} van {formatEuro(total)} bewaard. Er is niets bijgeteld.</p>
-    <Button onClick={onClose}>Klaar</Button>
+    <Button onClick={() => { clearReceiptDraft(draftKey); onClose(); }}>Klaar</Button>
     <Button variant="outline" onClick={() => {
       setConfirmed({ store: storeId, day, total, count: conflict.count });
       setConflict(undefined);
@@ -219,6 +242,16 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
   }}>
     <fieldset className="grid min-w-0 gap-3" disabled={busy}>
       <legend className="sr-only">Controleer het kasticket</legend>
+      {backupFailed && <p role="alert">Dit toestel kan je wijzigingen niet tijdelijk bewaren. Laat het ticket open tot je klaar bent.</p>}
+      {summary ? <button type="button" className="flex min-h-11 items-center gap-3 rounded-xl bg-muted p-3 text-left"
+        onClick={() => setEditDetails(true)}>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <strong className="block">{store.name}</strong>
+          <span className="text-xs text-muted-foreground">{day.split("-").reverse().join("/")} · {lines.length} producten</span>
+        </span>
+        <strong className="tabular-nums">{formatEuro(total)}</strong>
+        <Pencil className="size-4 shrink-0" aria-label="Winkel, datum of bedrag aanpassen" />
+      </button> : <>
       {!store && suggestion && <div className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
         <p className="font-medium">Was je bij deze winkel?</p>
         <Button type="button" className="h-auto min-h-11 whitespace-normal break-words"
@@ -271,22 +304,39 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
           onChange={event => { setTotalText(event.target.value); setChecked(false); }} />
         <span className="text-xs text-muted-foreground">{estimated
           ? "Geschat uit de aangevinkte regels. Controleer het betaalde bedrag." : "Dit bedrag telt één keer mee voor je gezin."}</span>
-        {(!total || total > 99_999_999) && <span role="alert">Vul het betaalde bedrag in.</span>}
+        {(!total || total < 0 || total > 99_999_999) && <span role="alert">Vul het betaalde bedrag in.</span>}
       </label>}
       <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5 accent-primary"
         checked={pricesOnly} onChange={e => { setPricesOnly(e.target.checked); setChecked(false); }} />
         Alleen prijzen bewaren</label>
+      </>}
       {ticket.total != null && !!total && sum !== total && <p role="status" className="rounded-lg bg-muted p-3">
         Ticketbedrag {formatEuro(total)}, regels samen {formatEuro(sum)}. Controleer ontbrekende regels, aantallen en korting.
       </p>}
-      {ticket.hasDiscount && <p className="font-medium">Controleer de actieprijs en de korting per product.</p>}
+      {!!ticket.adjustments?.length && <div className="grid gap-1 rounded-lg bg-muted p-3">
+        {ticket.adjustments.map((row, i) => <div key={i} className="flex justify-between gap-2">
+          <span>{adjustmentLabels[row.kind]}</span>
+          <strong className="shrink-0 tabular-nums">{row.cents == null ? "Onleesbaar" : formatEuro(adjustmentTotal([row]))}</strong>
+        </div>)}
+        <p className="text-xs text-muted-foreground">Alleen in het betaalde totaal. De productprijzen blijven gelijk.</p>
+      </div>}
+      {ticket.hasDiscount && (!ticket.adjustments?.some(row => row.kind === "discount") || lines.some(line => line.discounted)) &&
+        <p className="font-medium">Controleer de actieprijs en de korting per product.</p>}
       {ticket.truncated && <p role="status">Alleen de eerste 100 regels zijn ingelezen.</p>}
       <div>
-        <h3 className="font-semibold">{lines.length === 1 ? "1 product" : lines.length + " producten"}</h3>
-        <p className="text-xs text-muted-foreground">{compact ? "Tik op een regel om die aan te passen." : "Controleer de prijs per verpakking."}
+        <h3 className="font-semibold">{focused ? reviewCount + (reviewCount === 1 ? " product" : " producten") + " te controleren"
+          : lines.length === 1 ? "1 product" : lines.length + " producten"}</h3>
+        <p className="text-xs text-muted-foreground">{focused ? (lines.length - reviewCount === 1 ? "1 andere regel is al aangevinkt." :
+          (lines.length - reviewCount) + " andere regels zijn al aangevinkt.") :
+          compact ? "Tik op een regel om die aan te passen." : "Controleer de prijs per verpakking."}
           {!pricesOnly && candidates.length > 0 && " Gekoppelde producten worden afgevinkt en niet dubbel geteld."}</p>
+        {canFocus && <Button type="button" className="mt-2 min-h-11 w-full" variant="outline"
+          onClick={() => { stopCamera(); setShowAll(!showAll); }}>
+          {focused ? "Alle " + lines.length + " producten tonen" : "Alleen te controleren regels tonen"}
+        </Button>}
       </div>
-      {lines.map((line, index) => compact && index < ticket.lines.length && index !== rechecked && !line.warning && !expanded.has(index)
+      {lines.map((line, index) => focused && !review[index] ? null :
+        compact && !review[index]
         ? <div key={index} className="flex min-w-0 items-center border-b py-1" tabIndex={-1}
             ref={index === Math.max(0, invalidIndex) ? firstProblem : undefined}>
             <label className="flex size-11 shrink-0 items-center">
@@ -294,7 +344,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
                 checked={line.selected} onChange={e => change(index, { selected: e.target.checked })} />
             </label>
             <button type="button" className="grid min-h-11 min-w-0 flex-1 grid-cols-[1fr_auto] items-center gap-x-2 text-left"
-              onClick={() => setExpanded(old => new Set(old).add(index))}>
+              onClick={() => { setShowAll(true); setExpanded(old => new Set(old).add(index)); }}>
               <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{line.name}</span>
               <span className="tabular-nums">{line.quantity} × {line.amount}</span>
               <span className="col-span-2 text-xs text-muted-foreground">
@@ -306,7 +356,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
         ref={index === Math.max(0, invalidIndex) ? firstProblem : undefined}
         className="grid min-w-0 gap-1 border-b pb-2">
         {index === rechecked && <p className="font-medium text-amber-800 dark:text-amber-300">
-          Regel {index + 1} · Terra las bij de tweede scan een ander bedrag. Controleer de prijs op je foto.
+          Regel {index + 1} · Terra las bij de tweede scan een ander bedrag. Controleer de prijs op je kasticket.
         </p>}
         <div className="flex min-w-0 items-center">
           <label className="flex size-11 shrink-0 cursor-pointer items-center justify-start">
@@ -335,6 +385,8 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
         {suggestions[index] && <Button type="button" variant="outline"
           className="h-auto min-h-11 whitespace-normal break-words text-left" onClick={() => {
             const item = suggestions[index]!;
+            trackUsage("receipt_link_accepted");
+            setExpanded(old => new Set(old).add(index));
             setLinks(old => ({ ...old, [index]: { id: item.id, ...receiptItemSnapshot(item) } }));
             setChecked(false);
           }}>Koppel aan {suggestions[index].name}</Button>}
@@ -345,6 +397,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
             onChange={event => {
               const item = candidates.find(c => c.id === Number(event.target.value));
               const choice = item ? { id: item.id, ...receiptItemSnapshot(item) } : null;
+              setExpanded(old => new Set(old).add(index));
               setLinks(old => ({ ...old, [index]: choice }));
               setChecked(false);
             }}>
@@ -392,6 +445,9 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
         {reason}. Ik heb de geselecteerde prijzen gecontroleerd.
       </label>}
       {error && <p role="alert">{error}</p>}
+      {selected.length > 0 && selected.length < lines.length && <p className="text-xs text-muted-foreground">
+        Je bewaart {selected.length} van de {lines.length} productprijzen.
+      </p>}
       {!online && <p role="status">Verbind opnieuw om de prijzen te bewaren.</p>}
       <Button type="submit" disabled={!store || !day || day > today || busy || !valid || !online}>
         {busy ? "Bewaren…" : separate ? "Als aparte aankoop bewaren" : !pricesOnly ? "Kasticket bewaren" : selected.length === 1 ? "1 prijs bewaren" : selected.length + " prijzen bewaren"}
@@ -401,35 +457,38 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
 }
 
 export function ReceiptImport(props: Props) {
-  const { file, onRetry, onClose } = props;
+  const { file, onRetry, onClose, resume, draftKey } = props;
   const enabled = !!props.familyId && props.shopping.aiReceipts;
-  const validPhoto = file.size <= 20 * 1024 * 1024 && file.type.startsWith("image/") && file.type !== "image/svg+xml";
+  const validPhoto = !!file && file.size <= 20 * 1024 * 1024 && file.type.startsWith("image/") && file.type !== "image/svg+xml";
   const [preview, setPreview] = useState("");
-  const [ticket, setTicket] = useState<Ticket>();
+  const [ticket, setTicket] = useState<Ticket | undefined>(resume?.ticket);
+  const [discard, setDiscard] = useState(false);
   const [saved, setSaved] = useState<{ message: string; duplicate?: boolean }>();
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
   const content = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setTicket(undefined);
+    setTicket(resume?.ticket);
     setManual(false);
     setSaved(undefined);
     content.current?.scrollTo?.(0, 0);
     const url = validPhoto ? URL.createObjectURL(file) : "";
     setPreview(url);
     return () => { if (url) URL.revokeObjectURL(url); };
-  }, [file, validPhoto]);
+  }, [file, validPhoto, resume]);
 
   const choose = !ticket && !manual;
   const unavailable = !validPhoto ? "Kies een foto van maximaal 20 MB." :
     !enabled ? "Scannen met Terra is niet beschikbaar voor je gezin. Je kunt je kasticket zelf invullen." : "";
 
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent ref={content} className="grid-cols-[minmax(0,1fr)] rounded-2xl" onInteractOutside={event => event.preventDefault()}>
       <DialogHeader className="pr-10 text-left">
-        <DialogTitle>{saved?.duplicate ? "Al verwerkt" : saved ? "Opgeslagen" : "Kasticket toevoegen"}</DialogTitle>
-        <DialogDescription>{saved ? saved.message : ticket?.lines.length ? "Controleer de herkende gegevens." :
+        <DialogTitle>{saved?.duplicate ? "Al verwerkt" : saved ? "Opgeslagen" : resume ? "Kasticket hervatten" :
+          ticket ? "Kasticket herkend" : "Kasticket toevoegen"}</DialogTitle>
+        <DialogDescription>{saved ? saved.message : resume ? "Je aanpassingen zijn hersteld. De foto is niet bewaard." :
+          ticket?.lines.length ? draftKey ? "Je kunt op dit toestel 24 uur verderwerken zonder opnieuw te scannen." : "Controleer de herkende gegevens." :
           manual ? "Vul de gegevens van je kasticket in." : unavailable ? "Kasticket handmatig toevoegen" :
           "Bij een volledige match bewaren we het bedrag en vinken we je producten af. Bij twijfel controleer je eerst."}</DialogDescription>
       </DialogHeader>
@@ -444,17 +503,32 @@ export function ReceiptImport(props: Props) {
         {preview && !choose && <details>
           <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Foto bekijken</summary>
           <img src={preview} alt="Gekozen kasticket" className="mt-2 w-full rounded-lg" />
+          {ticket && <div className="mt-2 flex flex-wrap gap-2">
+            {enabled && <Button disabled={busy} size="sm" variant="outline" onClick={() => setTicket(undefined)}>Uitsnede wijzigen</Button>}
+            <Button disabled={busy} size="sm" variant="outline" onClick={onRetry}><ImagePlus />Andere foto</Button>
+          </div>}
         </details>}
         {choose && unavailable && <p role="alert" className="text-sm">{unavailable}</p>}
-        {!manual && (unavailable || ticket) && <div className="flex flex-wrap gap-2">
-          {choose && <Button onClick={() => setManual(true)}>Zelf invullen</Button>}
-          {ticket && enabled && <Button disabled={busy} size="sm" variant="outline" onClick={() => setTicket(undefined)}>Uitsnede wijzigen</Button>}
+        {resume && <div className="flex flex-wrap gap-2">
+          {discard && <Button variant="outline" onClick={() => setDiscard(false)}>Annuleren</Button>}
+          <Button variant={discard ? "destructive" : "ghost"} disabled={busy} onClick={() => {
+            if (!discard) return setDiscard(true);
+            clearReceiptDraft(draftKey);
+            onClose();
+          }}>{discard ? "Ja, concept wissen" : "Concept wissen"}</Button>
+        </div>}
+        {choose && unavailable && <div className="flex flex-wrap gap-2">
+          <Button onClick={() => setManual(true)}>Zelf invullen</Button>
           <Button disabled={busy} size="sm" variant="outline" onClick={onRetry}><ImagePlus />Andere foto</Button>
         </div>}
         {(ticket?.lines.length || manual) ? <Review {...props} manual={manual} busy={busy} setBusy={setBusy}
           ticket={manual ? { day: ticket?.day ?? "", chain: ticket?.chain, hasDiscount: false, truncated: false,
             total: undefined, lines: [{ name: "", cents: 0 }] } : ticket!}
-          done={(message, duplicate) => { setSaved({ message, duplicate }); content.current?.scrollTo?.(0, 0); }} /> : null}
+          done={(message, duplicate) => {
+            clearReceiptDraft(draftKey);
+            setSaved({ message, duplicate });
+            content.current?.scrollTo?.(0, 0);
+          }} /> : null}
       </>}
     </DialogContent>
   </Dialog>;
