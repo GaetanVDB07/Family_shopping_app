@@ -21,7 +21,7 @@ import { usePresence } from "@/hooks/use-presence";
 import { buildPriceHints, PriceHints } from "@/lib/price-hints";
 import { brusselsDate } from "@shared/product";
 import { formatEuro } from "@/lib/euro";
-import { budgetSummary, categoryFor } from "@/lib/shopping-insights";
+import { listEstimate, categoryFor } from "@/lib/shopping-insights";
 const ShoppingTools = lazy(() => import("@/components/shopping-tools"));
 const SortableGroceryList = lazy(() =>
   import("@/components/sortable-grocery-list").then((module) => ({
@@ -639,9 +639,7 @@ export default function GroceryList() {
   }, [isOfflineData, isOnline, reorderItemsMutation]);
 
   const canBulkEdit = isOnline && !isOfflineData && !pendingDeletes.length && !queuedMutationCount && !conflicts.length;
-  const estimate = useMemo(() => mode.shoppingMode && items.length
-    ? budgetSummary(items, shopping.purchases, new Date(), shopping.receipts, hints.estimate)
-    : null, [mode.shoppingMode, items, shopping, hints]);
+  const estimate = useMemo(() => listEstimate(items, hints.estimate), [items, hints]);
   const canReorderItems = canBulkEdit && !searchQuery && !mode.shoppingMode;
   const departments = useMemo(() => {
     const groups = new Map<string, GroceryItem[]>();
@@ -842,7 +840,7 @@ export default function GroceryList() {
         {lists.error && online && <button className="min-h-11 text-sm underline" onClick={() => void lists.retry()}>
           Lijsten opnieuw laden
         </button>}
-        {estimate && <div className="flex flex-wrap items-baseline justify-between gap-x-2 px-2 py-1 text-sm">
+        {items.length > 0 && (mode.shoppingMode || estimate.unknown < items.length) && <div className="flex flex-wrap items-baseline justify-between gap-x-2 px-2 py-1 text-sm">
           <span className="font-semibold">{estimate.unknown === items.length
             ? "Nog geen prijzen" : "Geschat totaal " + formatEuro(estimate.total)}</span>
           {estimate.unknown > 0 && <span className="text-xs text-muted-foreground">{estimate.unknown} zonder prijs</span>}

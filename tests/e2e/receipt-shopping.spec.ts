@@ -5,6 +5,64 @@ import { createClient } from '@supabase/supabase-js';
 const local = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/;
 test.use({ serviceWorkers: 'block', viewport: { width: 375, height: 667 } });
 
+test('existing family items follow receipt prices after a confirmed rename', async ({ page, request, baseURL }, info) => {
+  const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
+  if (!baseURL || !local.test(baseURL) || !SUPABASE_URL || !local.test(SUPABASE_URL) ||
+      !SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_ANON_KEY) throw new Error('Local demo only');
+  const options = { auth: { persistSession: false, autoRefreshToken: false } };
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, options);
+  const credentials = { email: randomUUID() + '@example.invalid', password: randomUUID() };
+  const created = await admin.auth.admin.createUser({ ...credentials, email_confirm: true, user_metadata: { name: 'Sam' } });
+  if (created.error) throw created.error;
+  const uid = created.data.user.id;
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, options);
+    const login = await client.auth.signInWithPassword(credentials);
+    if (login.error) throw login.error;
+    const headers = { Authorization: 'Bearer ' + login.data.session.access_token };
+    const family = await request.post('/api/families', { headers, data: { name: 'De buren' } });
+    const familyId = (await family.json()).family.id;
+    const endpoint = '/api/shopping/' + familyId;
+    const post = async (data: object) => expect((await request.post(endpoint, { headers, data })).ok()).toBe(true);
+    await post({ action: 'favoriteStores', stores: ['ALDI'] });
+    for (const product of [{ name: 'Koffie', quantity: '2', unit: 'pakken', notes: 'Voor zondag' }, { name: 'Melk' }]) {
+      expect((await request.post('/api/grocery-items', { headers, data: { familyId, ...product } })).ok()).toBe(true);
+    }
+    const price = (name: string, cents: number) => ({ name, cents, barcode: null, discounted: false });
+    await post({ action: 'recordReceipt', store: 'ALDI', day: '2025-01-01',
+      lines: [price('Koffie 250 g', 325), price('Koffie 500 g', 600), price('Melk', 165)] });
+    await page.goto('/');
+    await page.getByLabel('Email').fill(credentials.email);
+    await page.getByLabel('Wachtwoord', { exact: true }).fill(credentials.password);
+    await button('Inloggen').tap();
+    await expect(page.getByText('1 zonder prijs')).toBeVisible();
+    await expect(page.getByText(/Geschat totaal.*1,65/)).toBeVisible();
+    await button('Prijs kiezen voor Koffie').tap();
+    await expect(page.getByRole('button', { name: /Koffie 500 g.*6,00/ })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('choose-price.png'), scale: 'css' });
+    await page.getByRole('button', { name: /Koffie 250 g.*3,25/ }).tap();
+    await expect(page.getByLabel('Itemnaam')).toHaveValue('Koffie 250 g');
+    await expect(page.getByLabel('Totaalprijs (€)')).toHaveValue('');
+    await expect(page.getByText(/Geschat totaal.*6,50/)).toBeVisible();
+    await button('Opslaan').tap();
+    await expect(button('Koffie 250 g bewerken')).toBeVisible();
+    await expect(page.getByText(/Geschat totaal.*8,15/)).toBeVisible();
+    await post({ action: 'recordReceipt', store: 'ALDI', day: '2025-02-01', lines: [price('Koffie 250 g', 350)] });
+    await page.reload();
+    await expect(page.getByText(/Geschat totaal.*8,65/)).toBeVisible();
+    await expect(page.getByText('Voor zondag')).toBeVisible();
+    await expect(page.getByText('1 zonder prijs')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('list-prices.png'), scale: 'css' });
+    const items = await (await request.get('/api/grocery-items/' + familyId, { headers })).json();
+    expect(items).toContainEqual(expect.objectContaining({ name: 'Koffie 250 g', priceCents: null, completed: false }));
+    expect((await (await request.get(endpoint, { headers })).json()).purchases).toEqual([]);
+  } finally {
+    await admin.from('families').delete().eq('created_by', uid);
+    await admin.auth.admin.deleteUser(uid);
+  }
+});
+
 test('a matched ticket updates the list, budget and next shop without a second charge', async ({ page, request, baseURL }) => {
   const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
   if (!baseURL || !local.test(baseURL) || !SUPABASE_URL || !local.test(SUPABASE_URL) ||

@@ -92,6 +92,20 @@ export function familyPrices(purchases: Purchases, barcode: string) {
   }));
 }
 
+// Keep the fallback on a list row identical to the one in its budget.
+export function purchaseEstimates(purchases: Purchases, today: string) {
+  const prices = new Map<string, { cents: number; at: number }>();
+  for (const purchase of purchases) {
+    const date = new Date(purchase.purchasedAt);
+    if (!recentPrice(brusselsDate(date), today)) continue;
+    const key = priceKey(purchase);
+    if ((prices.get(key)?.at ?? 0) < date.getTime()) {
+      prices.set(key, { cents: purchase.priceCents, at: date.getTime() });
+    }
+  }
+  return (item: Parameters<typeof priceKey>[0]) => prices.get(priceKey(item))?.cents;
+}
+
 export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = new Date(),
   receipts: ShoppingData["receipts"] = [], estimate?: (item: GroceryItem) => number | undefined) {
   const today = brusselsDate(now);
@@ -105,24 +119,20 @@ export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = 
     if (month) month.cents += cents;
   };
   for (const receipt of receipts) addSpending(receipt.day, receipt.totalCents);
-  const prices = new Map<string, { cents: number; at: number }>();
+  const previous = purchaseEstimates(purchases, today);
   for (const purchase of purchases) {
-    const date = new Date(purchase.purchasedAt);
-    const day = brusselsDate(date);
-    addSpending(day, purchase.priceCents);
-    // Keep spending in its calendar month even when it is too old for an estimate.
-    if (!recentPrice(day, today)) continue;
-    const key = priceKey(purchase);
-    if ((prices.get(key)?.at ?? 0) < date.getTime()) {
-      prices.set(key, { cents: purchase.priceCents, at: date.getTime() });
-    }
+    addSpending(brusselsDate(new Date(purchase.purchasedAt)), purchase.priceCents);
   }
+  return { ...listEstimate(items, item => estimate?.(item) ?? previous(item)), months };
+}
+
+export function listEstimate(items: GroceryItem[], estimate: (item: GroceryItem) => number | undefined) {
   let total = 0;
   let estimated = 0;
   let unknown = 0;
   let remaining = 0;
   for (const item of items) {
-    const cents = item.priceCents ?? estimate?.(item) ?? prices.get(priceKey(item))?.cents;
+    const cents = item.priceCents ?? estimate(item);
     if (cents == null) {
       unknown++;
       continue;
@@ -131,5 +141,5 @@ export function budgetSummary(items: GroceryItem[], purchases: Purchases, now = 
     total += cents;
     if (!item.completed) remaining += cents;
   }
-  return { total, remaining, estimated, unknown, months };
+  return { total, remaining, estimated, unknown };
 }

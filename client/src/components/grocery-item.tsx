@@ -95,7 +95,6 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   dragHandleRef,
 }: GroceryItemProps) {
   const hints = useContext(PriceHints);
-  const prices = !item.completed && hints?.label(item);
   const quantityLine = formatQuantityLine(item.quantity, item.unit);
   const addedByDisplay = getGroceryItemAddedByDisplayName(item);
   const [isPressed, setIsPressed] = useState(false);
@@ -110,6 +109,16 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   const [editNotes, setEditNotes] = useState(item.notes ?? "");
   const [editPrice, setEditPrice] = useState(priceInputValue(item.priceCents));
   const priceCents = parsePriceCents(editPrice);
+  const preview = isEditing
+    ? { ...original.current, name: editName, quantity: editQuantity, unit: editUnit }
+    : item;
+  const needsPrice = isEditing ? priceCents === null : item.priceCents == null;
+  const automatic = needsPrice ? hints?.line(preview) : undefined;
+  const canSuggest = needsPrice && !automatic && !shoppingMode && !!onUpdate && !preview.barcode;
+  const alternatives = React.useMemo(() =>
+    canSuggest && hints ? hints.alternatives({ name: preview.name }, !isEditing) : [],
+    [hints, canSuggest, preview.name, isEditing]);
+  const [showMore, setShowMore] = useState(false);
   const startX = useRef(0);
   const startY = useRef(0);
   const currentX = useRef(0);
@@ -168,6 +177,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
     // Realtime can update item props while the shopper is typing.
     original.current = item;
     setEditName(item.name);
+    setShowMore(false);
     setEditQuantity(item.quantity ?? "");
     setEditUnit(item.unit ?? "");
     setEditNotes(item.notes ?? "");
@@ -238,13 +248,41 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
         <form onSubmit={saveEdit} className="p-4 space-y-3">
           <Input
             value={editName}
-            onChange={(event) => setEditName(event.target.value)}
+            onChange={(event) => { setEditName(event.target.value); setShowMore(false); }}
             placeholder="Itemnaam"
             aria-label="Itemnaam"
             maxLength={200}
-            autoFocus
+            autoFocus={alternatives.length === 0}
             disabled={isSaving}
           />
+          {canSuggest && hints?.suggest.length && !alternatives.length ? (
+            <p className="text-xs text-muted-foreground">Typ een deel van de productnaam om in de prijzen van je gezin te zoeken.</p>
+          ) : null}
+          {alternatives.length > 0 && (
+            <div className="rounded-xl border bg-muted/40 p-2 text-sm">
+              <p className="px-1 pb-1 text-xs font-medium text-muted-foreground">Kies een product om de naam over te nemen</p>
+              <div className="max-h-48 divide-y overflow-y-auto overscroll-contain">
+                {alternatives.slice(0, showMore ? undefined : 3).map(({ name, price }) => (
+                  <button key={name} type="button" disabled={isSaving}
+                    className="block min-h-11 w-full rounded-md p-1.5 text-left hover:bg-background focus-visible:ring-inset focus-visible:ring-2"
+                    onClick={() => setEditName(name)}>
+                    <span className="flex items-baseline justify-between gap-2 font-semibold">
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+                      <span className="shrink-0 tabular-nums family-ink">{formatEuro(price.cents)}</span>
+                    </span>
+                    <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      {price.storeName} · {price.source === "receipt" ? "kasticket" : "rekprijs"} {price.day.split("-").reverse().join("/")} · per stuk
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {!showMore && alternatives.length > 3 && (
+                <button type="button" className="min-h-11 w-full font-medium family-ink" onClick={() => setShowMore(true)}>
+                  Alle {alternatives.length} tonen
+                </button>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <Input
               value={editQuantity}
@@ -263,6 +301,15 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
               disabled={isSaving}
             />
           </div>
+          {automatic && (
+            <div role="status" className="rounded-lg bg-muted/60 p-2 text-sm [overflow-wrap:anywhere]">
+              {automatic.cents != null && <p className="font-semibold family-ink">Geschat totaal {formatEuro(automatic.cents)}</p>}
+              <p className="text-xs">{automatic.label}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{automatic.cents == null
+                ? "Vul een aantal stuks of pakken in voor een schatting."
+                : "Laat de totaalprijs leeg om de schatting automatisch bij te werken."}</p>
+            </div>
+          )}
           <label className="block space-y-1.5 text-sm font-medium">
             <span>Totaalprijs (€)</span>
             <Input
@@ -333,15 +380,22 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
               )}>
                 {item.name}
               </span>
-              {(quantityLine || item.priceCents != null) && (
+              {(quantityLine || item.priceCents != null || automatic?.cents != null) && (
                 <div className={cn("mt-0.5 flex flex-wrap gap-x-2 font-medium [overflow-wrap:anywhere]", shoppingMode ? "text-base" : "text-sm")}>
                   {quantityLine && <span className="text-muted-foreground">{quantityLine}</span>}
                   {item.priceCents != null && <span className="family-ink tabular-nums">{formatEuro(item.priceCents)}</span>}
+                  {automatic?.cents != null && <span className="family-ink tabular-nums">Geschat {formatEuro(automatic.cents)}</span>}
                 </div>
               )}
-              {prices && <p className="mt-1 text-xs font-medium family-ink [overflow-wrap:anywhere]">
-                Per stuk · {prices}
+              {automatic && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                {automatic.label}
               </p>}
+              {alternatives.length > 0 && (
+                <button type="button" onClick={startEdit} aria-label={`Prijs kiezen voor ${item.name}`}
+                  className="min-h-9 text-sm font-medium family-ink underline underline-offset-2">
+                  Prijs kiezen
+                </button>
+              )}
               {item.notes ? (
                 <span className="text-sm mt-1 block break-words whitespace-pre-wrap text-muted-foreground">
                   {item.notes}

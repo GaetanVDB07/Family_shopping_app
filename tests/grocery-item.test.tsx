@@ -2,6 +2,8 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { GroceryItemComponent, groceryItemPropsAreEqual } from '../client/src/components/grocery-item'
+import { buildPriceHints, PriceHints } from '@/lib/price-hints'
+import { defaultShopping } from '@/lib/shopping-lists'
 import type { GroceryItem } from '../shared/schema'
 
 const sampleItem: GroceryItem = {
@@ -22,6 +24,34 @@ const sampleItem: GroceryItem = {
 }
 
 describe('GroceryItemComponent', () => {
+  const hints = buildPriceHints({ ...defaultShopping, favoriteStores: ['ALDI'], priceHints: [
+    { id: 'p', store: 'ALDI', name: 'Koffie 250 g', cents: 325, source: 'receipt',
+      day: '2025-01-01', barcode: null, discounted: false },
+  ] }, '2026-03-01')
+
+  it('lets a family search by a different name and cancel without changing the item', () => {
+    const onUpdate = vi.fn()
+    render(<PriceHints.Provider value={hints}>
+      <GroceryItemComponent item={sampleItem} onToggle={vi.fn()} onDelete={vi.fn()} onUpdate={onUpdate} />
+    </PriceHints.Provider>)
+    fireEvent.click(screen.getByLabelText('Milk bewerken'))
+    fireEvent.change(screen.getByLabelText('Itemnaam'), { target: { value: 'koff' } })
+    fireEvent.click(screen.getByRole('button', { name: /Koffie 250 g/ }))
+    expect(screen.getByLabelText('Itemnaam')).toHaveValue('Koffie 250 g')
+    fireEvent.click(screen.getByRole('button', { name: 'Annuleren' }))
+    expect(screen.getByLabelText('Milk bewerken')).toBeVisible()
+    expect(onUpdate).not.toHaveBeenCalled()
+  })
+
+  it('keeps entered totals ahead of receipt estimates on checked items', () => {
+    const item = { ...sampleItem, name: 'Koffie 250 g', completed: true, priceCents: 159 }
+    render(<PriceHints.Provider value={hints}>
+      <GroceryItemComponent item={item} onToggle={vi.fn()} onDelete={vi.fn()} onUpdate={vi.fn()} />
+    </PriceHints.Provider>)
+    expect(screen.getByText(/1,59/)).toBeVisible()
+    expect(screen.queryByText(/3,25/)).toBeNull()
+  })
+
   afterEach(() => {
     vi.useRealTimers()
   })
