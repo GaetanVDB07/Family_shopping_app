@@ -5,7 +5,7 @@ import { apiRequest, getActiveUserId } from "@/lib/queryClient";
 import { trackUsage } from "@/lib/usage";
 import { getCachedGroceryItems, setCachedGroceryItems } from "@/lib/offline-grocery-cache";
 import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
-import { changedValues, expectedValues, groceryValues, type GroceryValues } from "@/lib/offline-grocery-queue";
+import { changedValues, expectedValues, groceryValues, newMutationId, type GroceryValues } from "@/lib/offline-grocery-queue";
 import { GroceryConflictReview } from "@/components/grocery-conflict-review";
 import { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { useGroceryItems } from "@/hooks/use-grocery-items";
@@ -49,6 +49,7 @@ import { useFamilyStatus } from "@/hooks/use-family-status";
 import { useCurrentFamily } from "@/hooks/use-current-family";
 import { useToast } from "@/hooks/use-toast";
 import { toastApiError } from "@/lib/api-error";
+import { ConnectionError, sendListChange } from "@/lib/list-change";
 import { playCheckoffFeedback } from "@/lib/checkoff-feedback";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { useRefetchOnVisibility } from "@/hooks/use-refetch-on-visibility";
@@ -59,6 +60,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 type GroceryChange = GroceryItem | number;
 
+const deleteUrl = (item: GroceryItem) => `/api/grocery-items/${item.id}?familyId=${encodeURIComponent(item.familyId)}`;
+const deleteBody = (item: GroceryItem) => ({ expected: expectedValues(groceryValues(item)) });
 const offlineWriteError = "Wijziging niet opgeslagen. Controleer of er ruimte is op je apparaat en probeer het opnieuw.";
 
 function mergeChanges(items: GroceryItem[], changes: GroceryChange[], familyId: string) {
@@ -184,6 +187,19 @@ export default function GroceryList() {
     userLabel: user?.user_metadata?.name || user?.email || "Offline",
   });
 
+  // A weak signal fires no "online" event when it recovers. Keep trying while
+  // the list is open, so waiting changes don't depend on a tap.
+  useEffect(() => {
+    if (!isConnected || !(isOfflineMembership || isOfflineData || syncFailed)) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (isOfflineMembership) void refetchFamilies();
+      else if (isOfflineData) void resume();
+      else retrySync();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [isConnected, isOfflineMembership, isOfflineData, syncFailed, refetchFamilies, resume, retrySync]);
+
   const isBlocked = useCallback((id: number) => {
     if (!conflicts.some(conflict => conflict.id === id)) return false;
     toast({ title: "Controleer eerst je offline wijziging bovenaan de lijst." });
@@ -288,13 +304,39 @@ export default function GroceryList() {
     toastApiError(toast, error, fallback);
   };
 
+  // Send one change now, or save it for later when the server can't be reached.
+  // The server recognises repeats, also when only its answer got lost.
+  const sendOrQueue = async <T,>(send: () => Promise<T>, queue: () => boolean) => {
+    try {
+      return await send();
+    } catch (error) {
+      if (!(error instanceof ConnectionError)) throw error;
+      let queued;
+      try {
+        queued = queue();
+      } catch {
+        throw new Error(offlineWriteError);
+      }
+      if (!queued) throw error;
+      return undefined;
+    }
+  };
+
   // Add item mutation
   const addItemMutation = useMutation({
     mutationFn: async (data: InsertGroceryItem) => {
-      const response = await apiRequest("POST", "/api/grocery-items", { ...data, familyId });
-      return response.json();
+      const clientMutationId = newMutationId();
+      const { name, listId, priceCents, barcode, quantity, unit, notes } = data;
+      return sendOrQueue(
+        () => sendListChange<GroceryItem | { id: number; deleted: true }>("POST", "/api/grocery-items", { ...data, familyId, clientMutationId }),
+        () => queueAddItem(name, {
+          ...(listId && { listId }), ...(priceCents != null && { priceCents }), ...(barcode && { barcode }),
+          quantity: quantity ?? undefined, unit: unit ?? undefined, notes: notes ?? undefined,
+        }, clientMutationId),
+      );
     },
     onSuccess: item => {
+      if (!item || "deleted" in item) return;
       confirmItem(item);
       trackUsage("item_added");
     },
@@ -305,16 +347,18 @@ export default function GroceryList() {
 
   // Toggle item mutation
   const toggleItemMutation = useMutation({
-    mutationFn: async ({ id, completed, fromHistory }: { id: number; completed: boolean; fromHistory?: boolean }) => {
-      const response = await apiRequest("PATCH", `/api/grocery-items/${id}`, {
-        completed, familyId, ...(!fromHistory && { expected: { completed: !completed, archivedAt: null } }),
-      });
-      return response.json();
-    },
+    // Without `item` this reopens an archived purchase, which can't wait in the queue.
+    mutationFn: ({ id, completed, item }: { id: number; completed: boolean; item?: GroceryItem }) => sendOrQueue(
+      () => sendListChange<GroceryItem>("PATCH", `/api/grocery-items/${id}`, {
+        completed, familyId, ...(item && { expected: { completed: !completed, archivedAt: null } }),
+      }),
+      () => !!item && queueToggleItem(item, true),
+    ),
     onMutate: ({ id, completed }) => optimisticallyUpdate(rows =>
       rows.map(row => row.id === id ? { ...row, completed } : row)
     ),
     onSuccess: (item, { completed }) => {
+      if (!item) return;
       confirmItem(item);
       if (completed) trackUsage("item_checked");
     },
@@ -326,16 +370,16 @@ export default function GroceryList() {
 
   // Edit item mutation
   const editItemMutation = useMutation({
-    mutationFn: async ({ id, updates, before }: { id: number; updates: Partial<GroceryValues>; before: GroceryValues }) => {
-      const response = await apiRequest("PATCH", `/api/grocery-items/${id}`, {
+    mutationFn: ({ id, updates, before }: { id: number; updates: Partial<GroceryValues>; before: GroceryValues }) => sendOrQueue(
+      () => sendListChange<GroceryItem>("PATCH", `/api/grocery-items/${id}`, {
         ...updates, familyId, expected: expectedValues(before, updates),
-      });
-      return response.json();
-    },
+      }),
+      () => queueUpdateItem(id, updates, before, true),
+    ),
     onMutate: ({ id, updates }) => optimisticallyUpdate(rows =>
       rows.map(row => row.id === id ? { ...row, ...updates } : row)
     ),
-    onSuccess: confirmItem,
+    onSuccess: item => { if (item) confirmItem(item); },
     onError: (err, _variables, rollback) => {
       rollback?.();
       notifyWriteError(err, "Kon item niet bewerken. Probeer het opnieuw.");
@@ -344,15 +388,12 @@ export default function GroceryList() {
 
   // Delete item mutation
   const deleteItemMutation = useMutation({
-    mutationFn: async (item: GroceryItem) => {
-      const familyQuery = familyId ? `?familyId=${encodeURIComponent(familyId)}` : "";
-      await apiRequest("DELETE", `/api/grocery-items/${item.id}${familyQuery}`, {
-        expected: expectedValues(groceryValues(item)),
-      });
-      return item.id;
-    },
+    mutationFn: (item: GroceryItem) => sendOrQueue(
+      () => sendListChange("DELETE", deleteUrl(item), deleteBody(item)).then(() => item.id),
+      () => queueDeleteItem(item, true),
+    ),
     onMutate: ({ id }) => optimisticallyUpdate(rows => rows.filter(row => row.id !== id)),
-    onSuccess: (id) => saveConfirmed([id]),
+    onSuccess: (id) => { if (id !== undefined) saveConfirmed([id]); },
     onError: (err, _variables, rollback) => {
       rollback?.();
       notifyWriteError(err, "Kon item niet verwijderen. Probeer het opnieuw.");
@@ -510,7 +551,7 @@ export default function GroceryList() {
         notes: previous.notes ?? undefined, barcode: previous.barcode,
       });
     }
-    if ((historyItem?.listId ?? null) === listId) await reactivate({ id, completed: false, fromHistory: true });
+    if ((historyItem?.listId ?? null) === listId) await reactivate({ id, completed: false });
   }, [handleAddItem, listId, reactivate, isBlocked, hints]);
 
   const handleToggleItem = useCallback((id: number) => {
@@ -527,7 +568,7 @@ export default function GroceryList() {
       if (!item.completed) {
         playCheckoffFeedback();
       }
-      if (!queued) toggle({ id, completed: !item.completed });
+      if (!queued) toggle({ id, completed: !item.completed, item });
     }
   }, [queueToggleItem, toggle, notifyOfflineWriteError, isBlocked]);
 
@@ -552,13 +593,19 @@ export default function GroceryList() {
   const performDeleteItem = useCallback((item: GroceryItem) => {
     setPendingDeletes((previous) => [...previous, item]);
   }, []);
-  const commitDeletes = useRef(() => {});
-  commitDeletes.current = () => {
+  const commitDeletes = useRef((_leaving?: boolean) => {});
+  commitDeletes.current = (leaving = false) => {
     if (readFailed || !pendingDeletes.length) return;
     try {
       for (const item of pendingDeletes) {
         if (item.familyId !== familyId || !sourceItems.some((row) => row.id === item.id)) continue;
-        if (!queueDeleteItem(item) && item.id > 0) remove(item);
+        // The app may be gone before a request finishes. Save the delete first,
+        // then let the browser finish sending it so others see it right away.
+        if (queueDeleteItem(item, leaving)) {
+          if (leaving && isOnline && item.id > 0) {
+            void apiRequest("DELETE", deleteUrl(item), deleteBody(item), undefined, { keepalive: true }).catch(() => undefined);
+          }
+        } else if (item.id > 0) remove(item);
       }
     } catch {
       notifyOfflineWriteError();
@@ -569,9 +616,16 @@ export default function GroceryList() {
   useEffect(() => {
     if (!pendingDeletes.length || readFailed) return;
     const timer = window.setTimeout(finishDeletes, 6_000);
+    const leave = () => commitDeletes.current(true);
+    // Phones often close a hidden app without firing "pagehide".
+    const onVisibility = () => { if (document.visibilityState === "hidden") leave(); };
     window.addEventListener("popstate", finishDeletes, true);
+    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("popstate", finishDeletes, true);
     };
   }, [pendingDeletes, readFailed, finishDeletes]);

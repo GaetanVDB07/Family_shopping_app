@@ -41,6 +41,15 @@ describe('family invite helpers', () => {
     storePendingJoinCode('111111');
     expect(resolveInitialJoinCode('?code=222222')).toBe('222222');
   });
+
+  it('finds the code of a new account in another tab, but not of an old one', () => {
+    const user = { created_at: new Date().toISOString(), user_metadata: { invite_code: '482917' } };
+    expect(resolveInitialJoinCode('', user)).toBe('482917');
+    expect(resolveInitialJoinCode('', { ...user, user_metadata: { invite_code: 'abc' } })).toBeNull();
+    expect(resolveInitialJoinCode('', { ...user, created_at: '2026-01-01T00:00:00Z' })).toBeNull();
+    storePendingJoinCode('111111');
+    expect(resolveInitialJoinCode('', user)).toBe('111111');
+  });
 });
 
 describe('captureInviteCodeFromUrl', () => {

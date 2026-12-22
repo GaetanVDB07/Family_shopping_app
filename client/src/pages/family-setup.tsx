@@ -15,7 +15,7 @@ import { clearPendingJoinCode, resolveInitialJoinCode } from '@/lib/family-invit
 import { getUserDisplayName } from '@/lib/user-display-name';
 import { useToast } from '@/hooks/use-toast';
 import { userFamiliesQueryKey } from '@/hooks/use-family-status';
-import { maxLengthInputProps } from '@/lib/api-error';
+import { getApiErrorMessage, maxLengthInputProps } from '@/lib/api-error';
 
 export default function FamilySetup() {
   const [, setLocation] = useLocation();
@@ -48,7 +48,7 @@ export default function FamilySetup() {
   };
 
   useEffect(() => {
-    const code = resolveInitialJoinCode();
+    const code = resolveInitialJoinCode(window.location.search, user);
     if (!code) {
       return;
     }
@@ -76,7 +76,7 @@ export default function FamilySetup() {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || "Kon familie niet aanmaken");
+        throw new Error(errorData.message || "Kon familie niet aanmaken.");
       }
 
       const { family } = await response.json();
@@ -86,7 +86,7 @@ export default function FamilySetup() {
 
       scheduleFamiliesRedirect();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Er ging iets mis');
+      setError(getApiErrorMessage(err, 'Kon familie niet aanmaken.'));
     } finally {
       setLoading(false);
     }
@@ -109,8 +109,8 @@ export default function FamilySetup() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Kon niet bij familie voegen');
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.message || 'Kon niet bij familie voegen.');
       }
 
       const { family } = await response.json();
@@ -120,7 +120,7 @@ export default function FamilySetup() {
 
       scheduleFamiliesRedirect();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Er ging iets mis');
+      setError(getApiErrorMessage(err, 'Kon niet bij familie voegen.'));
     } finally {
       setLoading(false);
     }

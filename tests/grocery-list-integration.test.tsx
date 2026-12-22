@@ -166,6 +166,47 @@ describe("Grocery list with real React Query hooks", () => {
     expect(screen.queryByRole("region", { name: "Offline wijziging controleren" })).toBeNull();
   });
 
+  it("keeps changes made on a weak signal and sends the same add again", async () => {
+    let reachable = false;
+    const posts: { clientMutationId: string; name: string }[] = [];
+    const patches: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (init?.method === "POST" && body?.name) posts.push(body);
+      if (init?.method === "PATCH") patches.push(body);
+      if (!reachable) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify(init?.method === "GET" ? [] : { ...item, ...body, id: 7 }));
+    }));
+    setCachedGroceryItems("a", [item], "shopper");
+    mountList();
+    await userEvent.click(screen.getByRole("button", { name: "Melk afvinken ongedaan maken" }));
+    await waitFor(() => expect(getQueuedGroceryMutations("a", "shopper")).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Melk afvinken" })).toBeVisible();
+    await userEvent.type(screen.getByPlaceholderText("Voeg een item toe..."), "Appels{Enter}");
+    expect(await screen.findByText("Appels")).toBeVisible();
+    expect(screen.queryByText("Failed to fetch")).not.toBeInTheDocument();
+    expect(getQueuedGroceryMutations("a", "shopper").map(entry => entry.type)).toEqual(["toggle", "add"]);
+    reachable = true;
+    act(() => { socket.onResync?.(); });
+    await waitFor(() => expect(getQueuedGroceryMutations("a", "shopper")).toHaveLength(0));
+    expect(patches.at(-1)).toMatchObject({ completed: false, expected: { completed: true, archivedAt: null } });
+    expect(new Set(posts.map(post => post.clientMutationId)).size).toBe(1);
+  });
+
+  it("reuses the ID of an add whose answer got lost", async () => {
+    const posts: { clientMutationId: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return new Response("[]");
+      posts.push(JSON.parse(String(init.body)));
+      if (posts.length === 1) throw new TypeError("Load failed");
+      return new Response(JSON.stringify({ ...item, id: 7, name: "Appels" }));
+    }));
+    mountList();
+    await userEvent.type(screen.getByPlaceholderText("Voeg een item toe..."), "Appels{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].clientMutationId).toBe(posts[0].clientMutationId);
+  });
+
   it("opens settings for the family shown after a cached switch", async () => {
     const user = userEvent.setup();
     const { route } = mountList();

@@ -1,6 +1,7 @@
 import { render, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AuthProvider, useAuth } from '@/hooks/use-auth';
+import supabase from '@/lib/supabase';
 import { getActiveUserId } from '@/lib/queryClient';
 import { enqueueGroceryMutation, getQueuedGroceryMutations } from '@/lib/offline-grocery-queue';
 
@@ -62,6 +63,29 @@ describe('AuthProvider', () => {
     expect(getQueuedGroceryMutations('family', 'user-1')).toHaveLength(1);
     act(() => changeSession('SIGNED_OUT', null));
     expect(getActiveUserId()).toBeNull();
+  });
+
+  it('sends a pending invite along with a new account', async () => {
+    sessionStorage.setItem('pendingFamilyJoinCode', '482917');
+    vi.mocked(supabase.auth.signUp).mockResolvedValue({ data: {}, error: null } as never);
+    let auth!: ReturnType<typeof useAuth>;
+    render(<AuthProvider><ContextTracker onValue={value => { auth = value; }} /></AuthProvider>);
+    await act(async () => { await auth.signUp('noor@example.invalid', 'secret-password', 'Noor'); });
+    expect(supabase.auth.signUp).toHaveBeenCalledWith(expect.objectContaining({
+      options: { data: { name: 'Noor', user_name: 'Noor', invite_code: '482917' } },
+    }));
+    sessionStorage.clear();
+  });
+
+  it('reports an offline sign-out as done once this device has no session', async () => {
+    const error = new Error('Failed to fetch');
+    vi.mocked(supabase.auth.signOut).mockResolvedValue({ error } as never);
+    let auth!: ReturnType<typeof useAuth>;
+    render(<AuthProvider><ContextTracker onValue={value => { auth = value; }} /></AuthProvider>);
+    await act(async () => { await Promise.resolve(); });
+    expect((await auth.signOut()).error).toBe(error);
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    expect((await auth.signOut()).error).toBeNull();
   });
 
   it('keeps a stable context value when auth state is unchanged', async () => {
