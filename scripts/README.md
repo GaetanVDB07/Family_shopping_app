@@ -5,8 +5,7 @@ This directory contains utility scripts for database management, testing, and de
 ## Database Management Scripts
 
 - `setup-databases.sh` - Sets up development and production databases with proper schema
-- `clean-items.mjs` - Removes duplicate grocery items from the database
-- `cleanup-duplicates.mjs` - Advanced duplicate cleanup with detailed logging
+- `backup-restore-drill.mjs` - Makes and verifies a manual encrypted backup. See the [runbook](../docs/RESILIENCE_RUNBOOK.md#manual-backup)
 
 ## Testing Scripts
 
@@ -28,7 +27,6 @@ For auth testing without the service role, use **local Supabase** (`npx supabase
 - `check-db-state.mjs` - Checks database schema and table states
 - `check-dev-db.mjs` - Specifically checks development database
 - `check-family-members.mjs` - Inspects family_members table structure
-- `quick-fix.mjs` - Quick database fixes and patches
 
 ## Usage
 

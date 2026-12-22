@@ -9,34 +9,41 @@
   outages and closes it after recovery.
 - When `VERCEL_TOKEN` is configured, the same workflow also checks recent
   structured runtime logs for elevated 401/500 rates and slow p95 responses.
-- `database-backup.yml` creates an AES-256-GCM encrypted logical backup of
-  `families`, `family_members`, `grocery_items`, and the private create receipts and
-  account deletion jobs every day. The current dump also includes join counters,
-  migration history, named lists, preferences, recurring items, purchases, store prices,
-  receipt totals and fingerprints, learned receipt labels and monthly scan usage. Before retention,
-  it restores the dump into an isolated Postgres 17 container and validates row
-  counts and foreign keys. Encrypted artifacts are retained for 14 days.
+
+There is no scheduled backup. Make one by hand before a schema change or other
+risky work, as described below.
 
 Required GitHub secrets:
 
 - `PROD_BASE_URL` and `CRON_SECRET` for synthetic monitoring.
-- `SUPABASE_DB_URL` using a session-mode or direct Supabase database connection.
-- `BACKUP_ENCRYPTION_KEY`, at least 24 random characters.
 - Optional `VERCEL_TOKEN` for rate-based 401/500 and runtime-latency checks.
 
-## Restore drill
+## Manual backup
 
-1. Open the latest successful **Encrypted database backup** workflow run and
-   copy its run ID.
-2. Dispatch **Verify retained backup restore** with that run ID.
-3. Confirm the workflow decrypts the retained artifact, restores it only into a
-   temporary Postgres container, and reports family, member and grocery counts.
-   For databases with receipt spending enabled, check `receipts`, `receipt_aliases`
-   and `scan_budget_months`. The drill also verifies the purchase-to-receipt foreign key.
-   Older dumps can omit receipt data even when the migration ledger lists it.
-   Treat a failed drill as an incomplete backup and retain the last verified copy.
-4. Record the run URL and date in the release notes. Run this drill monthly and
-   after any schema change.
+The script needs Docker. It reads the live database from `.env.production`,
+writes an AES-256-GCM encrypted file and restores the dump into a temporary
+Postgres container to verify it. It covers the application tables only, not the
+login accounts in Supabase Auth. Keep the file outside this repository.
+
+```powershell
+$env:BACKUP_ENCRYPTION_KEY = Read-Host "Passphrase (24 characters or more)"
+$file = "$HOME\Documents\shopy-backups\shopy-$(Get-Date -Format yyyy-MM-dd).dump.enc"
+$env:BACKUP_OUTPUT = $file
+npm run resilience:restore-drill
+```
+
+Then check that the encrypted file itself restores, and clear the passphrase:
+
+```powershell
+node scripts/backup-restore-drill.mjs --encrypted-input $file
+Remove-Item Env:BACKUP_ENCRYPTION_KEY, Env:BACKUP_OUTPUT
+```
+
+Both commands must report `"ok": true` with plausible family, member and grocery
+counts. The drill also verifies the purchase-to-receipt foreign key. Older dumps
+can omit receipt data even when the migration ledger lists it.
+Treat a failed drill as an incomplete backup and retain the last verified copy.
+Without the passphrase a backup cannot be opened.
 
 ## Production restore
 
@@ -55,7 +62,7 @@ On a fresh target without these two policies, apply
 On a target with existing policies, compare the definitions first. Check
 that a member can join and a nonmember is denied before resuming traffic.
 
-Never point the restore-drill workflow at production. A production restoration
+Never restore a backup straight into production. A production restoration
 requires explicit approval, a maintenance window, a fresh backup, and a written
 recovery point. Prefer Supabase Dashboard physical/PITR restore when available,
 because it includes Auth and managed schemas. The encrypted logical backup is a

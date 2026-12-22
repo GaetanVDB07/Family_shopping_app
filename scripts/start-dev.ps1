@@ -1,29 +1,18 @@
-# Start the app for manual testing (Windows)
-# Usage:
-#   .\scripts\start-dev.ps1           # cloud (uses .env.development in worktree)
-#   .\scripts\start-dev.ps1 -Local    # local Supabase (requires Docker + supabase start)
-
-param(
-    [switch]$Local
-)
+# Start the app for manual testing (Windows) against local Supabase.
+# Usage: .\scripts\start-dev.ps1   (requires Docker and "npx supabase start")
 
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
-if ($Local) {
-    if (Test-Path ".env.local-supabase") {
-        Copy-Item ".env.local-supabase" ".env.development" -Force
-        Copy-Item ".env.local-supabase" ".env" -Force
-        Write-Host "Using local Supabase env (.env.local-supabase)"
-    } else {
-        Write-Host "Missing .env.local-supabase — copy your local .env.development there first."
-        exit 1
-    }
-} elseif (Test-Path ".env.production") {
-    Copy-Item ".env.production" ".env.development" -Force
-    Copy-Item ".env.production" ".env" -Force
-    Write-Host "Using cloud env (.env.production)"
-} else {
-    Write-Host "Missing .env.production"
+if (-not (Test-Path ".env.development")) {
+    Write-Host "Missing .env.development. See docs/DATABASE_SETUP.md."
+    exit 1
+}
+
+# Never run development against the live database.
+$localDatabase = Select-String -Path ".env.development" -Quiet `
+    -Pattern '^DATABASE_URL="?postgres(ql)?://[^@]+@(127\.0\.0\.1|localhost):'
+if (-not $localDatabase) {
+    Write-Host "DATABASE_URL in .env.development is not a local database. Refusing to start."
     exit 1
 }
 
