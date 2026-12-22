@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getTableName } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
@@ -232,6 +232,9 @@ async function request(method: string, url: string, body?: unknown) {
   await handler(req, res);
   return res;
 }
+
+// The first load of the API takes seconds; keep it out of the first test's time limit.
+beforeAll(() => import('../api/index.js'), 60_000);
 
 describe('API stability hardening', () => {
   beforeEach(() => {

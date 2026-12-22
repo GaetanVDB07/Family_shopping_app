@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import FamilySetup from '@/pages/family-setup';
@@ -43,6 +43,7 @@ describe('FamilySetup', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -72,6 +73,34 @@ describe('FamilySetup', () => {
         body: JSON.stringify({ name: 'Familie Jansen' }),
       }),
     );
+  });
+
+  it.each([
+    { action: 'opens the family overview after a short delay', leaves: false },
+    { action: 'does not redirect after leaving setup early', leaves: true },
+  ])('$action', async ({ leaves }) => {
+    vi.useFakeTimers();
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        family: { id: 'f1', name: 'Familie Jansen', code: '482917' },
+      }),
+    } as Response);
+
+    const { unmount } = render(<FamilySetup />);
+    fireEvent.change(screen.getByLabelText('Familie Naam'), {
+      target: { value: 'Familie Jansen' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Familie Aanmaken' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    expect(screen.getByText(/Familie code: 482917/)).toBeInTheDocument();
+    expect(setLocation).not.toHaveBeenCalled();
+
+    if (leaves) unmount();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+    expect(setLocation.mock.calls).toEqual(leaves ? [] : [['/families']]);
   });
 
   async function openJoinTab() {

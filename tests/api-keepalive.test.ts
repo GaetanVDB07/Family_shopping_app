@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const pgQuery = vi.fn(async () => undefined);
 const execute = vi.fn();
@@ -66,6 +66,9 @@ async function requestKeepalive(options: {
   await handler(req, res);
   return res;
 }
+
+// The first load of the API takes seconds; keep it out of the first test's time limit.
+beforeAll(() => import('../api/index.js'), 60_000);
 
 describe('/api/cron/keepalive auth (#79)', () => {
   const originalEnv = { ...process.env };
