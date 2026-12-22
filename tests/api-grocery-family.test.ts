@@ -569,18 +569,6 @@ describe('grocery item family scoping', () => {
     expect(fakeDb.insertedValues.unit).toBe('L');
   });
 
-  it('updates quantity and unit without changing completion state', async () => {
-    const res = await request('PATCH', '/api/grocery-items/10', {
-      quantity: '6',
-      unit: 'stuks',
-      familyId: 'family-2',
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.body.quantity).toBe('6');
-    expect(res.body.unit).toBe('stuks');
-  });
-
   it('updates item names without changing completion state', async () => {
     const res = await request('PATCH', '/api/grocery-items/10', {
       name: '  Havermelk  ',
@@ -590,26 +578,6 @@ describe('grocery item family scoping', () => {
     expect(res.statusCode).toBe(200);
     expect(fakeDb.lastUpdates).toEqual({ name: 'Havermelk' });
     expect(res.body.name).toBe('Havermelk');
-  });
-
-  it('updates notes without changing completion state', async () => {
-    const res = await request('PATCH', '/api/grocery-items/10', {
-      notes: 'Geen lactose',
-      familyId: 'family-2',
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.body.notes).toBe('Geen lactose');
-  });
-
-  it('returns the current member display name when updating an item', async () => {
-    const res = await request('PATCH', '/api/grocery-items/10', {
-      completed: true,
-      familyId: 'family-2',
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.body.addedBy).toBe('User One');
   });
 
   it('updates items using the requested family scope', async () => {

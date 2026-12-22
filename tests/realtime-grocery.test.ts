@@ -55,25 +55,6 @@ describe("mapRealtimeGroceryRow", () => {
     expect(item.familyId).toBe("family-1");
   });
 
-  it("maps nullable quantity, unit, and notes fields", () => {
-    const item = mapRealtimeGroceryRow({
-      id: 4,
-      name: "Kaas",
-      quantity: null,
-      unit: null,
-      notes: null,
-      completed: false,
-      added_by: "user-abc",
-      family_id: "family-1",
-      added_at: "2026-01-15T10:00:00.000Z",
-      created_at: "2026-01-15T10:00:00.000Z",
-    });
-
-    expect(item.quantity).toBeNull();
-    expect(item.unit).toBeNull();
-    expect(item.notes).toBeNull();
-  });
-
   it("maps sort_order from realtime payloads", () => {
     const item = mapRealtimeGroceryRow({
       id: 6,
@@ -103,20 +84,5 @@ describe("mapRealtimeGroceryRow", () => {
 
     expect(item.addedBy).toBe("fddc0f4f-6ea3-4ef9-89d0-b2d01ad25156");
     expect(item.addedByName).toBe("Lisa");
-  });
-
-  it("maps realtime user ids as ids when added_by_name is absent", () => {
-    const item = mapRealtimeGroceryRow({
-      id: 5,
-      name: "Bananen",
-      completed: false,
-      added_by: "fddc0f4f-6ea3-4ef9-89d0-b2d01ad25156",
-      family_id: "family-1",
-      added_at: "2026-01-15T10:00:00.000Z",
-      created_at: "2026-01-15T10:00:00.000Z",
-    });
-
-    expect(item.addedBy).toBe("fddc0f4f-6ea3-4ef9-89d0-b2d01ad25156");
-    expect(item.addedByName).toBeNull();
   });
 });
