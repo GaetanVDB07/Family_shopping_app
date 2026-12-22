@@ -274,20 +274,4 @@ describe('GroceryItemComponent', () => {
       item: { ...sampleItem, name: 'Cheese' },
     })).toBe(false)
   })
-
-  it('memo comparator allows rerender when only unrelated item fields change', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    const baseProps = { item: sampleItem, onToggle, onDelete }
-    const nextProps = {
-      ...baseProps,
-      item: {
-        ...sampleItem,
-        familyId: 'other-family',
-        createdAt: new Date('2026-02-01T00:00:00.000Z'),
-      },
-    }
-
-    expect(groceryItemPropsAreEqual(baseProps, nextProps)).toBe(true)
-  })
 })

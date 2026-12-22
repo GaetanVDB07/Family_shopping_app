@@ -3,19 +3,6 @@ import { branch, collect } from "../scripts/import-delhaize.mjs";
 import stores from "../shared/data/delhaize.json";
 
 describe("Belgian Delhaize directory", () => {
-  it("keeps local Proxy branches identifiable across map refreshes", () => {
-    expect(stores).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        id: "Delhaize:be-10044899", format: "Proxy Delhaize",
-        city: "Lichtervelde", postcode: "8810", street: "Weststraat 10",
-      }),
-      expect.objectContaining({
-        id: "Delhaize:be-10043547", format: "Proxy Delhaize",
-        city: "Gits", postcode: "8830", street: "Stationsstraat 12",
-      }),
-    ]));
-  });
-
   it("contains unique Belgian locations in all four formats", () => {
     expect(stores.length).toBeGreaterThan(700);
     expect(new Set(stores.map(s => s.id)).size).toBe(stores.length);

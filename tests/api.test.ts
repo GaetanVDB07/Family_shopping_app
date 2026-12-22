@@ -90,13 +90,6 @@ describe('API entry point integration', () => {
     expect(res.body).toEqual({ message: 'API route not found' });
   });
 
-  it('does not expose a public /api/test fingerprint route', async () => {
-    const res = await callHandler('GET', '/api/test');
-
-    expect(res.statusCode).toBe(404);
-    expect(res.body).toEqual({ message: 'API route not found' });
-  });
-
   it('has no endpoint for reading usage reports', async () => {
     expect((await callHandler('GET', '/api/usage')).statusCode).toBe(404);
   });

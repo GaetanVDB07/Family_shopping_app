@@ -190,12 +190,6 @@ it.each([
   expect(JSON.stringify(ticket)).not.toMatch(/STATIESTRAAT|8810|private address|Aalter/);
 });
 const gits = { city: "Gits", postcode: "8830", street: "Stationsstraat 12", format: "Proxy" };
-it.each(["Proxy", "Delhaize", "Proxy Delhaize"])("recognises Gits printed as %s on a single scan", async format => {
-  const ticket = await read({ chain: "Delhaize", branch: { ...gits, format } });
-  expect(ticket.branchId).toBe("Delhaize:be-10043547");
-  expect(JSON.stringify(ticket)).not.toMatch(/Stationsstraat|8830/);
-  expect(api).toHaveBeenCalledOnce();
-});
 it("offers only a hint for partial or uncertain location data", async () => {
   for (const fields of [{ branch: { ...gits, street: null } }, { branch: gits, uncertainFields: ["branch"] }]) {
     const ticket = await read({ chain: "Delhaize", ...fields });

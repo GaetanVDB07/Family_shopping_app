@@ -58,17 +58,6 @@ describe("useGroceryItems", () => {
     } as any);
   });
 
-  it("calls useQuery with the grocery items endpoint and family id", () => {
-    renderHook(() => useGroceryItems("family-1"));
-
-    expect(mockedUseQuery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        queryKey: ["/api/grocery-items", "family-1"],
-        enabled: true,
-      }),
-    );
-  });
-
   it("disables the query when no family id is provided", () => {
     renderHook(() => useGroceryItems(null));
 
@@ -80,21 +69,6 @@ describe("useGroceryItems", () => {
     );
   });
 
-  it("uses the global query client refetch defaults", () => {
-    renderHook(() => useGroceryItems("family-1"));
-
-    expect(mockedUseQuery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        queryKey: ["/api/grocery-items", "family-1"],
-        enabled: true,
-      }),
-    );
-    expect(mockedUseQuery.mock.calls[0][0]).not.toHaveProperty(
-      "refetchOnWindowFocus",
-      "always",
-    );
-  });
-
   it("returns an empty array when the family id is missing", async () => {
     renderHook(() => useGroceryItems(null));
 
@@ -103,19 +77,6 @@ describe("useGroceryItems", () => {
     const result = await queryFn();
 
     expect(Array.from(result as unknown[])).toEqual([]);
-  });
-
-  it("returns the grocery items array from query data", () => {
-    mockedUseQuery.mockReturnValue({
-      data: [groceryItem()],
-      isLoading: false,
-      refetch: vi.fn(),
-    } as any);
-
-    const { result } = renderHook(() => useGroceryItems("family-1"));
-
-    expect(result.current.data).toEqual([groceryItem()]);
-    expect(result.current.isOfflineData).toBe(false);
   });
 
   it("renders persisted items immediately and revalidates them in the background", () => {

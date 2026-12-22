@@ -2,6 +2,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useWebSocket } from '@/hooks/use-websocket';
 import { useAuth } from '@/hooks/use-auth';
+import realtime from '@/lib/realtime';
 import type { GroceryItem } from '@shared/schema';
 
 vi.mock('@/hooks/use-auth', () => ({
@@ -64,30 +65,16 @@ describe('useWebSocket', () => {
   });
 
   it('stays disconnected without an authenticated session', async () => {
-    mockedUseAuth.mockReturnValue({
-      user: null,
-      session: null,
-      loading: false,
-      isPasswordRecovery: false,
-      signUp: vi.fn(),
-      signIn: vi.fn(),
-      signOut: vi.fn(),
-      resetPasswordForEmail: vi.fn(),
-      updatePassword: vi.fn(),
-    });
+    mockedUseAuth.mockReturnValue({ ...mockedUseAuth(), user: null, session: null });
 
     renderHook(() =>
-      useWebSocket({
-        familyId: 'family-1',
-        onItemAdded,
-        onItemUpdated,
-        onItemDeleted,
-      }),
+      useWebSocket({ familyId: 'family-1', onItemAdded, onItemUpdated, onItemDeleted }),
     );
+    // Connecting is asynchronous: let it finish before checking that nothing happened.
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    await waitFor(() => {
-      expect(mockChannel.subscribe).not.toHaveBeenCalled();
-    });
+    expect(realtime.setAuth).not.toHaveBeenCalled();
+    expect(mockChannel.subscribe).not.toHaveBeenCalled();
   });
 
   it('calls onResync after a realtime reconnect', async () => {
