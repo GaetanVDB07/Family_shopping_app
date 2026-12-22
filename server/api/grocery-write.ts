@@ -22,12 +22,13 @@ type ExpectedItem = z.output<typeof expectedGroceryItemSchema>;
 // maintenance job cannot change it between comparison and write.
 async function checkExpectedItem(
   tx: Transaction, familyId: string, itemId: number, expected: ExpectedItem,
-  desired: Partial<GroceryItem> = {},
+  desired: Partial<GroceryItem> = {}, deleting = false,
 ) {
   const [item] = await tx.select().from(groceryItems).where(and(
     eq(groceryItems.id, itemId), eq(groceryItems.familyId, familyId),
   )).limit(1).for('update');
-  if (!item) throw new HttpError(404, 'Item not found');
+  // A repeated delete must not look like a conflict: the item is already gone.
+  if (!item || (deleting && item.archivedAt)) throw new HttpError(404, 'Item not found');
   for (const key of Object.keys(expected) as (keyof ExpectedItem)[]) {
     if (item[key] !== expected[key] && item[key] !== desired[key]) {
       throw new HttpError(409, 'Item changed on another device');
@@ -209,7 +210,7 @@ export async function handleDeleteGroceryItem(req: ApiRequest, res: ApiResponse,
   const familyId = requestUrl.searchParams.get('familyId') ?? body.familyId;
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
     const [existingItem] = body.expected
-      ? [await checkExpectedItem(tx, userFamily.familyId, itemId, body.expected)]
+      ? [await checkExpectedItem(tx, userFamily.familyId, itemId, body.expected, {}, true)]
       : await tx
       .select({
         id: groceryItems.id,

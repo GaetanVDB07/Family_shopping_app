@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { toastApiError } from "@/lib/api-error";
+import { getApiErrorMessage, toastApiError } from "@/lib/api-error";
 import { invalidateFamilyMemberNames } from "@/hooks/use-family-member-names";
 import { FamilyInviteShare } from "@/components/family-invite-share";
 import { ArrowLeft, Users, UserX, Trash2, Pencil, Check, X, Crown } from "lucide-react";
@@ -298,7 +298,7 @@ export default function FamilyManagement() {
         <div className="p-4">
           <Alert>
             <AlertDescription>
-              <strong>Fout bij laden familie gegevens:</strong> {error.message}
+              <strong>Fout bij laden familie gegevens:</strong> {getApiErrorMessage(error, "Probeer het opnieuw.")}
             </AlertDescription>
           </Alert>
           <Button onClick={() => setLocation("/families")} className="mt-4">

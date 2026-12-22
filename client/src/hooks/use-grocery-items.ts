@@ -8,6 +8,7 @@ import {
   purgeGrocerySnapshots,
   setCachedGroceryItems,
 } from "@/lib/offline-grocery-cache";
+import { CHANGE_TIMEOUT_MS } from "@/lib/list-change";
 import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
 import { GroceryItem } from "@shared/schema";
 
@@ -37,6 +38,9 @@ export async function fetchGroceryItems(familyId: string, userId: string, signal
     const response = await apiRequest(
       "GET",
       `/api/grocery-items/${familyId}`,
+      undefined,
+      // With a saved list, don't keep the shopper waiting on a weak signal.
+      getCachedGroceryItems(familyId, userId) ? AbortSignal.timeout(CHANGE_TIMEOUT_MS) : undefined,
     );
     const items = (await response.json()) as GroceryItem[];
     assertCurrent();

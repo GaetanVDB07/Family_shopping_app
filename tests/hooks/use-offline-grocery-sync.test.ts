@@ -149,7 +149,7 @@ describe("useOfflineGrocerySync", () => {
     expect(result.current.legacyQueueNotice).toContain("oudere wijzigingen");
     expect(result.current.legacyQueueNotice).not.toContain("Privé");
     expect(apiRequest).toHaveBeenCalledTimes(1);
-    expect(apiRequest).toHaveBeenCalledWith("POST", "/api/grocery-items", expect.objectContaining({clientMutationId: "m1"}));
+    expect(apiRequest).toHaveBeenCalledWith("POST", "/api/grocery-items", expect.objectContaining({clientMutationId: "m1"}), expect.any(AbortSignal));
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual([unowned]);
   });
 
