@@ -188,6 +188,26 @@ describe("GroceryList swipe-delete warning", () => {
     expect(deleteMutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 1 }));
   });
 
+  it.each(["pagehide", "visibilitychange"])("saves and sends a pending delete on %s", (event) => {
+    const fetch = vi.fn().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      render(<GroceryList />);
+      fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+      fireEvent(event === "pagehide" ? window : document, new Event(event));
+      expect(fetch).toHaveBeenCalledWith("/api/grocery-items/1?familyId=family-1",
+        expect.objectContaining({ method: "DELETE", keepalive: true }));
+      expect(getQueuedGroceryMutations("family-1", "user-1")).toMatchObject([
+        { type: "delete", payload: { id: 1 } },
+      ]);
+      expect(deleteMutate).not.toHaveBeenCalled();
+    } finally {
+      visibility.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("queues a delete when connectivity drops during Undo", () => {
     const { rerender } = render(<GroceryList />);
     fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));

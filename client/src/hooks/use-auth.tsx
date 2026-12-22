@@ -3,6 +3,7 @@ import { User, Session } from '@supabase/supabase-js';
 import supabase from '@/lib/supabase';
 import { setAuthTokenGetter } from '@/lib/queryClient';
 import { setUsageAccount } from '@/lib/usage';
+import { readPendingJoinCode } from '@/lib/family-invite';
 import { clearFamilySnapshot } from '@/lib/family-snapshot';
 import { purgeGrocerySnapshots } from '@/lib/offline-grocery-cache';
 
@@ -74,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signUp = useCallback(async (email: string, password: string, name?: string) => {
     const trimmedName = name?.trim();
     const displayName = trimmedName || email.split('@')[0];
+    const inviteCode = readPendingJoinCode();
 
     const { data, error } = await supabase.auth.signUp({
       email,
@@ -82,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         data: {
           name: displayName,
           user_name: displayName,
+          ...(inviteCode && { invite_code: inviteCode }),
         },
       },
     });
@@ -97,7 +100,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    const { error } = await supabase.auth.signOut();
+    let { error } = await supabase.auth.signOut();
+    // Offline, the session on this device is removed but the server call fails.
+    if (error && !(await supabase.auth.getSession()).data.session) error = null;
     if (!error) {
       setIsPasswordRecovery(false);
     }

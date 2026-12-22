@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { GroceryItem } from "@shared/schema";
 import { apiRequest, getActiveUserId } from "@/lib/queryClient";
+import { CHANGE_TIMEOUT_MS } from "@/lib/list-change";
 import { getCachedGroceryItems } from "@/lib/offline-grocery-cache";
 import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
 import {
@@ -150,9 +151,9 @@ export function useOfflineGrocerySync({
       setIsSyncingQueuedChanges(true);
       setSyncFailed(false);
 
-      const request: typeof apiRequest = (...args) => {
+      const request = (method: string, url: string, data?: unknown) => {
         if (!isActive || getActiveUserId() !== userId) throw new Error("Sync cancelled");
-        return apiRequest(...args);
+        return apiRequest(method, url, data, AbortSignal.timeout(CHANGE_TIMEOUT_MS));
       };
       try {
         // Replay another batch if new edits arrived while awaiting a response.
@@ -186,9 +187,11 @@ export function useOfflineGrocerySync({
 
   const shouldQueue = !isOnline || isOfflineData || hasPending;
 
+  // Each function skips the queue while online. Callers force it when a request
+  // could not reach the server. `sentAs` is the ID that add was sent with.
   const queueAddItem = useCallback(
-    (name: string, options?: AddItemOptions): boolean => {
-      if (!shouldQueue || !familyId) {
+    (name: string, options?: AddItemOptions, sentAs?: string): boolean => {
+      if ((!shouldQueue && !sentAs) || !familyId) {
         return false;
       }
 
@@ -225,7 +228,7 @@ export function useOfflineGrocerySync({
           addedByName: userLabel,
           completed: false,
         },
-      }, userId);
+      }, userId, undefined, sentAs);
       queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
         return mapGroceryItemsQueryData(old, (oldItems) => [...oldItems, offlineItem]);
       });
@@ -236,8 +239,8 @@ export function useOfflineGrocerySync({
   );
 
   const queueToggleItem = useCallback(
-    (item: GroceryItem): boolean => {
-      if ((!shouldQueue && item.id >= 0) || !familyId) {
+    (item: GroceryItem, force = false): boolean => {
+      if ((!shouldQueue && !force && item.id >= 0) || !familyId) {
         return false;
       }
 
@@ -261,8 +264,8 @@ export function useOfflineGrocerySync({
   );
 
   const queueUpdateItem = useCallback(
-    (id: number, updates: Partial<GroceryValues>, before: GroceryValues): boolean => {
-      if ((!shouldQueue && id >= 0) || !familyId) {
+    (id: number, updates: Partial<GroceryValues>, before: GroceryValues, force = false): boolean => {
+      if ((!shouldQueue && !force && id >= 0) || !familyId) {
         return false;
       }
 
@@ -285,8 +288,8 @@ export function useOfflineGrocerySync({
   );
 
   const queueDeleteItem = useCallback(
-    (item: GroceryItem): boolean => {
-      if ((!shouldQueue && item.id >= 0) || !familyId) {
+    (item: GroceryItem, force = false): boolean => {
+      if ((!shouldQueue && !force && item.id >= 0) || !familyId) {
         return false;
       }
 

@@ -388,6 +388,15 @@ describe('grocery item family scoping', () => {
     expect(fakeDb.delete).not.toHaveBeenCalled();
   });
 
+  it('treats a repeated delete of an archived item as already done', async () => {
+    Object.assign(fakeDbConfig.groceryItems['family-2'][0], { archivedAt: new Date(), completed: true });
+    const response = await request('DELETE', '/api/grocery-items/2?familyId=family-2', {
+      expected: { archivedAt: null, completed: true },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(fakeDb.update).not.toHaveBeenCalled();
+  });
+
   it('refuses to reopen an item archived by another shopper', async () => {
     Object.assign(fakeDbConfig.groceryItems['family-2'][0], { archivedAt: new Date(), completed: true });
     const response = await request('PATCH', '/api/grocery-items/2', {

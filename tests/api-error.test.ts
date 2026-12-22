@@ -27,6 +27,23 @@ describe("getApiErrorMessage", () => {
     );
   });
 
+  it.each([
+    ["Failed to fetch", "Geen verbinding"],
+    ["Load failed", "Geen verbinding"],
+    ["Invalid login credentials", "e-mailadres of wachtwoord klopt niet"],
+    ["Family not found or invitation expired", "bestaat niet of is verlopen"],
+    ["Already a member of this family", "al lid"],
+    ["Too many join attempts. Please try again later.", "Te veel pogingen"],
+    ["Cannot leave family as the only admin. Transfer admin role or delete the family first.", "enige admin"],
+  ])("translates %s", (message, dutch) => {
+    expect(getApiErrorMessage(new Error(message), "fallback")).toContain(dutch);
+  });
+
+  it.each(["Database is unavailable", "An unexpected error occurred", "<!DOCTYPE html><title>502</title>"])(
+    "hides the technical text %s", (message) => {
+      expect(getApiErrorMessage(new Error(message), "Probeer het opnieuw.")).toBe("Probeer het opnieuw.");
+    });
+
   it("falls back for unknown errors", () => {
     expect(getApiErrorMessage(null, "fallback")).toBe("fallback");
   });

@@ -24,7 +24,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { clearFamilySnapshot } from "@/lib/family-snapshot";
 import { readLists } from "@/lib/shopping-lists";
 import { purgeAllOfflineData, purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
-import { toastApiError } from "@/lib/api-error";
+import { getApiErrorMessage, toastApiError } from "@/lib/api-error";
 import { useAuth } from "@/hooks/use-auth";
 import { favoriteStores } from "@shared/retailers";
 import { useCurrentFamily } from "@/hooks/use-current-family";
@@ -248,7 +248,7 @@ export function SettingsPage() {
     } catch (error) {
       toast({
         title: "Fout",
-        description: error instanceof Error ? error.message : "Kon niet uitloggen.",
+        description: getApiErrorMessage(error, "Kon niet uitloggen."),
         variant: "destructive",
       });
     }

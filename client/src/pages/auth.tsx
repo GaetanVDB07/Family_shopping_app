@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Eye, EyeOff } from 'lucide-react';
 import { WelcomeMark } from '@/components/welcome-mark';
-import { maxLengthInputProps } from '@/lib/api-error';
+import { getApiErrorMessage, maxLengthInputProps } from '@/lib/api-error';
 import { useToast } from '@/hooks/use-toast';
 
 type AuthMode = 'login' | 'signup' | 'forgot';
@@ -117,7 +117,7 @@ export default function AuthPage() {
       if (mode === 'forgot') {
         const result = await resetPasswordForEmail(email);
         if (result.error) {
-          setError(result.error.message);
+          setError(getApiErrorMessage(result.error, 'Kon de resetlink niet versturen. Probeer het opnieuw.'));
         } else {
           setSuccess('We hebben een resetlink naar je e-mailadres gestuurd.');
         }
@@ -130,7 +130,9 @@ export default function AuthPage() {
           : await signUp(email, password, name.trim());
 
       if (result.error) {
-        setError(result.error.message);
+        setError(getApiErrorMessage(result.error, mode === 'login'
+          ? 'Inloggen is niet gelukt. Probeer het opnieuw.'
+          : 'Kon je account niet aanmaken. Probeer het opnieuw.'));
       } else if (mode === 'signup' && !result.data?.session) {
         setPassword('');
         setShowPassword(false);
@@ -279,7 +281,7 @@ export function ResetPasswordPage() {
     try {
       const result = await updatePassword(password);
       if (result.error) {
-        setError(result.error.message);
+        setError(getApiErrorMessage(result.error, 'Kon je wachtwoord niet wijzigen. Probeer het opnieuw.'));
       } else {
         setSuccess('Je wachtwoord is bijgewerkt. Je kunt nu verder met de app.');
         setPassword('');

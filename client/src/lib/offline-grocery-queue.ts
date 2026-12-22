@@ -272,11 +272,16 @@ function pruneAliases(familyId: string, userId: string, queue: OfflineGroceryMut
   }
 }
 
+export function newMutationId() {
+  return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export function enqueueGroceryMutation(
   familyId: string,
   input: OfflineGroceryMutationInput,
   userId: string,
   replaces?: string[],
+  sentAs?: string,
 ): OfflineGroceryMutation {
   if (!familyId || !userId) throw new Error("Missing offline grocery owner");
   const existing = getQueuedGroceryMutations(familyId, userId);
@@ -284,11 +289,13 @@ export function enqueueGroceryMutation(
   const timestamp = Math.max(Date.now(), last ? Date.parse(last.createdAt) + 1 : 0);
   const mutation: OfflineGroceryMutation = {
     ...input,
-    clientMutationId: crypto.randomUUID?.() ?? `${timestamp}-${Math.random().toString(36).slice(2)}`,
+    // The server may already know an add that was sent before. Keep its ID and
+    // count that attempt, so a retry cannot create the item twice.
+    clientMutationId: sentAs ?? newMutationId(),
     familyId,
     userId,
     createdAt: new Date(timestamp).toISOString(),
-    attempts: 0,
+    attempts: sentAs ? 1 : 0,
     ...(replaces && { replaces }),
   };
   if (mutation.type !== "add") {
