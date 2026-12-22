@@ -11,6 +11,7 @@ These follow-up improvements were intentionally deferred from the v1.9.0 region,
 ## Next candidates
 
 All previously deferred v1.9.0 follow-ups are now implemented, including
-end-to-end release tests and encrypted, restore-verified Supabase backups.
+end-to-end release tests and encrypted, restore-verified Supabase backups
+(made by hand since v1.28.1).
 Continue using Speed Insights, structured logs, and the resilience runbook to
 identify the next evidence-backed improvements.

@@ -31,32 +31,27 @@ describe('release and resilience infrastructure', () => {
     expect(config).toContain("devices['Pixel 5']");
   });
 
-  it('encrypts retained backups and verifies every backup by isolated restore', () => {
-    const workflow = read('.github/workflows/database-backup.yml');
-    const restoreWorkflow = read('.github/workflows/restore-drill.yml');
+  it('keeps database backups manual, encrypted and out of the public repository', () => {
     const script = read('scripts/backup-restore-drill.mjs');
+    const workflows = readdirSync(path.join(root, '.github/workflows'));
 
-    expect(workflow).toContain('BACKUP_ENCRYPTION_KEY');
-    expect(workflow).toContain('npm ci');
-    expect(workflow).toContain('SUPABASE_DB_URL is not configured');
-    expect(workflow).toContain('production-public.dump.enc');
-    expect(workflow).toContain('retention-days: 14');
+    expect(script).toContain('BACKUP_ENCRYPTION_KEY must be at least 24 characters');
     expect(script).toContain("'pg_restore'");
     expect(script).toContain("'families', (select count(*) from public.families)");
-    expect(restoreWorkflow).toContain('--encrypted-input');
+    expect(workflows.length).toBeGreaterThan(0);
+    for (const name of workflows) {
+      expect(read('.github/workflows/' + name), name).not.toMatch(/backup-restore-drill|pg_dump/);
+    }
   });
 
   it('alerts through a durable GitHub issue and documents safe recovery', () => {
     const healthWorkflow = read('.github/workflows/production-health.yml');
-    const backupWorkflow = read('.github/workflows/database-backup.yml');
     const runbook = read('docs/RESILIENCE_RUNBOOK.md');
 
     expect(healthWorkflow).toContain('[monitoring] Production health check failing');
     expect(healthWorkflow).toContain('attempt ${attempt} of 3');
     expect(healthWorkflow).toContain("state: 'all'");
-    expect(backupWorkflow).toContain('[monitoring] Encrypted production backup failing');
-    expect(backupWorkflow).toContain("state: 'all'");
-    expect(runbook).toContain('Never point the restore-drill workflow at production.');
+    expect(runbook).toContain('Never restore a backup straight into production.');
     expect(runbook).toContain('application data only');
   });
 });

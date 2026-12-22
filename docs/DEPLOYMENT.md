@@ -35,7 +35,7 @@ The normal authenticated API handles short batches of action names without a
 referrer. The server validates the names, adds counts atomically and never
 writes user, device, family, product or receipt fields to the metrics table.
 The regular authenticated keepalive prunes totals outside the 60-day window.
-The existing encrypted backup rotation also covers this table.
+The manual encrypted backup also covers this table.
 
 The family access migration keeps the existing read permissions and computes
 the signed-in identity once per statement. On older databases it also sets an
