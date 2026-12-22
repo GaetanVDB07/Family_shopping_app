@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const supabaseAuthMocks = vi.hoisted(() => ({
   deleteUser: vi.fn(async () => ({ error: null })),
@@ -359,6 +359,9 @@ async function request(method: string, url: string, body?: unknown) {
   await handler(req, res);
   return res;
 }
+
+// The first load of the API takes seconds; keep it out of the first test's time limit.
+beforeAll(() => import('../api/index.js'), 60_000);
 
 describe('family management scoping', () => {
   beforeEach(() => {
