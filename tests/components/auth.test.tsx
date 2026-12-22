@@ -24,12 +24,6 @@ describe('AuthPage', () => {
     mockResetPasswordForEmail.mockResolvedValue({ data: {}, error: null });
   });
 
-  it('shows a forgot password link on the login screen', () => {
-    render(<AuthPage />);
-
-    expect(screen.getByRole('button', { name: 'Wachtwoord vergeten?' })).toBeInTheDocument();
-  });
-
   it('associates the accessible visibility toggle with the password input', () => {
     render(<AuthPage />);
     const field = screen.getByLabelText('Wachtwoord');

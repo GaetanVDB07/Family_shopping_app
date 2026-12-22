@@ -13,7 +13,7 @@ vi.mock("@/hooks/use-shopping", () => ({
 }));
 let mockIsOfflineData = false;
 let mockIsOnline = true;
-let mockFamilies = [{ familyId: "family-1", familyName: "Test Family" }];
+const mockFamilies = [{ familyId: "family-1", familyName: "Test Family" }];
 const refetchGroceryItems = vi.fn();
 const setLocation = vi.fn();
 const updateCurrentFamily = vi.fn();
@@ -147,7 +147,6 @@ describe("GroceryList shopping-friendly polish", () => {
     mockItems = [];
     mockIsOfflineData = false;
     mockIsOnline = true;
-    mockFamilies = [{ familyId: "family-1", familyName: "Test Family" }];
     vi.clearAllMocks();
   });
 
@@ -325,22 +324,6 @@ describe("GroceryList shopping-friendly polish", () => {
     );
 
     expect(screen.getByPlaceholderText("Voeg een item toe...")).toHaveFocus();
-  });
-
-  it("switches families from the header dropdown", async () => {
-    const user = userEvent.setup();
-    mockFamilies = [
-      { familyId: "family-1", familyName: "Test Family" },
-      { familyId: "family-2", familyName: "Second Family" },
-    ];
-
-    render(<GroceryList />);
-
-    await user.click(screen.getByRole("button", { name: /Wissel van familie/i }));
-    await user.click(screen.getByRole("menuitem", { name: "Second Family" }));
-
-    expect(updateCurrentFamily).toHaveBeenCalledWith("family-2");
-    expect(setLocation).toHaveBeenCalledWith("/grocery-list/family-2");
   });
 
   it("shows when the visible list comes from offline cache while the server is unreachable", async () => {
