@@ -327,7 +327,7 @@ also recognizes automated main syncs and Dependabot-authored updates.
 | `ci.yml` | PRs to `develop`/`main`, push to `develop` | `npm run check` + `npm test` |
 | `version-bump.yml` | PRs to `develop`/`main` | Enforces version bump rules via `scripts/check-version-bump.mjs` |
 | `branch-policy.yml` | PRs to `develop` | Checks the source branch and the Dependabot exception |
-| `sync-main-to-develop.yml` | Push to `main` | Merges `main` back into `develop` (direct push or auto-PR) |
+| `sync-main-to-develop.yml` | Push to `main` | Merges `main` back into `develop` through a PR that merges itself once the required checks pass |
 | `keepalive.yml` | Daily cron | Pings production keepalive endpoint |
 
 ### Versioning
