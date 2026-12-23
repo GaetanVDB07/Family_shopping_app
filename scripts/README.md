@@ -10,7 +10,6 @@ This directory contains utility scripts for database management, testing, and de
 ## Testing Scripts
 
 - `test-connection.mjs` - Tests basic database connection
-- `test-db-connection.mjs` - Tests database connection with environment loading
 - `test-query.mjs` - Tests specific database queries for debugging
 - `test-get-items.mjs` - Tests the getAllGroceryItems function
 - `test-family-setup-flow.mjs` - Integration test for family create/join API
