@@ -66,9 +66,10 @@ jobs:
           fi
 
           PR_NUMBER=$(gh pr list --base develop --head "$SYNC_BRANCH" --json number --jq '.[0].number')
-          gh pr merge "$PR_NUMBER" --merge --delete-branch || {
-            echo "::warning::Could not auto-merge sync PR #${PR_NUMBER}."
+          # develop requires green checks, so let GitHub merge once they pass.
+          gh pr merge "$PR_NUMBER" --auto --merge --delete-branch || {
+            echo "::warning::Could not turn on auto-merge for sync PR #${PR_NUMBER}."
             echo "::warning::Merge PR #${PR_NUMBER} manually to finish syncing main into develop."
             exit 1
           }
-          echo "Synced main into develop via PR #${PR_NUMBER}."
+          echo "Sync PR #${PR_NUMBER} merges into develop once its required checks pass."
