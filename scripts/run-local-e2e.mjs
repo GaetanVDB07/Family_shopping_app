@@ -17,7 +17,10 @@ function run(command, args, options = {}) {
 
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(`${command} ${args.join(' ')} failed with exit code ${result.status}`);
+    const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+    throw new Error(
+      `${command} ${args.join(' ')} failed with exit code ${result.status}${output ? `\n${output.slice(-4_000)}` : ''}`,
+    );
   }
   return result.stdout ?? '';
 }
@@ -63,8 +66,25 @@ async function waitForLocalAuth(apiUrl) {
   throw new Error('Local Supabase Auth did not become healthy after reset.');
 }
 
+async function startSupabase() {
+  try {
+    supabase(['start'], { capture: true });
+  } catch (error) {
+    // Only retry on the disposable CI machine: clearing a failed start deletes its data.
+    if (!process.env.CI) throw error;
+    console.log(`::warning::Local Supabase did not start; trying once more. See the log for the reason.\n${error.message}`);
+    try {
+      supabase(['stop', '--no-backup'], { capture: true });
+    } catch (stopError) {
+      console.log(`Clearing the failed start also failed: ${stopError.message}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15_000));
+    supabase(['start'], { capture: true });
+  }
+}
+
 console.log('Starting local Supabase for release E2E tests...');
-supabase(['start'], { capture: true });
+await startSupabase();
 const local = parseEnv(supabase(['status', '-o', 'env'], { capture: true }));
 
 if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(local.API_URL ?? '')) {
