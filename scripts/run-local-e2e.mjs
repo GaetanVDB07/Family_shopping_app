@@ -97,8 +97,9 @@ if (!/^postgresql:\/\/postgres:postgres@(127\.0\.0\.1|localhost):/.test(local.DB
   throw new Error('Refusing E2E schema push because DATABASE_URL is not local Supabase.');
 }
 
-const reuseLocalDatabase = !process.env.CI && process.env.LOCAL_E2E_REUSE_DATABASE === '1';
-if (!reuseLocalDatabase) {
+// CI just created this database, so resetting it would only repeat the setup.
+const keepDatabase = Boolean(process.env.CI) || process.env.LOCAL_E2E_REUSE_DATABASE === '1';
+if (!keepDatabase) {
   console.log('Resetting only the verified local Supabase database...');
   supabase(['db', 'reset', '--local', '--no-seed', '--yes']);
 }
