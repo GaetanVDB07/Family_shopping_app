@@ -7,24 +7,49 @@ const packageJson = JSON.parse(
   readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf-8')
 ) as { version: string }
 
+// jsdom costs more CPU than the tests themselves, so only tests that touch the
+// page get it. A new .test.ts file that needs a DOM belongs in this list.
+const domTests = [
+  'tests/**/*.test.tsx',
+  'tests/hooks/**/*.test.ts',
+  'tests/family-invite.test.ts',
+  'tests/swipe-delete-warning.test.ts',
+  'tests/usage.test.ts',
+]
+const excluded = ['tests/e2e/**', 'node_modules/**', 'tmp/**', 'dist/**']
+
 export default defineConfig({
   plugins: [react()],
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
   },
   test: {
-    exclude: ['tests/e2e/**', 'node_modules/**', 'tmp/**', 'dist/**'],
-    environment: 'jsdom',
-    environmentOptions: {
-      jsdom: {
-        url: 'http://localhost/',
-      },
-    },
     globals: true,
     setupFiles: './tests/setup.ts',
     // API test modules are intentionally isolated and can take more than the
     // Vitest default on a cold Windows filesystem or constrained CI runner.
     testTimeout: 10_000,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'dom',
+          include: domTests,
+          exclude: excluded,
+          environment: 'jsdom',
+          environmentOptions: { jsdom: { url: 'http://localhost/' } },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          include: ['tests/**/*.test.ts'],
+          exclude: [...excluded, ...domTests],
+          environment: 'node',
+        },
+      },
+    ],
   },
   resolve: {
     alias: {
