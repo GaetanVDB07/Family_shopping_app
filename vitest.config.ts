@@ -21,6 +21,8 @@ export default defineConfig({
       },
     },
     globals: true,
+    // Leave room for the other agents, browsers and databases on a dev machine.
+    maxWorkers: process.env.CI ? undefined : '50%',
     setupFiles: './tests/setup.ts',
     // API test modules are intentionally isolated and can take more than the
     // Vitest default on a cold Windows filesystem or constrained CI runner.
