@@ -5,6 +5,9 @@ import { migrate } from './migrate.mjs';
 import path from 'node:path';
 
 const SUPABASE_CLI_VERSION = '2.109.1';
+// The app and its tests only use the database, Auth, REST, Realtime, Mailpit and
+// the gateway. The other containers cost download time and memory for nothing.
+const START_ARGS = ['start', '--exclude', 'analytics,edge-runtime,functions,imgproxy,meta,storage,studio,vector'];
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -68,7 +71,7 @@ async function waitForLocalAuth(apiUrl) {
 
 async function startSupabase() {
   try {
-    supabase(['start'], { capture: true });
+    supabase(START_ARGS, { capture: true });
   } catch (error) {
     // Only retry on the disposable CI machine: clearing a failed start deletes its data.
     if (!process.env.CI) throw error;
@@ -79,7 +82,7 @@ async function startSupabase() {
       console.log(`Clearing the failed start also failed: ${stopError.message}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 15_000));
-    supabase(['start'], { capture: true });
+    supabase(START_ARGS, { capture: true });
   }
 }
 
