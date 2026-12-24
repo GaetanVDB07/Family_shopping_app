@@ -30,6 +30,21 @@ The dev server reads **`.env.development`** (not `.env`). That file is gitignore
 4. Run `node --env-file=.env.development scripts/migrate.mjs` to apply the versioned schema, RLS and Realtime settings.
 5. Start the app: `npm run dev` → http://localhost:5000
 
+**`shopy-demo` on the Windows laptop: start on demand, stop when done**
+
+`shopy-demo` is the local Supabase demo stack in `tmp/shopy-demo`. It must not run in the background or start together with Docker.
+
+- Start it only when your task needs it. If it is already running, another agent may be using it: leave it running when you finish.
+  ```bash
+  docker start supabase_db_shopy-demo supabase_auth_shopy-demo supabase_rest_shopy-demo supabase_realtime_shopy-demo supabase_inbucket_shopy-demo supabase_kong_shopy-demo
+  ```
+- If you started it, stop it before you finish, also when your task failed. The data stays in the Docker volume.
+  ```bash
+  docker stop supabase_kong_shopy-demo supabase_inbucket_shopy-demo supabase_realtime_shopy-demo supabase_rest_shopy-demo supabase_auth_shopy-demo supabase_db_shopy-demo
+  ```
+- `supabase start` can recreate the containers with automatic restart. After using it for `shopy-demo`, run `docker update --restart=no` with the same six container names.
+- Never use `supabase stop --no-backup` or remove the `supabase_db_shopy-demo` volume: that deletes the demo data.
+
 **Option B — Hosted Supabase**
 
 Copy `.env.example` to `.env.development`, fill in your dev project credentials, then `node --env-file=.env.development scripts/migrate.mjs`.
