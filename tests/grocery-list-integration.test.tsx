@@ -51,6 +51,13 @@ function mountList(path = "/grocery-list/a") {
   return { ...result, route };
 }
 
+function mockHistory() {
+  const history = vi.fn(() => Response.json([{ ...item, id: 2, name: "Appels" }]));
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === "/api/grocery-items/a/history" ? history() : Response.json([]));
+  return history;
+}
+
 describe("Grocery list with real React Query hooks", () => {
   beforeEach(() => {
     offlineMembership = false;
@@ -128,6 +135,65 @@ describe("Grocery list with real React Query hooks", () => {
     expect(screen.getByText(/door Lisa/)).toBeInTheDocument();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
     expect(writes).not.toHaveBeenCalled();
+  });
+
+  it.each(["Budget", "Prijzen"])("skips grocery history with an idle input when opening %s", async (tool) => {
+    const user = userEvent.setup();
+    const history = mockHistory();
+    mountList();
+    expect(screen.getByPlaceholderText("Voeg een item toe...")).not.toHaveFocus();
+    expect(history).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Menu openen" }));
+    await user.click(screen.getByRole("menuitem", { name: tool }));
+    await screen.findByRole("dialog", {}, { timeout: 5000 });
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("defers a history refresh after closing Tips until Scan opens", async () => {
+    const user = userEvent.setup();
+    const history = mockHistory();
+    mountList();
+    await user.click(screen.getByRole("button", { name: "Menu openen" }));
+    await user.click(screen.getByRole("menuitem", { name: "Tips" }));
+    await screen.findByRole("dialog", { name: "Suggesties" }, { timeout: 5000 });
+    expect(history).toHaveBeenCalledOnce();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    act(() => socket.onItemUpdated({ ...item, name: "Halfvolle melk" }));
+    await screen.findByText("Halfvolle melk");
+    expect(history).toHaveBeenCalledOnce();
+    expect(client.getQueryState([...key, "history"])?.isInvalidated).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Scan" }));
+    await screen.findByRole("dialog", { name: "Barcode scannen" });
+    expect(history).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps history disabled when scanning offline", async () => {
+    offlineMembership = true;
+    const history = mockHistory();
+    mountList();
+    await userEvent.click(screen.getByRole("button", { name: "Scan" }));
+    await screen.findByRole("dialog", { name: "Barcode scannen" }, { timeout: 5000 });
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("loads history suggestions on desktop autofocus and keeps them active for a blurred draft", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const user = userEvent.setup();
+    const history = mockHistory();
+    mountList();
+    const input = screen.getByPlaceholderText("Voeg een item toe...");
+    expect(input).toHaveFocus();
+    await screen.findByRole("button", { name: "Appels" });
+    expect(history).toHaveBeenCalledOnce();
+    await user.type(input, "App");
+    await user.tab();
+    expect(input).not.toHaveFocus();
+    await act(async () => { await client.invalidateQueries({ queryKey: [...key, "history"] }); });
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Appels" })).toBeVisible();
   });
 
   it("drops cached list names and spending on a confirmed shopping access denial", async () => {
