@@ -1,5 +1,6 @@
-import { and, asc, count, eq, inArray } from 'drizzle-orm';
-import { familyMembers, families, type FamilyMember } from '../../shared/schema.js';
+import { and, asc, eq } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
+import { familyMembers, families, type FamilyMember, type GroceryItem } from '../../shared/schema.js';
 import { authenticateUser } from './auth.js';
 import { getDatabase, type Database } from './database.js';
 import { fetchGroceryItemsForFamily } from './grocery-read.js';
@@ -56,85 +57,40 @@ export async function handleGetUserFamilies(req: ApiRequest, res: ApiResponse) {
   return res.status(200).json(userFamilies);
 }
 
-async function selectUserFamilyRows(database: Database, userId: string, req: ApiRequest) {
-  const familiesQueryStartedAt = Date.now();
-  const rows = await database
-      .select({
-        familyId: families.id,
-        familyName: families.name,
-        familyCode: families.code,
-        codeExpiresAt: families.codeExpiresAt,
-        createdAt: families.createdAt,
-        createdBy: families.createdBy,
-        role: familyMembers.role,
-        joinedAt: familyMembers.joinedAt,
-      })
-      .from(familyMembers)
-      .innerJoin(families, eq(familyMembers.familyId, families.id))
-      .where(eq(familyMembers.userId, userId))
-      .orderBy(families.name);
-  if (req) {
-    logApiStage(req, 'families_query', familiesQueryStartedAt, {
-      rowCount: rows.length,
-    });
-  }
-
-  return rows;
-}
-
-async function fetchFamilyMemberCounts(database: Database, familyIds: string[], req: ApiRequest) {
-  const memberCountByFamilyId = new Map<string, number>();
-
-  if (familyIds.length === 0) {
-    return memberCountByFamilyId;
-  }
-
-  const memberCountsStartedAt = Date.now();
-  const memberCounts = await database
-    .select({
-      familyId: familyMembers.familyId,
-      memberCount: count(familyMembers.id),
-    })
-    .from(familyMembers)
-    .where(inArray(familyMembers.familyId, familyIds))
-    .groupBy(familyMembers.familyId);
-
-  for (const row of memberCounts) {
-    memberCountByFamilyId.set(row.familyId, Number(row.memberCount));
-  }
-  if (req) {
-      logApiStage(req, 'family_member_counts_query', memberCountsStartedAt, {
-        rowCount: memberCounts.length,
-      });
-  }
-
-  return memberCountByFamilyId;
-}
-
-function mapUserFamilies(rows: Awaited<ReturnType<typeof selectUserFamilyRows>>, memberCountByFamilyId: Map<string, number>) {
-  return rows.map((row) => ({
-      familyId: row.familyId,
-      familyName: row.familyName,
-      familyCode: row.role === 'admin' ? row.familyCode : '',
-      ...invitationForRole(row.role, row.familyCode, row.codeExpiresAt),
-      role: row.role,
-      joinedAt: row.joinedAt.toISOString(),
-      id: row.familyId,
-      name: row.familyName,
-      createdAt: row.createdAt,
-      createdBy: row.createdBy,
-      memberCount: memberCountByFamilyId.get(row.familyId) ?? 0,
-  }));
-}
-
 async function fetchUserFamilies(database: Database, userId: string, req: ApiRequest) {
-  const rows = await selectUserFamilyRows(database, userId, req);
-  const memberCountByFamilyId = await fetchFamilyMemberCounts(
-    database,
-    rows.map((row) => row.familyId),
-    req,
-  );
-  return mapUserFamilies(rows, memberCountByFamilyId);
+  const familiesQueryStartedAt = Date.now();
+  const membership = alias(familyMembers, 'membership');
+  const rows = await database
+    .select({
+      familyId: families.id,
+      familyName: families.name,
+      familyCode: families.code,
+      codeExpiresAt: families.codeExpiresAt,
+      createdAt: families.createdAt,
+      createdBy: families.createdBy,
+      role: membership.role,
+      joinedAt: membership.joinedAt,
+      memberCount: database.$count(familyMembers, eq(familyMembers.familyId, families.id)),
+    })
+    .from(membership)
+    .innerJoin(families, eq(membership.familyId, families.id))
+    .where(eq(membership.userId, userId))
+    .orderBy(families.name);
+  logApiStage(req, 'families_query', familiesQueryStartedAt, { rowCount: rows.length });
+
+  return rows.map((row) => ({
+    familyId: row.familyId,
+    familyName: row.familyName,
+    familyCode: row.role === 'admin' ? row.familyCode : '',
+    ...invitationForRole(row.role, row.familyCode, row.codeExpiresAt),
+    role: row.role,
+    joinedAt: row.joinedAt.toISOString(),
+    id: row.familyId,
+    name: row.familyName,
+    createdAt: row.createdAt,
+    createdBy: row.createdBy,
+    memberCount: row.memberCount,
+  }));
 }
 
 export async function handleBootstrap(req: ApiRequest, res: ApiResponse) {
@@ -143,32 +99,23 @@ export async function handleBootstrap(req: ApiRequest, res: ApiResponse) {
   const database = await getDatabase();
   logApiStage(req, 'database_ready', databaseStartedAt);
 
-  const familyRows = await selectUserFamilyRows(database, user.id, req);
+  const userFamilies = await fetchUserFamilies(database, user.id, req);
   const requestedFamilyId = new URL(req.url, 'http://localhost').searchParams.get('familyId');
   const preferredFamilyId = requestedFamilyId ? requireFamilyId(requestedFamilyId) : null;
-  const primaryFamilyId = familyRows.some((row) => row.familyId === preferredFamilyId)
+  const primaryFamilyId = userFamilies.some((row) => row.familyId === preferredFamilyId)
     ? preferredFamilyId
-    : familyRows[0]?.familyId ?? null;
+    : userFamilies[0]?.familyId ?? null;
 
-  const [memberCountByFamilyId, primaryGroceryItems] = await Promise.all([
-    fetchFamilyMemberCounts(database, familyRows.map((row) => row.familyId), req),
-    primaryFamilyId
-      ? (async () => {
-          const groceryItemsStartedAt = Date.now();
-          const items = await fetchGroceryItemsForFamily(database, primaryFamilyId);
-          logApiStage(req, 'primary_grocery_items_query', groceryItemsStartedAt, {
-            rowCount: items.length,
-          });
-          return items;
-        })()
-      : Promise.resolve([]),
-  ]);
+  let groceryItems: GroceryItem[] = [];
+  if (primaryFamilyId) {
+    const groceryItemsStartedAt = Date.now();
+    groceryItems = await fetchGroceryItemsForFamily(database, primaryFamilyId);
+    logApiStage(req, 'primary_grocery_items_query', groceryItemsStartedAt, {
+      rowCount: groceryItems.length,
+    });
+  }
 
-  return res.status(200).json({
-    families: mapUserFamilies(familyRows, memberCountByFamilyId),
-    primaryFamilyId,
-    groceryItems: primaryGroceryItems,
-  });
+  return res.status(200).json({ families: userFamilies, primaryFamilyId, groceryItems });
 }
 
 function familyMemberDetails(members: FamilyMember[], role: string) {
