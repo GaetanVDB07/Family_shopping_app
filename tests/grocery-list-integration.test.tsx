@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import FamiliesOverview from "@/pages/families-overview";
 import GroceryList from "@/pages/grocery-list";
 import { setAuthTokenGetter } from "@/lib/queryClient";
 import { getCachedGroceryItems, setCachedGroceryItems } from "@/lib/offline-grocery-cache";
@@ -14,8 +15,8 @@ import type { useWebSocket } from "@/hooks/use-websocket";
 import { defaultShopping } from "@/lib/shopping-lists";
 
 const families = [
-  { familyId: "a", familyName: "Familie A", role: "admin" },
-  { familyId: "b", familyName: "Familie B", role: "member" },
+  { id: "a", name: "Familie A", familyId: "a", familyName: "Familie A", role: "admin" },
+  { id: "b", name: "Familie B", familyId: "b", familyName: "Familie B", role: "member" },
 ];
 vi.mock("@/lib/realtime", () => ({ default: {} }));
 let socket: Parameters<typeof useWebSocket>[0];
@@ -34,13 +35,15 @@ const item: GroceryItem = {
   archivedAt: null, quantity: null, unit: null, notes: null,
 };
 const key = ["/api/grocery-items", "a"];
+const authorId = "22222222-2222-2222-2222-222222222222";
 let client: QueryClient;
 
-function mountList() {
-  const route = memoryLocation({ path: "/grocery-list/a", record: true });
+function mountList(path = "/grocery-list/a") {
+  const route = memoryLocation({ path, record: true });
   const result = render(
     <QueryClientProvider client={client}>
       <Router hook={route.hook}>
+        <Route path="/families"><FamiliesOverview /></Route>
         <Route path="/grocery-list/:familyId">{({ familyId }) => <GroceryList key={familyId} />}</Route>
       </Router>
     </QueryClientProvider>,
@@ -58,9 +61,6 @@ describe("Grocery list with real React Query hooks", () => {
     for (const { familyId } of families) {
       client.setQueryData(["/api/shopping", familyId], defaultShopping);
       client.setQueryData(["/api/grocery-items", familyId], [{ ...item, familyId }]);
-      client.setQueryData(["/api/family", familyId, "member-names"], {
-        members: [{ userName: "Lisa", userId: "shopper" }],
-      });
     }
   });
 
@@ -71,7 +71,58 @@ describe("Grocery list with real React Query hooks", () => {
     vi.restoreAllMocks();
   });
 
+  it("only prefetches groceries from the overview when items include author names", async () => {
+    client.removeQueries({ queryKey: key });
+    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/grocery-items/a"
+      ? [{ ...item, addedBy: authorId }]
+      : { members: [] }));
+    vi.stubGlobal("fetch", fetch);
+    mountList("/families");
+    const open = screen.getAllByRole("button", { name: "Boodschappenlijst" })[0];
+    await userEvent.hover(open);
+    await waitFor(() => expect(client.getQueryData(key)).toBeDefined());
+    await userEvent.click(open);
+    expect(await screen.findByText(/door Lisa/)).toBeVisible();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/grocery-items/a"]);
+  });
+
+  it("skips member names on direct open until a Realtime row has an unresolved UUID", async () => {
+    client.setQueryData(key, [{ ...item, addedByName: null }]);
+    const fetch = vi.fn(async () => Response.json({ members: [{ userId: authorId, userName: "Sam" }] }));
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    expect(screen.getByText(/door Lisa/)).toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+
+    act(() => socket.onItemAdded({ ...item, id: 2, name: "Appels", addedBy: authorId, addedByName: "  " }));
+    expect(await screen.findByText(/door Sam/)).toBeVisible();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/family/a/member-names", expect.objectContaining({ method: "GET" }));
+  });
+
+  it("resolves legacy UUIDs with one member names request", async () => {
+    client.setQueryData(key, [{ ...item, addedBy: authorId, addedByName: null }]);
+    const fetch = vi.fn(async () => Response.json({ members: [{ userId: authorId, userName: "Sam" }] }));
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    expect(await screen.findByText(/door Sam/)).toBeVisible();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/family/a/member-names", expect.objectContaining({ method: "GET" }));
+  });
+
+  it("does not request member names for a UUID with offline membership", () => {
+    offlineMembership = true;
+    client.setQueryData(key, [{ ...item, addedBy: authorId, addedByName: null }]);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    expect(screen.getByText("Melk")).toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("does not feed derived names back into the query while idle", async () => {
+    client.setQueryData(key, [{ ...item, addedBy: authorId, addedByName: null }]);
+    client.setQueryData(["/api/family", "a", "member-names"], {
+      members: [{ userName: "Lisa", userId: authorId }],
+    });
     const writes = vi.spyOn(client, "setQueryData");
     mountList();
     expect(screen.getByText(/door Lisa/)).toBeInTheDocument();

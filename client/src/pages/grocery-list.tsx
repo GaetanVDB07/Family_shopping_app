@@ -11,7 +11,7 @@ import { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { useGroceryItems } from "@/hooks/use-grocery-items";
 import { useGroceryHistory } from "@/hooks/use-grocery-history";
 import { useFamilyMemberNames } from "@/hooks/use-family-member-names";
-import { applyMemberNamesToGroceryItems } from "@/lib/family-member-names";
+import { applyMemberNamesToGroceryItems, looksLikeAuthUserId } from "@/lib/family-member-names";
 import { GroceryItemComponent, GroceryItemDeleteSource, GroceryItemEditValues } from "@/components/grocery-item";
 import { AddItemForm, ADD_ITEM_INPUT_ID } from "@/components/add-item-form";
 import { ListPicker, familyIcons } from "@/components/list-picker";
@@ -128,7 +128,10 @@ export default function GroceryList() {
   const priceDay = brusselsDate();
   const hints = useMemo(() => buildPriceHints(shopping, priceDay), [shopping, priceDay]);
   const [toolsUsed, setToolsUsed] = useState(false);
-  const { memberNames } = useFamilyMemberNames(isOnline && !readFailed ? familyId : null);
+  const needsMemberNames = useMemo(() => sourceItems.some(
+    (item) => !item.addedByName?.trim() && looksLikeAuthUserId(item.addedBy),
+  ), [sourceItems]);
+  const { memberNames } = useFamilyMemberNames(isOnline && !readFailed && needsMemberNames ? familyId : null);
   const { data: historyItems = [] } = useGroceryHistory(familyId, {
     enabled: (toolsUsed || historySuggestionsActive) && online,
   });
