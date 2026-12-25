@@ -70,10 +70,10 @@ jobs:
             const issues = await github.paginate(github.rest.issues.listForRepo, {
               owner: context.repo.owner,
               repo: context.repo.repo,
-              state: 'all',
+              state: failed ? 'all' : 'open',
               per_page: 100,
             });
-            const existing = issues.find((issue) => issue.title === title);
+            const existing = issues.find((issue) => !issue.pull_request && issue.title === title);
             const body = `Production monitoring failed. Latest failed run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}.`;
             if (failed && !existing) {
               await github.rest.issues.create({
