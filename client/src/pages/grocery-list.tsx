@@ -121,19 +121,17 @@ export default function GroceryList() {
     if (tool === "Budget") trackUsage("budget_open");
     if (tool === "Tips") trackUsage("tips_open");
     if (tool === "Prijzen") trackUsage("prices_open");
-    if (tool) setToolsUsed(true);
     setActiveTool(tool);
   };
   useEffect(() => setActiveTool(undefined), [familyId, listId]);
   const priceDay = brusselsDate();
   const hints = useMemo(() => buildPriceHints(shopping, priceDay), [shopping, priceDay]);
-  const [toolsUsed, setToolsUsed] = useState(false);
   const needsMemberNames = useMemo(() => sourceItems.some(
     (item) => !item.addedByName?.trim() && looksLikeAuthUserId(item.addedBy),
   ), [sourceItems]);
   const { memberNames } = useFamilyMemberNames(isOnline && !readFailed && needsMemberNames ? familyId : null);
   const { data: historyItems = [] } = useGroceryHistory(familyId, {
-    enabled: (toolsUsed || historySuggestionsActive) && online,
+    enabled: (activeTool === "Tips" || activeTool === "Scan" || historySuggestionsActive) && online,
   });
   const items = useMemo(() => {
     const seen = new Set(pendingDeletes.map((entry) => entry.id));
