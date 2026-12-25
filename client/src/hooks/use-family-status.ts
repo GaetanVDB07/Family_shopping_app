@@ -12,7 +12,18 @@ export function userFamiliesQueryKey(userId: string | null) {
   return ['/api/user/families', userId] as const;
 }
 
-export function useFamilyStatus() {
+const familyIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function bootstrapUrl(userId: string, routeFamilyId?: string) {
+  const preferredFamilyId = routeFamilyId && familyIdPattern.test(routeFamilyId)
+    ? routeFamilyId
+    : localStorage.getItem(`currentFamilyId:${userId}`);
+  return preferredFamilyId
+    ? `/api/bootstrap?familyId=${encodeURIComponent(preferredFamilyId)}`
+    : '/api/bootstrap';
+}
+
+export function useFamilyStatus(routeFamilyId?: string) {
   const { user, session } = useAuth();
   const queryClient = useQueryClient();
   const userId = user?.id ?? null;
@@ -32,10 +43,6 @@ export function useFamilyStatus() {
       }
 
       const previous = queryClient.getQueryData<FamilyStatus>(queryKey);
-      const preferredFamilyId = localStorage.getItem(`currentFamilyId:${user.id}`);
-      const bootstrapUrl = preferredFamilyId
-        ? `/api/bootstrap?familyId=${encodeURIComponent(preferredFamilyId)}`
-        : '/api/bootstrap';
       // Subsequent checks refresh membership only. The list owns resume/reconnect reads.
       const offlineFallback = () => {
         const families = readFamilySnapshot(user.id);
@@ -45,7 +52,7 @@ export function useFamilyStatus() {
       if (!navigator.onLine) return offlineFallback();
       let response: Response;
       try {
-        response = await fetch(previous ? '/api/user/families' : bootstrapUrl, {
+        response = await fetch(previous ? '/api/user/families' : bootstrapUrl(user.id, routeFamilyId), {
           signal,
           headers: { Authorization: `Bearer ${session.access_token}` },
         });
