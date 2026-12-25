@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { brusselsDate, sameBarcode } from "../../shared/product.js";
-import { productKey, uniqueProduct, packageCount, sameReceiptItem } from "../../shared/receipt-matching.js";
+import { productKey, productMatcher, packageCount, sameReceiptItem } from "../../shared/receipt-matching.js";
 import type { ShoppingAction } from "../../shared/shopping.js";
 import type { Transaction } from "./database.js";
 import { HttpError } from "./http.js";
@@ -65,10 +65,13 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
   const linked = new Map<Candidate, number>();
   const itemIds = new Map<Receipt["lines"][number], number>();
   const aliases = new Map<string, { name: string; barcode: string | null } | null>();
+  let anyRow: ReturnType<typeof productMatcher<Candidate>> | undefined;
+  let looseRow: typeof anyRow;
   for (const line of input.lines) {
     if (line.skipMatch) continue;
     const item = line.matchId ? rows.find(r => r.id === line.matchId)
-      : uniqueProduct(line, rows.filter(r => line.matchId === undefined || r.id === null));
+      : (line.matchId === undefined ? anyRow ??= productMatcher(rows)
+        : looseRow ??= productMatcher(rows.filter(r => r.id === null))).unique(line);
     const expected = line.expectedItem;
     if (line.matchId && (!item || (item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)) ||
         (expected && !sameReceiptItem(expected, item)))) {
