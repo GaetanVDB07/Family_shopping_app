@@ -36,6 +36,9 @@ const item: GroceryItem = {
 };
 const key = ["/api/grocery-items", "a"];
 const authorId = "22222222-2222-2222-2222-222222222222";
+const pending = { ...item, id: 2, name: "Appels", completed: false, completedAt: null, priceCents: 250 };
+const historyUrl = "/api/grocery-items/a/history";
+const shoppingUrl = "/api/shopping/a";
 let client: QueryClient;
 
 function mountList(path = "/grocery-list/a") {
@@ -56,6 +59,24 @@ function mockHistory() {
   vi.stubGlobal("fetch", async (url: string) =>
     url === "/api/grocery-items/a/history" ? history() : Response.json([]));
   return history;
+}
+
+async function observeListRequests(onPost?: () => void) {
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    requests.push(`${init.method} ${url}`);
+    if (init.method === "POST") {
+      onPost?.();
+      return Response.json({ ...pending, priceCents: JSON.parse(String(init.body)).priceCents ?? null });
+    }
+    return Response.json(url === shoppingUrl ? defaultShopping : [item]);
+  });
+  setCachedGroceryItems("a", [item], "shopper");
+  client.setQueryData([...key, "history"], [item]);
+  mountList();
+  // Focus enables the real history query while both reads are still fresh.
+  await userEvent.click(screen.getByPlaceholderText("Voeg een item toe..."));
+  return requests;
 }
 
 describe("Grocery list with real React Query hooks", () => {
@@ -221,6 +242,45 @@ describe("Grocery list with real React Query hooks", () => {
     expect(screen.queryByText("Melk")).not.toBeInTheDocument();
     expect(client.getQueryData<GroceryItem[]>(key)?.map(row => row.id)).toEqual([2]);
     expect(getCachedGroceryItems("a", "shopper")?.map(row => row.id)).toEqual([2]);
+  });
+
+  it("skips history and shopping reads for a priced add and its batched Realtime echo", async () => {
+    const requests = await observeListRequests();
+    await userEvent.keyboard("Appels");
+    await userEvent.click(screen.getByText("Meer details"));
+    await userEvent.type(screen.getByLabelText("Totaalprijs in euro"), "2,50{Enter}");
+    await screen.findByText("Appels");
+    expect(getCachedGroceryItems("a", "shopper")?.[1]).toMatchObject({ id: 2, priceCents: 250 });
+    await userEvent.click(screen.getByPlaceholderText("Voeg een item toe..."));
+    act(() => {
+      socket.onItemAdded(pending);
+      socket.onItemAdded({ ...pending, id: 3, name: "Peren", priceCents: null });
+    });
+    await screen.findByText("Peren");
+    expect(client.getQueryData<GroceryItem[]>(key)?.map(row => row.id)).toEqual([1, 2, 3]);
+    expect(getCachedGroceryItems("a", "shopper")?.map(row => row.id)).toEqual([1, 2, 3]);
+    expect(requests).toEqual(["POST /api/grocery-items"]);
+  });
+
+  it.each([
+    ["completed insert", () => socket.onItemAdded({ ...pending, completed: true })],
+    ["archived insert", () => socket.onItemAdded({ ...pending, archivedAt: new Date() })],
+    ["reactivation absent from the active cache", () => socket.onItemUpdated(pending)],
+    ["mixed pending batch", () => {
+      socket.onItemUpdated(pending);
+      socket.onItemAdded({ ...pending, id: 3, name: "Peren" });
+    }],
+  ] as const)("refreshes history and shopping for a priced %s", async (_, deliver) => {
+    const requests = await observeListRequests();
+    act(deliver);
+    await waitFor(() => expect(requests).toEqual([`GET ${historyUrl}`, `GET ${shoppingUrl}`]));
+  });
+
+  it("refreshes both queries when an add response flushes a buffered pending update", async () => {
+    const requests = await observeListRequests(() => socket.onItemUpdated({ ...item, completed: false, priceCents: 150 }));
+    await userEvent.keyboard("Appels{Enter}");
+    await screen.findByText("Appels");
+    expect(requests).toEqual(["POST /api/grocery-items", `GET ${historyUrl}`, `GET ${shoppingUrl}`]);
   });
 
   it("keeps a second shopper's newer changes when a pending toggle fails", async () => {
