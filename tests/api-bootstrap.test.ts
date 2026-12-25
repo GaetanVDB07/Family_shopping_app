@@ -20,7 +20,7 @@ vi.mock('pg', () => ({
   }),
 }));
 
-const dbState = vi.hoisted(() => ({ hasFamily: false, role: 'admin' }));
+const dbState = vi.hoisted(() => ({ hasFamily: false, role: 'admin', queries: 0 }));
 
 function rowsFor(selectedFields?: Record<string, unknown>) {
   if (!dbState.hasFamily || !selectedFields) {
@@ -30,6 +30,7 @@ function rowsFor(selectedFields?: Record<string, unknown>) {
     return [{
       familyId: 'family-1',
       familyName: 'Test Family',
+      memberCount: selectedFields.memberCount,
       familyCode: '123456',
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       createdBy: 'user-1',
@@ -37,9 +38,6 @@ function rowsFor(selectedFields?: Record<string, unknown>) {
       codeExpiresAt: new Date('2027-01-01T00:00:00.000Z'),
       joinedAt: new Date('2026-01-01T00:00:00.000Z'),
     }];
-  }
-  if ('memberCount' in selectedFields) {
-    return [{ familyId: 'family-1', memberCount: 1 }];
   }
   if ('addedByUserId' in selectedFields) {
     return [{
@@ -72,23 +70,23 @@ function selectBuilder(selectedFields?: Record<string, unknown>) {
     innerJoin() { return this; },
     where() { return this; },
     orderBy() { return this; },
-    groupBy() { return this; },
-    limit: vi.fn(async () => rows),
+    limit() { return this; },
     then(resolve: (value: unknown[]) => unknown, reject: (reason?: unknown) => unknown) {
+      dbState.queries++;
       return Promise.resolve(rows).then(resolve, reject);
     },
   };
 }
 
 vi.mock('drizzle-orm/node-postgres', () => ({
-  drizzle: () => ({ select: vi.fn((fields?: Record<string, unknown>) => selectBuilder(fields)) }),
+  drizzle: () => ({ select: selectBuilder, $count: () => 3 }),
 }));
 
-async function requestBootstrap() {
+async function request(url = '/api/bootstrap') {
   const { default: handler } = await import('../api/index.js');
   const req = {
     method: 'GET',
-    url: '/api/bootstrap',
+    url,
     headers: { authorization: 'Bearer test-token', host: 'localhost' },
   };
   const res = {
@@ -114,14 +112,16 @@ describe('authenticated app bootstrap', () => {
     process.env.DATABASE_URL = 'postgres://test';
     process.env.SUPABASE_URL = 'http://supabase.test';
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
+    dbState.queries = 0;
     dbState.hasFamily = false;
     dbState.role = 'admin';
   });
 
   it('returns a complete empty bootstrap payload for users without a family', async () => {
-    const res = await requestBootstrap();
+    const res = await request();
 
     expect(res.statusCode).toBe(200);
+    expect(dbState.queries).toBe(1);
     expect(res.body).toEqual({
       families: [],
       primaryFamilyId: null,
@@ -136,22 +136,34 @@ describe('authenticated app bootstrap', () => {
   it('returns family membership and its grocery list in the same response', async () => {
     dbState.hasFamily = true;
 
-    const res = await requestBootstrap();
+    const res = await request();
 
     expect(res.statusCode).toBe(200);
+    expect(dbState.queries).toBe(2);
     expect(res.body).toMatchObject({
       primaryFamilyId: 'family-1',
-      families: [{ familyId: 'family-1', familyName: 'Test Family', memberCount: 1, code: '123456', familyCode: '123456' }],
+      families: [{ familyId: 'family-1', familyName: 'Test Family', memberCount: 3, code: '123456', familyCode: '123456' }],
       groceryItems: [{ id: 1, familyId: 'family-1', name: 'Melk', addedBy: 'User One' }],
     });
     expect(res.headers['Server-Timing']).toContain('primary_grocery_items_query;dur=');
     expect(res.headers['X-API-Timing']).toContain('primary_grocery_items_query;dur=');
   });
 
+  it('reads the family list and member counts in one query', async () => {
+    dbState.hasFamily = true;
+
+    const res = await request('/api/user/families');
+
+    expect(res.statusCode).toBe(200);
+    expect(dbState.queries).toBe(1);
+    expect(res.body).toMatchObject([{ familyId: 'family-1', memberCount: 3 }]);
+    expect(res.headers['Server-Timing']).toContain('families_query;dur=');
+  });
+
   it('does not disclose invitation fields to ordinary members', async () => {
     dbState.hasFamily = true;
     dbState.role = 'member';
-    const res = await requestBootstrap();
+    const res = await request();
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ families: [{ code: '', familyCode: '' }] });
     expect(JSON.stringify(res.body)).not.toContain('123456');
