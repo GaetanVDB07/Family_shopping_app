@@ -13,7 +13,9 @@ describe("mapRealtimeGroceryRow", () => {
       unit: "L",
       notes: "halfvol",
       completed: false,
+      sort_order: 4,
       added_by: "user-abc",
+      added_by_name: "Lisa",
       family_id: "family-xyz",
       added_at: "2026-01-15T10:00:00.000Z",
       created_at: "2026-01-15T10:00:00.000Z",
@@ -30,10 +32,10 @@ describe("mapRealtimeGroceryRow", () => {
       notes: "halfvol",
       completed: false,
       addedBy: "user-abc",
-      addedByName: null,
+      addedByName: "Lisa",
       familyId: "family-xyz",
       addedAt: new Date("2026-01-15T10:00:00.000Z"),
-      sortOrder: 0,
+      sortOrder: 4,
       completedAt: null,
       archivedAt: null,
       createdAt: new Date("2026-01-15T10:00:00.000Z"),
@@ -53,36 +55,7 @@ describe("mapRealtimeGroceryRow", () => {
 
     expect(item.addedBy).toBe("User One");
     expect(item.familyId).toBe("family-1");
-  });
-
-  it("maps sort_order from realtime payloads", () => {
-    const item = mapRealtimeGroceryRow({
-      id: 6,
-      name: "Eieren",
-      completed: false,
-      added_by: "user-abc",
-      family_id: "family-1",
-      sort_order: 4,
-      added_at: "2026-01-15T10:00:00.000Z",
-      created_at: "2026-01-15T10:00:00.000Z",
-    });
-
-    expect(item.sortOrder).toBe(4);
-  });
-
-  it("maps added_by_name from realtime payloads", () => {
-    const item = mapRealtimeGroceryRow({
-      id: 5,
-      name: "Bananen",
-      completed: false,
-      added_by: "fddc0f4f-6ea3-4ef9-89d0-b2d01ad25156",
-      added_by_name: "Lisa",
-      family_id: "family-1",
-      added_at: "2026-01-15T10:00:00.000Z",
-      created_at: "2026-01-15T10:00:00.000Z",
-    });
-
-    expect(item.addedBy).toBe("fddc0f4f-6ea3-4ef9-89d0-b2d01ad25156");
-    expect(item.addedByName).toBe("Lisa");
+    expect(item.sortOrder).toBe(0);
+    expect(item.addedByName).toBeNull();
   });
 });

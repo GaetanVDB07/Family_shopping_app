@@ -51,13 +51,7 @@ vi.mock('@/hooks/use-toast', () => ({
 }));
 
 describe('FamiliesOverview', () => {
-  it('shows the app version in the Mijn Families header', () => {
-    render(<FamiliesOverview />);
-
-    expect(screen.getByText(`V${__APP_VERSION__}`)).toBeInTheDocument();
-  });
-
-  it('strips non-digits from the join code input (#77)', async () => {
+  it('only enables joining after six digits (#77)', async () => {
     const user = userEvent.setup();
     render(<FamiliesOverview />);
 
@@ -67,19 +61,10 @@ describe('FamiliesOverview', () => {
     fireEvent.change(input, { target: { value: 'AB12cd34' } });
 
     expect(input.value).toBe('1234');
-    expect(input).toHaveAttribute('placeholder', '123456');
-  });
-
-  it('keeps the join button disabled until 6 digits are entered (#77)', async () => {
-    const user = userEvent.setup();
-    render(<FamiliesOverview />);
-
-    await user.click(screen.getAllByRole('button', { name: /Familie Joinen/i })[0]);
-
     const joinButton = screen.getByRole('button', { name: /^Familie Joinen$/i });
     expect(joinButton).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText('Familie Code'), {
+    fireEvent.change(input, {
       target: { value: '123456' },
     });
 

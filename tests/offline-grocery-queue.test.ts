@@ -56,7 +56,7 @@ describe("offline grocery queue", () => {
 
   it("retains v1 data if the destination write fails", () => {
     localStorage.setItem(legacyKey, JSON.stringify([legacyAdd]));
-    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new Error("storage full"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new Error("storage full"); });
     expect(recoverLegacyGroceryQueue(family, owner)).toEqual({ recovered: false, needsReview: true });
     expect(pending()).toHaveLength(0);
     expect(JSON.parse(localStorage.getItem(legacyKey)!)).toEqual([legacyAdd]);
