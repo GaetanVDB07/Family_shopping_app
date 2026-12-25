@@ -60,6 +60,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 type GroceryChange = GroceryItem | number;
 
+const newBatch = () => ({ changes: [] as GroceryChange[], insertsOnly: true });
+
 const deleteUrl = (item: GroceryItem) => `/api/grocery-items/${item.id}?familyId=${encodeURIComponent(item.familyId)}`;
 const deleteBody = (item: GroceryItem) => ({ expected: expectedValues(groceryValues(item)) });
 const offlineWriteError = "Wijziging niet opgeslagen. Controleer of er ruimte is op je apparaat en probeer het opnieuw.";
@@ -213,20 +215,21 @@ export default function GroceryList() {
   });
 
   // Reorders and bulk edits can deliver many row events together. Reconcile
-  // them in arrival order with a single storage write and history refresh.
-  const realtimeBatch = useRef<GroceryChange[]>([]);
+  // them in arrival order with a single storage write and at most one history refresh.
+  const realtimeBatch = useRef(newBatch());
   const flushTimer = useRef<number>();
   useEffect(() => () => {
     window.clearTimeout(flushTimer.current);
     flushTimer.current = undefined;
-    realtimeBatch.current = [];
+    realtimeBatch.current = newBatch();
   }, [familyId, user?.id]);
 
-  const saveConfirmed = (incoming: GroceryChange[]) => {
+  const saveConfirmed = (incoming?: GroceryChange[], isInsert = false) => {
     window.clearTimeout(flushTimer.current);
     flushTimer.current = undefined;
-    const changes = realtimeBatch.current.concat(incoming);
-    realtimeBatch.current = [];
+    const batch = realtimeBatch.current;
+    const changes = incoming ? batch.changes.concat(incoming) : batch.changes;
+    realtimeBatch.current = newBatch();
     if (!familyId || !user || getActiveUserId() !== user.id || isAccessDenied) return;
     const key = ["/api/grocery-items", familyId];
     const state = queryClient.getQueryState(key);
@@ -243,6 +246,11 @@ export default function GroceryList() {
         isOfflineData: old.isOfflineData ?? false,
       });
     });
+    // Only new pending rows are safe to skip. An update can reopen an uncached purchase.
+    if (batch.insertsOnly && (!incoming || isInsert) &&
+      changes.every(change => typeof change !== "number" && change.completed === false && change.archivedAt == null)) {
+      return;
+    }
     void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
     // Unpriced edits do not change the spending ledger. A price removal
     // still needs to refresh it, even when the new price is null.
@@ -253,16 +261,17 @@ export default function GroceryList() {
     }
   };
 
-  const bufferChange = (change: GroceryChange) => {
+  const bufferChange = (change: GroceryChange, isInsert = false) => {
     if (typeof change !== "number" && change.familyId !== familyId) return;
-    realtimeBatch.current.push(change);
-    flushTimer.current ??= window.setTimeout(() => saveConfirmed([]), 16);
+    realtimeBatch.current.changes.push(change);
+    realtimeBatch.current.insertsOnly &&= isInsert;
+    flushTimer.current ??= window.setTimeout(() => saveConfirmed(), 16);
   };
   const confirmItem = (item: GroceryItem) => saveConfirmed([item]);
   useWebSocket({
     familyId: isAccessDenied || lists.revoked || isOfflineMembership ? null : familyId,
     onResync: resume,
-    onItemAdded: bufferChange,
+    onItemAdded: item => bufferChange(item, true),
     onItemUpdated: bufferChange,
     onItemDeleted: bufferChange,
   });
@@ -338,7 +347,7 @@ export default function GroceryList() {
     },
     onSuccess: item => {
       if (!item || "deleted" in item) return;
-      confirmItem(item);
+      saveConfirmed([item], true);
       trackUsage("item_added");
     },
     onError: (error) => {
