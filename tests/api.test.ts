@@ -132,14 +132,26 @@ describe('expressMiddleware adapter', () => {
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
   });
 
-  it('routes /api/ping through Express', async () => {
+  it('skips only the start log for /api/ping through Express', async ({ onTestFinished }) => {
     const { expressMiddleware } = await import('../api/index.js');
     const app = express();
     app.use('/api', expressMiddleware);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    onTestFinished(() => log.mockRestore());
 
-    const res = await request(app).get('/api/ping');
+    const res = await request(app).get('/api/ping?probe=1');
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true });
+
+    await request(app).get('/api/ping-extra').expect(404);
+    expect(log.mock.calls.map(([line]) => JSON.parse(line))).toMatchObject([
+      {
+        message: 'api_request_completed', route: '/ping', status: 200,
+        requestId: res.headers['x-request-id'], duration_ms: expect.any(Number),
+      },
+      { message: 'api_request_started', route: '/ping-extra' },
+      { message: 'api_request_completed', route: '/ping-extra', status: 404 },
+    ]);
   });
 });
