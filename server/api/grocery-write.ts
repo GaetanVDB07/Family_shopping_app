@@ -1,4 +1,4 @@
-import { and, eq, isNull, max, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { groceryItems, type GroceryItem, type FamilyMember } from '../../shared/schema.js';
 import {
@@ -41,10 +41,11 @@ async function insertGroceryItem(database: Database, input: CreateItem, user: Sh
   const { name, quantity, unit, notes, listId, priceCents, barcode, completed = false } = input;
   const { familyId } = membership;
   await assertShoppingList(database, familyId, listId);
-  const [{ maxSortOrder }] = await database
-    .select({ maxSortOrder: max(groceryItems.sortOrder) })
-    .from(groceryItems)
-    .where(and(eq(groceryItems.familyId, familyId), listFilter(listId), isNull(groceryItems.archivedAt)));
+  const sortOrder = sql<number>`(
+    SELECT COALESCE(MAX(${groceryItems.sortOrder}), -1) + 1
+    FROM ${groceryItems}
+    WHERE ${and(eq(groceryItems.familyId, familyId), listFilter(listId), isNull(groceryItems.archivedAt))}
+  )`;
 
   const addedByName = resolveMemberDisplayName(membership, user);
   const [item] = await database.insert(groceryItems).values({
@@ -53,7 +54,7 @@ async function insertGroceryItem(database: Database, input: CreateItem, user: Sh
     addedBy: user.id,
     addedByName,
     familyId,
-    sortOrder: (maxSortOrder ?? -1) + 1,
+    sortOrder,
   }).returning();
   if (completed && priceCents != null) await updatePurchases(database, familyId, [item.id], 'record');
   return { ...item, addedBy: addedByName };

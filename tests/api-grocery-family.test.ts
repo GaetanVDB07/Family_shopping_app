@@ -91,15 +91,6 @@ function selectRowsFor(condition: any, selectedFields?: Record<string, unknown>)
     }));
   }
 
-  if (selectedFields && 'maxSortOrder' in selectedFields) {
-    const items = fakeDbConfig.groceryItems[familyId] ?? [];
-    const maxValue = items.reduce(
-      (currentMax, item) => Math.max(currentMax, Number(item.sortOrder ?? 0)),
-      -1,
-    );
-    return [{ maxSortOrder: maxValue < 0 ? null : maxValue }];
-  }
-
   if (selectedFields && 'id' in selectedFields && !('addedByUserId' in selectedFields) && !('completed' in selectedFields)) {
     const items = fakeDbConfig.groceryItems[familyId] ?? [];
     const pendingOnly = params.includes(false);
@@ -503,17 +494,27 @@ describe('grocery item family scoping', () => {
     expect(res.body).toMatchObject({ message: 'Access denied: Not a member of this family' });
   });
 
-  it('creates items in the requested family instead of the first membership', async () => {
-    const res = await request('POST', '/api/grocery-items', {
-      name: 'Milk',
-      familyId: 'family-2',
-    });
+  it.each([undefined, null, 'c0d47a4d-b029-40c5-aeea-92788be1fe03'])(
+    'computes the next active position in the insert for the requested family and list %s',
+    async (listId) => {
+      if (listId) fakeDb.execute.mockResolvedValueOnce({ rowCount: 1 });
+      const res = await request('POST', '/api/grocery-items', {
+        name: 'Milk', familyId: 'family-2', listId,
+      });
 
-    expect(res.statusCode).toBe(201);
-    expect(fakeDb.insertedValues.familyId).toBe('family-2');
-    expect(fakeDb.insertedValues.sortOrder).toBe(1);
-    expect(fakeDb.insertedValues.addedByName).toBe('User One');
-  });
+      expect(res.statusCode).toBe(201);
+      expect(fakeDb.insertedValues.familyId).toBe('family-2');
+      expect(fakeDb.insertedValues.addedByName).toBe('User One');
+      expect(fakeDb.select).toHaveBeenCalledTimes(2); // Family and membership locks only.
+      expect(fakeDb.execute).toHaveBeenCalledTimes(listId ? 1 : 0);
+      const { sql, params } = new PgDialect().sqlToQuery(fakeDb.insertedValues.sortOrder);
+      expect(sql).toContain('COALESCE(MAX("grocery_items"."sort_order"), -1) + 1');
+      expect(sql).toContain('"family_id" = $1');
+      expect(sql).toContain(listId ? '"list_id" = $2' : '"list_id" is null');
+      expect(sql).toContain('"archived_at" is null');
+      expect(params).toEqual(listId ? ['family-2', listId] : ['family-2']);
+    },
+  );
 
   it('stores optional notes when creating an item', async () => {
     const res = await request('POST', '/api/grocery-items', {
