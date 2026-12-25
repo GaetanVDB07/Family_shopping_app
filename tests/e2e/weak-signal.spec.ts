@@ -64,6 +64,8 @@ test('changes on a weak signal are kept and sent once', async ({ page, family })
   await expect(page.getByRole('button', { name: 'Peren afvinken ongedaan maken' })).toBeVisible();
   await expect(page.getByText('Sommige wijzigingen konden nog niet')).toBeVisible();
   await expect(page.getByText('Failed to fetch')).toHaveCount(0);
+  // Check again after the failed replay's refresh, before recovery can hide a duplicate.
+  await expect(page.getByRole('button', { name: 'Melk afvinken', exact: true })).toBeVisible();
   reachable = true;
   // No tap needed: the open list tries again by itself.
   await expect(page.getByText('Sommige wijzigingen konden nog niet')).toHaveCount(0, { timeout: 25_000 });

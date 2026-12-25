@@ -1,3 +1,4 @@
+import { groceryCreateRef } from "../shared/grocery-create-ref";
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -535,6 +536,7 @@ describe('grocery item family scoping', () => {
       .mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rows: [{ item_id: 10 }] });
     const first = await request('POST', '/api/grocery-items', input);
     const retry = await request('POST', '/api/grocery-items', input);
+    expect(fakeDb.insertedValues.createRef).toBe(groceryCreateRef('user-1', 'family-2', input.clientMutationId));
     expect(first.body).toMatchObject({ id: 10, completed: true, completedAt: expect.any(Date) });
     expect(retry.body).toMatchObject({ id: 10, completed: true, familyId: 'family-2' });
     expect(fakeDb.insert).toHaveBeenCalledOnce();

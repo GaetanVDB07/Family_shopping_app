@@ -75,7 +75,7 @@ describe("useGroceryItems", () => {
   });
 
   it("renders persisted items immediately and revalidates them in the background", () => {
-    const cached = [groceryItem({ name: "Snelle melk" })];
+    const cached = [groceryItem({ name: "Snelle melk", createRef: "user-1:sent" })];
     setCachedGroceryItems("family-1", cached, "user-1");
 
     renderHook(() => useGroceryItems("family-1"));

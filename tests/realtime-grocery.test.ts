@@ -5,6 +5,7 @@ describe("mapRealtimeGroceryRow", () => {
   it("maps snake_case Supabase realtime payloads to GroceryItem", () => {
     const item = mapRealtimeGroceryRow({
       id: 12,
+      create_ref: "user-abc:sent",
       list_id: "market",
       price_cents: 249,
       barcode: "12345670",
@@ -23,6 +24,7 @@ describe("mapRealtimeGroceryRow", () => {
 
     expect(item).toEqual({
       id: 12,
+      createRef: "user-abc:sent",
       listId: "market",
       priceCents: 249,
       barcode: "12345670",
