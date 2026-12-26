@@ -46,10 +46,7 @@ describe('useRefetchOnVisibility', () => {
   });
 
   it('does not run concurrent refetches', async () => {
-    let resolveRefetch: (() => void) | null = null;
-    const refetch = vi.fn().mockImplementation(
-      () => new Promise<void>((resolve) => { resolveRefetch = resolve; }),
-    );
+    const refetch = vi.fn(() => new Promise<void>(() => {}));
 
     setVisibilityState('hidden');
     renderHook(() => useRefetchOnVisibility(refetch));
@@ -62,22 +59,15 @@ describe('useRefetchOnVisibility', () => {
     await waitFor(() => {
       expect(refetch).toHaveBeenCalledTimes(1);
     });
-
-    resolveRefetch?.();
   });
 
   it('cleans up the listener on unmount', () => {
-    const removeEventListenerSpy = vi.spyOn(document, 'removeEventListener');
     const refetch = vi.fn().mockResolvedValue(undefined);
 
     const { unmount } = renderHook(() => useRefetchOnVisibility(refetch));
     unmount();
 
-    expect(removeEventListenerSpy).toHaveBeenCalledWith(
-      'visibilitychange',
-      expect.any(Function),
-    );
-
-    removeEventListenerSpy.mockRestore();
+    dispatchVisibilityChange();
+    expect(refetch).not.toHaveBeenCalled();
   });
 });

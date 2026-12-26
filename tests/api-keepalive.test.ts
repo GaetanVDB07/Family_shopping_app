@@ -1,17 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { request } from './helpers/api-request';
 
-const pgQuery = vi.fn(async () => undefined);
 const execute = vi.fn();
 const deleteUser = vi.fn();
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
     auth: { admin: { deleteUser } },
-    from: () => ({
-      select: () => ({
-        limit: vi.fn(async () => ({ count: 0, data: null, error: null })),
-      }),
-    }),
   }),
 }));
 
@@ -19,7 +14,6 @@ vi.mock('pg', () => ({
   Pool: vi.fn(function Pool() {
     return {
       on: vi.fn(),
-      query: pgQuery,
     };
   }),
 }));
@@ -28,44 +22,9 @@ vi.mock('drizzle-orm/node-postgres', () => ({
   drizzle: () => ({ execute }),
 }));
 
-async function requestKeepalive(options: {
-  authorization?: string;
-} = {}) {
-  const { default: handler } = await import('../api/index.js');
-  const req = {
-    method: 'GET',
-    url: '/api/cron/keepalive',
-    headers: {
-      host: 'localhost',
-      ...(options.authorization !== undefined
-        ? { authorization: options.authorization }
-        : {}),
-    },
-  };
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) {
-      this.headers[name] = value;
-      return this;
-    },
-    status(code: number) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data: unknown) {
-      this.body = data;
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-
-  await handler(req, res);
-  return res;
-}
+// Never fall back to the helper's default token: a missing header must stay missing.
+const requestKeepalive = (headers: { authorization?: string } = {}) =>
+  request('GET', '/api/cron/keepalive', undefined, headers);
 
 // The first load of the API takes seconds; keep it out of the first test's time limit.
 beforeAll(() => import('../api/index.js'), 60_000);
@@ -75,7 +34,6 @@ describe('/api/cron/keepalive auth (#79)', () => {
 
   beforeEach(() => {
     vi.resetModules();
-    pgQuery.mockClear();
     execute.mockReset();
     deleteUser.mockReset();
     process.env = {
@@ -99,7 +57,7 @@ describe('/api/cron/keepalive auth (#79)', () => {
 
     expect(res.statusCode).toBe(503);
     expect(res.body).toMatchObject({ ok: false, message: 'Keepalive not configured' });
-    expect(pgQuery).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it('returns 401 in production when Authorization is missing or wrong', async () => {
@@ -113,7 +71,7 @@ describe('/api/cron/keepalive auth (#79)', () => {
     expect(missing.body).toMatchObject({ ok: false, message: 'Unauthorized' });
     expect(wrong.statusCode).toBe(401);
     expect(wrong.body).toMatchObject({ ok: false, message: 'Unauthorized' });
-    expect(pgQuery).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it('returns 200 in production with a valid Bearer token', async () => {
@@ -126,7 +84,7 @@ describe('/api/cron/keepalive auth (#79)', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ ok: true, message: 'keepalive ok' });
-    expect(pgQuery).toHaveBeenCalledWith('select 1');
+    expect(JSON.stringify(execute.mock.calls[0])).toContain('select 1');
     expect(JSON.stringify(execute.mock.calls.at(-1))).toContain('DELETE FROM shopping_private.usage_totals');
   });
 
@@ -136,7 +94,8 @@ describe('/api/cron/keepalive auth (#79)', () => {
     const res = await requestKeepalive({ authorization: 'Bearer cron-test-secret' });
     expect(res.statusCode).toBe(503);
     expect(res.body).toEqual({ ok: false, message: 'Deletion retries not configured' });
-    expect(execute).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(execute.mock.calls[1])).toContain('DELETE FROM shopping_private.join_attempts');
     expect(deleteUser).not.toHaveBeenCalled();
   });
 
@@ -147,7 +106,8 @@ describe('/api/cron/keepalive auth (#79)', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ ok: true, message: 'keepalive ok' });
-    expect(pgQuery).toHaveBeenCalledWith('select 1');
+    expect(execute).toHaveBeenCalledOnce();
+    expect(JSON.stringify(execute.mock.calls[0])).toContain('select 1');
   });
 
   it('requires Bearer auth in development when CRON_SECRET is set', async () => {
@@ -166,9 +126,10 @@ describe('/api/cron/keepalive auth (#79)', () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-key';
     process.env.NODE_ENV = 'development';
     await requestKeepalive();
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledOnce();
+    execute.mockClear();
     process.env.CRON_SECRET = 'cron-test-secret';
-    execute.mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockResolvedValueOnce({
+    execute.mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockResolvedValueOnce({
       rows: [{ user_id: 'pending' }, { user_id: 'gone' }, { user_id: 'retry' }],
     });
     deleteUser.mockResolvedValueOnce({ error: null })
@@ -178,7 +139,7 @@ describe('/api/cron/keepalive auth (#79)', () => {
     expect(result.statusCode).toBe(503);
     expect(result.body).toMatchObject({ ok: false });
     expect(deleteUser.mock.calls).toEqual([['pending'], ['gone'], ['retry']]);
-    // Two cleanups, one claim and two acknowledgements. The failed job remains pending.
-    expect(execute).toHaveBeenCalledTimes(5);
+    // One ping, two cleanups, one claim and two acknowledgements. The failed job remains pending.
+    expect(execute).toHaveBeenCalledTimes(6);
   });
 });

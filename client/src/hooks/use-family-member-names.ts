@@ -1,16 +1,11 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { buildFamilyMemberNameMap } from "@/lib/family-member-names";
 
 interface FamilyMemberNamesResponse {
-  members: Array<{
-    userId: string;
-    userName: string | null;
-    userEmail?: string;
-  }>;
+  members: { userId: string; userName: string }[];
 }
 
-const selectMemberNames = (data: FamilyMemberNamesResponse) => buildFamilyMemberNameMap(data.members);
+const selectMemberNames = (data: FamilyMemberNamesResponse) => new Map(data.members.map(m => [m.userId, m.userName]));
 const EMPTY_MEMBER_NAME_MAP = new Map<string, string>();
 
 export function familyMemberNamesQueryKey(familyId: string | null | undefined) {

@@ -228,7 +228,7 @@ it("releases a refused verification but preserves the first read and its charge"
   expect(params).toEqual([60000, -48662, 60000, -60000]);
 });
 it("fails closed on errors and incomplete results, without retries or leaking upstream details", async () => {
-  api.mockResolvedValueOnce({ ok: false, status: 401 })
+  api.mockResolvedValueOnce({ ok: false, status: 401, json: async () => { throw new Error("private"); } })
     .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "incomplete" }) })
     .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "completed", output: [] }) })
     .mockRejectedValueOnce(new Error("private"));

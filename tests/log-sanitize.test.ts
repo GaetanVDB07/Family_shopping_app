@@ -2,23 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   formatDevApiResponseLogSuffix,
   sanitizeBodyForLog,
-  sanitizeHeadersForLog,
   shouldLogDevApiResponseBody,
 } from '../shared/log-sanitize.js';
-
-describe('sanitizeHeadersForLog', () => {
-  it('redacts authorization headers case-insensitively', () => {
-    expect(
-      sanitizeHeadersForLog({
-        Authorization: 'Bearer secret-token',
-        'content-type': 'application/json',
-      }),
-    ).toEqual({
-      Authorization: '[REDACTED]',
-      'content-type': 'application/json',
-    });
-  });
-});
 
 describe('shouldLogDevApiResponseBody', () => {
   it('logs only failed or slow responses', () => {

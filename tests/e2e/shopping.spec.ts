@@ -1,30 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { expect, test } from '@playwright/test';
-import { createClient } from '@supabase/supabase-js';
-
-const url = process.env.SUPABASE_URL ?? '';
-const anon = process.env.SUPABASE_ANON_KEY ?? '';
-const service = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
-const local = /^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/;
-if (!local.test(url) || !anon || !service) throw new Error('Shopping tests require local Supabase.');
-const options = { auth: { persistSession: false, autoRefreshToken: false } };
-const admin = createClient(url, service, options);
+import { admin, assertLocal, createShopper } from './local';
 
 test('lists isolate bulk operations and preserve family purchase history', async ({ request, baseURL }) => {
-  if (!baseURL || !local.test(baseURL)) throw new Error('Use a local app server.');
+  assertLocal(baseURL);
   test.setTimeout(90_000);
   const users: string[] = [];
   async function shopper() {
-    const email = 'shopping-' + randomUUID() + '@example.invalid';
-    const password = randomUUID();
-    const account = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-    if (account.error) throw account.error;
-    users.push(account.data.user.id);
-    const client = createClient(url, anon, options);
-    const session = await client.auth.signInWithPassword({ email, password });
-    if (session.error) throw session.error;
-    const headers = { Authorization: 'Bearer ' + session.data.session.access_token };
+    const { id, headers } = await createShopper();
+    users.push(id);
     return async (method: string, path: string, data?: object, status = 200) => {
       const result = await request.fetch('/api/' + path, { method, headers, data });
       expect(result.status(), method + ' ' + path).toBe(status);
