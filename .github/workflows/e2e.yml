@@ -24,12 +24,9 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Chromium alongside Supabase and run the release flow
+      - name: Install project and browser dependencies alongside Supabase and run the release flow
         env:
-          E2E_INSTALL_CHROMIUM: '1'
+          E2E_INSTALL_DEPENDENCIES: '1'
         run: npm run test:e2e:local
 
       - name: Upload Playwright artifacts

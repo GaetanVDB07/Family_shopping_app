@@ -18,8 +18,10 @@ and the stable Supabase CLI. The launcher resets the verified local database by
 default. Set `LOCAL_E2E_WORKDIR` to a separate disposable project as described
 in the [deployment guide](../docs/DEPLOYMENT.md).
 
-On fresh GitHub-hosted runners the release workflow installs Chromium's headless
-shell and system packages alongside the [experimental Supabase Docker stack](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/docs/stack-commands.md).
+On fresh GitHub-hosted runners the release workflow starts `npm ci` and the
+[experimental Supabase Docker stack](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/docs/stack-commands.md)
+together. Once npm finishes, the project's Playwright CLI installs Chromium's
+headless shell and system packages. All setup must pass before migrations run.
 Only Postgres, Auth, REST and Realtime are needed. When adding a test that uses
 another service, update the exclusions in `run-local-e2e.mjs`. The six browser
 workers share this stack, so each test needs isolated accounts and family data.
