@@ -122,14 +122,18 @@ function playwrightCli() {
 }
 
 async function prepareBrowser() {
+  const start = performance.now();
   console.log('Installing project dependencies with npm ci...');
   await run([npmCli('npm-cli.js'), 'ci']);
+  const installed = performance.now();
+  console.log(`npm ci finished in ${Math.round(installed - start)}ms.`);
   const playwright = playwrightCli();
   console.log('Installing Chromium headless shell and system dependencies...');
   await waitForSetup([
     run([playwright, 'install-deps', 'chromium']),
     run([playwright, 'install', '--only-shell', 'chromium']),
   ]);
+  console.log(`Chromium installation finished in ${Math.round(performance.now() - installed)}ms.`);
   return playwright;
 }
 
