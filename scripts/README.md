@@ -18,16 +18,22 @@ and the stable Supabase CLI. The launcher resets the verified local database by
 default. Set `LOCAL_E2E_WORKDIR` to a separate disposable project as described
 in the [deployment guide](../docs/DEPLOYMENT.md).
 
-The release workflow runs on a fresh GitHub-hosted Ubuntu 26.04 Arm runner.
-It starts `npm ci` and the
-[experimental Supabase Docker stack](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/docs/stack-commands.md)
-together. Once npm finishes, the project's Playwright CLI installs Chromium's
-headless shell and system packages. All setup must pass before migrations run.
+On a fresh GitHub-hosted Ubuntu 26.04 Arm runner the release workflow starts
+three tasks at the same time.
 
-To investigate a slow run, compare the Supabase startup time in the job log
-with the sum of the npm and Chromium times. The longer path determines when
-migrations can start. If Chromium setup is slow, check the `Fetched` lines
-for Ubuntu package mirror delays as well as the browser download.
+- Install the project with `npm ci`, then use its Playwright CLI to download
+  Chromium's headless shell and FFmpeg.
+- Install Chromium's system libraries and fonts. A temporary npm project uses
+  the exact `playwright-core` entry and integrity hash from the lockfile. That
+  copy can run `install-deps` while the main install replaces `node_modules`.
+- Start the [Supabase Docker stack](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/docs/stack-commands.md).
+
+The migration checks and production build can proceed while the system
+packages finish. All three tasks and the build must pass before the tests
+start. To measure browser readiness, compare the system package time with
+the sum of the project install and headless shell times. The longer one
+determines when Chromium is ready. Check Ubuntu's `Fetched` lines if the
+system packages are slow.
 
 Only Postgres, Auth, REST and Realtime are needed. When adding a test that uses
 another service, update the exclusions in `run-local-e2e.mjs`. The six browser
