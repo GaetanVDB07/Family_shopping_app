@@ -17,6 +17,10 @@ test('changes on a weak signal are kept and sent once', async ({ page, family })
   await page.getByPlaceholder('Voeg een item toe...').fill('Melk');
   await page.getByRole('button', { name: 'Voeg toe (Melk)' }).tap();
   await expect(page.getByRole('button', { name: 'Melk afvinken', exact: true })).toBeVisible();
+  // The failed replay expands the warning above the list. Let it settle before
+  // tapping the next row, and verify that the lost response hid a real write.
+  await expect(page.getByText('Sommige wijzigingen konden nog niet')).toBeVisible();
+  expect(await saved(family.id)).toEqual([{ name: 'Melk', completed: false }, { name: 'Peren', completed: false }]);
   await page.getByRole('button', { name: 'Peren afvinken', exact: true }).tap();
   await expect(page.getByRole('button', { name: 'Peren afvinken ongedaan maken' })).toBeVisible();
   await expect(page.getByText('Sommige wijzigingen konden nog niet')).toBeVisible();
