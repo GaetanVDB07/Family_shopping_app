@@ -1,4 +1,5 @@
 import { groceryCreateRef } from "../shared/grocery-create-ref";
+import { snapshotETag } from "../shared/snapshot-etag";
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -258,7 +259,7 @@ function createFakeDb() {
   };
 }
 
-async function request(method: string, url: string, body?: unknown) {
+async function request(method: string, url: string, body?: unknown, ifNoneMatch?: string) {
   const { default: handler } = await import('../api/index.js');
   const req = {
     method,
@@ -266,6 +267,7 @@ async function request(method: string, url: string, body?: unknown) {
     headers: {
       authorization: 'Bearer test-token',
       host: 'localhost',
+      'if-none-match': ifNoneMatch,
     },
     body,
   };
@@ -445,6 +447,39 @@ describe('grocery item family scoping', () => {
       sortOrder: 0,
       createdAt: new Date('2026-01-02T00:00:00.000Z'),
     }]);
+  });
+
+  it('rechecks membership and the complete list before returning a private 304', async () => {
+    const url = '/api/grocery-items/family-2';
+    const first = await request('GET', url);
+    const tag = first.headers.ETag;
+    const read = () => request('GET', url, undefined, tag);
+    const otherUser = await snapshotETag('user-2', url, JSON.stringify(first.body));
+    expect((await request('GET', url, undefined, otherUser)).statusCode).toBe(200);
+    expect(await read()).toMatchObject({
+      statusCode: 304, body: undefined, headers: { ETag: tag, 'Cache-Control': 'private, no-store' },
+    });
+    fakeDbConfig.groceryItems['family-2'][0].notes = 'Nieuw';
+    expect(await read()).toMatchObject({ statusCode: 200, body: [{ notes: 'Nieuw' }] });
+    fakeDbConfig.memberFamilyIds = [];
+    expect((await read()).statusCode).toBe(403);
+  });
+
+  it('only revalidates shopping data for the requested family while membership still holds', async () => {
+    const url = '/api/shopping/11111111-1111-4111-8111-111111111111';
+    const row = { lists: [], purchases: [], recurring: [], budgetCents: 500 };
+    fakeDb.execute.mockResolvedValue({ rows: [row] });
+    const tag = (await request('GET', url)).headers.ETag;
+    const read = (path = url) => request('GET', path, undefined, tag);
+    expect((await read()).statusCode).toBe(304);
+    expect((await read('/api/shopping/22222222-2222-4222-8222-222222222222')).statusCode).toBe(200);
+    fakeDb.execute.mockResolvedValueOnce({ rowCount: 1 });
+    expect(await request('POST', url, { action: 'createList', name: 'Markt' }, tag))
+      .toMatchObject({ statusCode: 200, body: row });
+    row.budgetCents++;
+    expect(await read()).toMatchObject({ statusCode: 200, body: { budgetCents: 501 } });
+    fakeDb.execute.mockResolvedValue({ rows: [] });
+    expect((await read()).statusCode).toBe(403);
   });
 
   it('updates addedAt and addedBy when a completed item is put back on the list', async () => {
