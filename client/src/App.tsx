@@ -58,7 +58,8 @@ function FamilyStatusError({ onRetry }: { onRetry: () => void }) {
 
 function AuthenticatedApp() {
   const { user, loading: authLoading, isPasswordRecovery } = useAuth();
-  const [onGroceryList] = useRoute("/grocery-list/:familyId");
+  const [onGroceryList, groceryParams] = useRoute("/grocery-list/:familyId");
+  const [, settingsParams] = useRoute("/settings/:familyId");
   const {
     hasFamilies,
     allFamilies,
@@ -67,7 +68,7 @@ function AuthenticatedApp() {
     familyDataReady,
     familyError,
     refetchFamilies,
-  } = useFamilyStatus();
+  } = useFamilyStatus(groceryParams?.familyId ?? settingsParams?.familyId);
 
   if (authLoading) {
     return <PageLoading />;

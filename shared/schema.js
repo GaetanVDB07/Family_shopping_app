@@ -27,6 +27,7 @@ export const familyMembers = pgTable("family_members", {
 // Updated grocery items table
 export const groceryItems = pgTable("grocery_items", {
     id: serial("id").primaryKey(),
+    createRef: text("create_ref"),
     name: text("name").notNull(),
     quantity: text("quantity"),
     unit: text("unit"),
@@ -59,6 +60,7 @@ export const insertFamilyMemberSchema = createInsertSchema(familyMembers).omit({
     joinedAt: true,
 });
 export const insertGroceryItemSchema = createInsertSchema(groceryItems).omit({
+    createRef: true,
     id: true,
     createdAt: true,
     addedAt: true,

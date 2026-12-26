@@ -14,6 +14,7 @@ function parseOptionalTimestamp(value: unknown): Date | null {
 
 /** Map Supabase Realtime row (snake_case) to app GroceryItem (camelCase). */
 export function mapRealtimeGroceryRow(row: Record<string, unknown>): GroceryItem {
+  const createRef = row.create_ref ?? row.createRef;
   const createdAtRaw = row.created_at ?? row.createdAt;
   const createdAt =
     createdAtRaw instanceof Date
@@ -28,6 +29,7 @@ export function mapRealtimeGroceryRow(row: Record<string, unknown>): GroceryItem
 
   return {
     id: Number(row.id),
+    ...(typeof createRef === "string" && { createRef }),
     listId: typeof row.list_id === "string" ? row.list_id : null,
     priceCents: typeof row.price_cents === "number" ? row.price_cents : null,
     barcode: typeof row.barcode === "string" ? row.barcode : null,

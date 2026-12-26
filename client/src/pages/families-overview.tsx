@@ -17,7 +17,6 @@ import { Label } from "@/components/ui/label";
 import { isValidJoinCode, normalizeJoinCodeInput } from "@/lib/family-code";
 import { clearPendingJoinCode, resolveInitialJoinCode } from "@/lib/family-invite";
 import { prefetchGroceryItems } from "@/hooks/use-grocery-items";
-import { prefetchFamilyMemberNames } from "@/hooks/use-family-member-names";
 import { preloadGroceryListPage } from "@/lib/page-preload";
 
 export default function FamiliesOverview() {
@@ -103,7 +102,6 @@ export default function FamiliesOverview() {
     preloadGroceryListPage();
     if (!user || isOfflineMembership) return;
     void prefetchGroceryItems(queryClient, familyId, user.id);
-    void prefetchFamilyMemberNames(queryClient, familyId);
   }, [queryClient, user, isOfflineMembership]);
 
   const primaryFamilyId = families[0]?.id;

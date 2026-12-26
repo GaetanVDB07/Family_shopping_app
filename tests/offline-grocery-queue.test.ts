@@ -1,3 +1,4 @@
+import { groceryCreateRef } from "@shared/grocery-create-ref";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   enqueueGroceryMutation,
@@ -56,7 +57,7 @@ describe("offline grocery queue", () => {
 
   it("retains v1 data if the destination write fails", () => {
     localStorage.setItem(legacyKey, JSON.stringify([legacyAdd]));
-    vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => { throw new Error("storage full"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new Error("storage full"); });
     expect(recoverLegacyGroceryQueue(family, owner)).toEqual({ recovered: false, needsReview: true });
     expect(pending()).toHaveLength(0);
     expect(JSON.parse(localStorage.getItem(legacyKey)!)).toEqual([legacyAdd]);
@@ -183,7 +184,16 @@ describe("offline grocery queue", () => {
     await replayGroceryMutationQueue(family, apiRequest, owner);
     expect(pending()[0].attempts).toEqual(1);
     enqueueGroceryMutation(family, { type: "toggle", payload: { id: -1, completed: true } }, owner);
+    // A refresh or Realtime echo may beat the retry. Preserve a different
+    // shopper's identical add, and apply the pending toggle to our server row.
+    const ours = { ...before, familyId: family, id: 99, createRef: groceryCreateRef(owner, family, first.clientMutationId) } as GroceryItem;
+    const theirs = { ...ours, id: 100, createRef: groceryCreateRef("user-2", family, first.clientMutationId) };
+    const temporary = applyQueuedGroceryMutations(family, [], owner);
+    for (const snapshot of [[theirs, ours], [...temporary, theirs, ours]]) {
+      expect(applyQueuedGroceryMutations(family, snapshot, owner)).toEqual([theirs, { ...ours, id: -1, completed: true }]);
+    }
     await replayGroceryMutationQueue(family, apiRequest, owner);
+    expect(applyQueuedGroceryMutations(family, [...temporary, theirs, ours], owner)).toEqual([theirs, ours]);
     expect(apiRequest.mock.calls[0]).toEqual(apiRequest.mock.calls[1]);
     expect(apiRequest.mock.calls[1][2].clientMutationId).toBe(first.clientMutationId);
     expect(apiRequest).toHaveBeenNthCalledWith(3, "PATCH", "/api/grocery-items/99", {

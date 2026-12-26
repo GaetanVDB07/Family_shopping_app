@@ -45,7 +45,7 @@ describe('useCurrentFamily', () => {
   it('loads the stored family for the active user', () => {
     localStorage.setItem('currentFamilyId:user-1', 'family-42');
     mockedUseFamilyStatus.mockReturnValue({
-      allFamilies: [buildFamily({ familyId: 'family-42' })],
+      allFamilies: [buildFamily(), buildFamily({ familyId: 'family-42' })],
       familiesLoading: false,
       hasFamilies: true,
       familyMembership: null,

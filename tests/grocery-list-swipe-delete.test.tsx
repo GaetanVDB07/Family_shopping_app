@@ -224,7 +224,7 @@ describe("GroceryList swipe-delete warning", () => {
     online = false;
     render(<GroceryList />);
     fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
-    const storage = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("Quota exceeded", "QuotaExceededError");
     });
     try {
