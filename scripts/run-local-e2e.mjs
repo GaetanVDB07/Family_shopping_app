@@ -1,35 +1,29 @@
-import { spawnSync } from 'node:child_process';
-import pg from 'pg';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { migrate } from './migrate.mjs';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import path from 'node:path';
 
-const SUPABASE_CLI_VERSION = '2.109.1';
+const capture = promisify(execFile);
 // GitHub-hosted runners start with an empty Docker daemon. Local runs still reset their
 // verified test database unless the caller explicitly opts into reuse.
 const freshRunner = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
-// These are the container names accepted by the pinned CLI (not its help aliases).
+// The experimental stack runtime stays confined to disposable runners. Keep the
+// database, Auth, REST and Realtime ready before running application migrations.
+const SUPABASE_CLI_VERSION = freshRunner ? '3.8.0' : '2.109.1';
 const startArgs = freshRunner
-  ? ['start', '--exclude', 'edge-runtime,imgproxy,logflare,mailpit,postgres-meta,storage-api,studio,vector']
+  ? [
+      'stack', 'start', '--runtime', 'docker', '--eager',
+      '--exclude', 'storage,functions,studio,mail,analytics,pooler',
+      '--output-format', 'json',
+    ]
   : ['start'];
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    cwd: process.cwd(),
-    env: options.env ?? process.env,
-    encoding: 'utf8',
-    stdio: options.capture ? 'pipe' : 'inherit',
-    shell: false,
-  });
-
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
-    throw new Error(
-      `${command} ${args.join(' ')} failed with exit code ${result.status}${output ? `\n${output.slice(-4_000)}` : ''}`,
-    );
-  }
-  return result.stdout ?? '';
+async function run(args, env = process.env) {
+  const child = spawn(process.execPath, args, { stdio: 'inherit', env });
+  const [code, signal] = await once(child, 'close');
+  if (code !== 0) throw new Error(`${args.join(' ')} failed (${signal ?? code}).`);
 }
 
 function npmCli(name) {
@@ -45,13 +39,20 @@ function npmCli(name) {
   return cli;
 }
 
-function npx(args, options = {}) {
-  return run(process.execPath, [npmCli('npx-cli.js'), ...args], options);
-}
-
-function supabase(args, options = {}) {
+async function supabase(args, { inherit = false } = {}) {
   const workdir = process.env.LOCAL_E2E_WORKDIR;
-  return npx(['--yes', `supabase@${SUPABASE_CLI_VERSION}`, ...args, ...(workdir ? ['--workdir', workdir] : [])], options);
+  const env = freshRunner ? { ...process.env, SUPABASE_EXPERIMENTAL_STACK_ENABLED: '1' } : process.env;
+  const command = [npmCli('npx-cli.js'), '--yes', `supabase@${SUPABASE_CLI_VERSION}`, ...args];
+  if (workdir) command.push('--workdir', workdir);
+  if (inherit) return run(command, env);
+  try {
+    const { stdout } = await capture(process.execPath, command, { env });
+    return stdout;
+  } catch (error) {
+    // Supabase can print database credentials and service keys on stdout.
+    const detail = error.stderr?.trim().slice(-4_000);
+    throw new Error(`Supabase ${args.join(' ')} failed (${error.signal ?? error.code}).${detail ? `\n${detail}` : ''}`);
+  }
 }
 
 function parseEnv(output) {
@@ -78,37 +79,87 @@ async function waitForLocalAuth(apiUrl) {
 }
 
 async function startSupabase() {
+  const start = performance.now();
+  let output;
   try {
-    supabase(startArgs, { capture: true });
+    output = await supabase(startArgs);
   } catch (error) {
     // Only retry on the disposable CI machine: clearing a failed start deletes its data.
     if (!freshRunner) throw error;
     console.log(`::warning::Local Supabase did not start; trying once more. See the log for the reason.\n${error.message}`);
     try {
-      supabase(['stop', '--no-backup'], { capture: true });
+      await supabase(['stack', 'destroy', '--yes']);
     } catch (stopError) {
       console.log(`Clearing the failed start also failed: ${stopError.message}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 15_000));
-    supabase(startArgs, { capture: true });
+    output = await supabase(startArgs);
   }
+  console.log(`Supabase CLI startup finished in ${Math.round(performance.now() - start)}ms.`);
+  if (!freshRunner) return parseEnv(await supabase(['status', '-o', 'env']));
+  // Stack start already returns credentials. Never include its output in errors.
+  let stack;
+  try {
+    stack = JSON.parse(output);
+  } catch {
+    throw new Error('Invalid local Supabase stack response.');
+  }
+  if (stack?.runtime !== 'docker' || stack.lazy_services?.length !== 0) {
+    throw new Error('Expected a Docker stack with all enabled services started.');
+  }
+  return stack.env ?? {};
 }
 
-console.log('Starting local Supabase for release E2E tests...');
-await startSupabase();
-const local = parseEnv(supabase(['status', '-o', 'env'], { capture: true }));
+async function waitForSetup(tasks) {
+  const results = await Promise.allSettled(tasks);
+  const errors = results.filter(result => result.status === 'rejected').map(result => result.reason);
+  if (errors.length) throw new AggregateError(errors, 'Release environment setup failed.');
+  return results.map(result => result.value);
+}
 
-if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(local.API_URL ?? '')) {
+function playwrightCli() {
+  return fileURLToPath(import.meta.resolve('@playwright/test/cli'));
+}
+
+async function prepareBrowser() {
+  const start = performance.now();
+  console.log('Installing project dependencies with npm ci...');
+  await run([npmCli('npm-cli.js'), 'ci']);
+  const installed = performance.now();
+  console.log(`npm ci finished in ${Math.round(installed - start)}ms.`);
+  const playwright = playwrightCli();
+  console.log('Installing Chromium headless shell and system dependencies...');
+  await waitForSetup([
+    run([playwright, 'install-deps', 'chromium']),
+    run([playwright, 'install', '--only-shell', 'chromium']),
+  ]);
+  console.log(`Chromium installation finished in ${Math.round(performance.now() - installed)}ms.`);
+  return playwright;
+}
+
+// On fresh runners the CLI is independent of the project's node_modules.
+// Only resolve project imports once npm ci has finished replacing that directory.
+console.log('Starting local Supabase for release E2E tests...');
+const [playwright, local] = freshRunner && process.env.E2E_INSTALL_DEPENDENCIES === '1'
+  ? await waitForSetup([prepareBrowser(), startSupabase()])
+  : [playwrightCli(), await startSupabase()];
+const { default: pg } = await import('pg');
+const { migrate } = await import('./migrate.mjs');
+
+if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(local.API_URL ?? '')) {
   throw new Error('Refusing E2E setup because Supabase API is not local.');
 }
-if (!/^postgresql:\/\/postgres:postgres@(127\.0\.0\.1|localhost):/.test(local.DB_URL ?? '')) {
+if (!/^postgresql:\/\/postgres:postgres@(127\.0\.0\.1|localhost):\d+\/postgres$/.test(local.DB_URL ?? '')) {
   throw new Error('Refusing E2E schema push because DATABASE_URL is not local Supabase.');
+}
+if (!local.ANON_KEY || !local.SERVICE_ROLE_KEY) {
+  throw new Error('Missing local Supabase test keys.');
 }
 
 const reuseLocalDatabase = !process.env.CI && process.env.LOCAL_E2E_REUSE_DATABASE === '1';
 if (!freshRunner && !reuseLocalDatabase) {
   console.log('Resetting only the verified local Supabase database...');
-  supabase(['db', 'reset', '--local', '--no-seed', '--yes']);
+  await supabase(['db', 'reset', '--local', '--no-seed', '--yes'], { inherit: true });
 }
 
 const env = {
@@ -137,6 +188,6 @@ console.log('Waiting for local Supabase Auth to become healthy...');
 await waitForLocalAuth(local.API_URL);
 
 console.log('Building the app against the local Supabase test project...');
-run(process.execPath, [npmCli('npm-cli.js'), 'run', 'build'], { env });
+await run([npmCli('npm-cli.js'), 'run', 'build'], env);
 console.log('Running Playwright release flows...');
-npx(['--no-install', 'playwright', 'test', ...process.argv.slice(2)], { env });
+await run([playwright, 'test', ...process.argv.slice(2)], env);

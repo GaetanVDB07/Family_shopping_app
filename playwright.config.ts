@@ -1,9 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const githubHosted = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+
 export default defineConfig({
   testDir: './tests/e2e',
+  // Discovery order starts the real retry, both receipt flows, release, shared
+  // shopping and mobile shopping first. Short session tests fill freed slots.
   fullyParallel: false,
-  workers: process.env.CI ? 2 : 1,
+  workers: githubHosted ? 6 : 1,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,
