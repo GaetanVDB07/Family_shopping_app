@@ -290,6 +290,24 @@ describe("Grocery list with real React Query hooks", () => {
     expect(requests).toEqual(["POST /api/grocery-items", `GET ${historyUrl}`, `GET ${shoppingUrl}`]);
   });
 
+  it("refreshes both views and keeps session cancellation without AbortSignal.any", async () => {
+    const requests = await observeListRequests();
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("AbortSignal", { any: undefined });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      requests.push(url);
+      signals.push(init.signal!);
+      return Response.json(url === shoppingUrl ? defaultShopping : [item]);
+    });
+    vi.useFakeTimers();
+    act(() => socket.onItemUpdated({ ...item, priceCents: 250 }));
+    await advance(1_000);
+    expect(requests).toEqual([historyUrl, shoppingUrl]);
+    expect(signals.every(signal => !signal.aborted)).toBe(true);
+    setAuthTokenGetter(() => null);
+    expect(signals.every(signal => signal.aborted)).toBe(true);
+  });
+
   it("applies each Realtime batch but reads history and spending once per burst", async () => {
     const requests = await observeListRequests();
     vi.useFakeTimers();

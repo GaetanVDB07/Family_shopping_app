@@ -23,7 +23,7 @@ export function useGroceryHistory(
         "GET",
         `/api/grocery-items/${familyId}/history`,
         undefined,
-        signal,
+        typeof AbortSignal.any === "function" ? signal : undefined,
       );
       return (await response.json()) as GroceryItem[];
     },

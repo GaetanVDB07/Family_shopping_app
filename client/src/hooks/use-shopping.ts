@@ -15,7 +15,10 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
   const query = useQuery<ShoppingData>({
     queryKey,
     queryFn: async ({ signal }) => {
-      const data: ShoppingData = await (await apiRequest("GET", endpoint, undefined, signal)).json();
+      // On older browsers apiRequest can still cancel on logout. React Query
+      // discards cancelled reads even when fetch itself has to finish.
+      const cancel = typeof AbortSignal.any === "function" ? signal : undefined;
+      const data: ShoppingData = await (await apiRequest("GET", endpoint, undefined, cancel)).json();
       if (!Array.isArray(data?.lists) || !Array.isArray(data.recurring) || !Array.isArray(data.purchases)) {
         throw new Error("Ongeldige lijstgegevens");
       }
