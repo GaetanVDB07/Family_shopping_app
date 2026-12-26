@@ -27,7 +27,8 @@ function run(command, args, options = {}) {
 
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+    // Supabase can print database credentials and service keys on stdout.
+    const output = result.stderr?.trim();
     throw new Error(
       `${command} ${args.join(' ')} failed with exit code ${result.status}${output ? `\n${output.slice(-4_000)}` : ''}`,
     );
@@ -87,6 +88,7 @@ async function waitForLocalAuth(apiUrl) {
 }
 
 async function startSupabase() {
+  const start = performance.now();
   try {
     supabase(startArgs, { capture: true });
   } catch (error) {
@@ -101,6 +103,7 @@ async function startSupabase() {
     await new Promise((resolve) => setTimeout(resolve, 15_000));
     supabase(startArgs, { capture: true });
   }
+  console.log(`Supabase CLI startup finished in ${Math.round(performance.now() - start)}ms.`);
 }
 
 async function installChromium() {
@@ -123,11 +126,14 @@ if (freshRunner && process.env.E2E_INSTALL_CHROMIUM === '1') {
 }
 const local = parseEnv(supabase(['status', '-o', 'env'], { capture: true }));
 
-if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(local.API_URL ?? '')) {
+if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(local.API_URL ?? '')) {
   throw new Error('Refusing E2E setup because Supabase API is not local.');
 }
-if (!/^postgresql:\/\/postgres:postgres@(127\.0\.0\.1|localhost):/.test(local.DB_URL ?? '')) {
+if (!/^postgresql:\/\/postgres:postgres@(127\.0\.0\.1|localhost):\d+\/postgres$/.test(local.DB_URL ?? '')) {
   throw new Error('Refusing E2E schema push because DATABASE_URL is not local Supabase.');
+}
+if (!local.ANON_KEY || !local.SERVICE_ROLE_KEY) {
+  throw new Error('Missing local Supabase test keys.');
 }
 
 const reuseLocalDatabase = !process.env.CI && process.env.LOCAL_E2E_REUSE_DATABASE === '1';
