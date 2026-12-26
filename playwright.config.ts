@@ -5,7 +5,8 @@ const githubHosted = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER
 export default defineConfig({
   testDir: './tests/e2e',
   // Discovery order starts the real retry, both receipt flows, release, shared
-  // shopping and mobile shopping first. Short session tests fill freed slots.
+  // shopping and mobile shopping first. Schedule the two screen checks before
+  // the short session and API tests so the last worker needn't do a full audit.
   fullyParallel: false,
   workers: githubHosted ? 6 : 1,
   timeout: 45_000,
