@@ -7,7 +7,7 @@ export default defineConfig({
   // Start the real retry and long shopping flows first. Session tests can
   // then use the remaining slots while the retry timer runs.
   fullyParallel: false,
-  workers: githubHosted ? 8 : 1,
+  workers: githubHosted ? 6 : 1,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,

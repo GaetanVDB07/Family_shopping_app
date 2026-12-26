@@ -25,7 +25,7 @@ headless shell and system packages. All setup must pass before migrations run.
 To find the slower setup path, compare the Supabase startup time in the job log
 with the sum of the npm and Chromium times. The three durations overlap.
 Only Postgres, Auth, REST and Realtime are needed. When adding a test that uses
-another service, update the exclusions in `run-local-e2e.mjs`. The eight browser
+another service, update the exclusions in `run-local-e2e.mjs`. The six browser
 workers share this stack, so each test needs isolated accounts and family data.
 Keep the connectivity scenario early in discovery order so its automatic retry
 can run alongside the other flows.
