@@ -4,7 +4,7 @@ import type { ReceiptDetail, SavedLine, ShoppingAction } from "../../shared/shop
 import { authenticateUser } from "./auth.js";
 import { getDatabase, type Transaction } from "./database.js";
 import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from "./http.js";
-import { receiptFingerprint } from "./receipt-spending.js";
+import { insertReceiptLines, receiptFingerprint } from "./receipt-spending.js";
 
 type Correction = Extract<ShoppingAction, { action: "correctReceipt" }>;
 type StoredLine = SavedLine & { barcode: string | null; itemId: number | null };
@@ -73,14 +73,7 @@ export async function correctReceipt(tx: Transaction, familyId: string, input: C
   `);
   const revision = input.revision + 1;
   if (lines.length) {
-    const values = lines.map((line, i) => sql`(${familyId}, ${input.id}, ${revision}, ${i},
-      ${line.name}, ${line.barcode}, ${line.quantity}, ${line.cents}, ${line.discounted}, ${line.itemId},
-      ${line.variableWeight ?? false})`);
-    await tx.execute(sql`
-      INSERT INTO shopping_private.receipt_lines
-        (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id, variable_weight)
-      VALUES ${sql.join(values, sql`, `)}
-    `);
+    await insertReceiptLines(tx, familyId, input.id, revision, lines);
     // Only update still-linked items. A reopened product may belong to a newer trip.
     const totals = new Map<number, { before: number; after: number }>();
     lines.forEach((line, i) => {

@@ -12,6 +12,15 @@ function bulkList(req: ApiRequest) {
   return requestedList(req, parseRequestBody(bulkListRequestSchema, req.body).listId);
 }
 
+function activeItems(familyId: string, listId: string | null, completed: boolean) {
+  return and(
+    eq(groceryItems.familyId, familyId),
+    listFilter(listId),
+    eq(groceryItems.completed, completed),
+    isNull(groceryItems.archivedAt),
+  );
+}
+
 async function batchUpdateGrocerySortOrder(tx: Transaction, familyId: string, orderedIds: number[], listId: string | null) {
   await tx.execute(sql`
     UPDATE public.grocery_items AS gi
@@ -37,12 +46,7 @@ export async function handleReorderGroceryItems(req: ApiRequest, res: ApiRespons
     const pendingItems = await tx
       .select({ id: groceryItems.id })
       .from(groceryItems)
-      .where(and(
-        eq(groceryItems.familyId, userFamily.familyId),
-        listFilter(listId),
-        eq(groceryItems.completed, false),
-        isNull(groceryItems.archivedAt),
-      ));
+      .where(activeItems(userFamily.familyId, listId, false));
 
     const pendingIds = new Set(pendingItems.map((item) => item.id));
     const orderedSet = new Set(orderedIds);
@@ -77,23 +81,13 @@ export async function handleDeleteAllGroceryItems(req: ApiRequest, res: ApiRespo
 
     const deletedPending = await tx
       .delete(groceryItems)
-      .where(and(
-        listFilter(listId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        eq(groceryItems.completed, false),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(activeItems(userFamily.familyId, listId, false))
       .returning({ id: groceryItems.id });
 
     const archivedCompleted = await tx
       .update(groceryItems)
       .set({ archivedAt: now })
-      .where(and(
-        listFilter(listId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        eq(groceryItems.completed, true),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(activeItems(userFamily.familyId, listId, true))
       .returning({ id: groceryItems.id, priceCents: groceryItems.priceCents });
 
     await updatePurchases(tx, familyId, archivedCompleted.filter(row => row.priceCents != null).map(row => row.id), 'archive');
@@ -115,12 +109,7 @@ export async function handleMarkAllItemsCompleted(req: ApiRequest, res: ApiRespo
     const updatedItems = await tx
       .update(groceryItems)
       .set({ completed: true, completedAt: now })
-      .where(and(
-        listFilter(listId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        eq(groceryItems.completed, false),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(activeItems(userFamily.familyId, listId, false))
       .returning();
 
     await updatePurchases(tx, familyId, updatedItems.filter(row => row.priceCents != null).map(row => row.id), 'record');
@@ -151,12 +140,7 @@ export async function handleMarkAllItemsPending(req: ApiRequest, res: ApiRespons
         addedBy: user.id,
         addedByName,
       })
-      .where(and(
-        listFilter(listId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        eq(groceryItems.completed, true),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(activeItems(userFamily.familyId, listId, true))
       .returning();
 
     await updatePurchases(tx, familyId, updatedItems.map(row => row.id), 'undo');
