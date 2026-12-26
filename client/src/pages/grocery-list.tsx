@@ -11,7 +11,7 @@ import { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { useGroceryItems } from "@/hooks/use-grocery-items";
 import { useGroceryHistory } from "@/hooks/use-grocery-history";
 import { useFamilyMemberNames } from "@/hooks/use-family-member-names";
-import { applyMemberNamesToGroceryItems } from "@/lib/family-member-names";
+import { applyMemberNamesToGroceryItems, looksLikeAuthUserId } from "@/lib/family-member-names";
 import { GroceryItemComponent, GroceryItemDeleteSource, GroceryItemEditValues } from "@/components/grocery-item";
 import { AddItemForm, ADD_ITEM_INPUT_ID } from "@/components/add-item-form";
 import { ListPicker, familyIcons } from "@/components/list-picker";
@@ -59,6 +59,8 @@ import { Search, ShoppingCart, Trash2, RefreshCw, Users, CheckCircle, Circle, Gr
 import { Skeleton } from "@/components/ui/skeleton";
 
 type GroceryChange = GroceryItem | number;
+
+const newBatch = () => ({ changes: [] as GroceryChange[], insertsOnly: true });
 
 const deleteUrl = (item: GroceryItem) => `/api/grocery-items/${item.id}?familyId=${encodeURIComponent(item.familyId)}`;
 const deleteBody = (item: GroceryItem) => ({ expected: expectedValues(groceryValues(item)) });
@@ -121,16 +123,17 @@ export default function GroceryList() {
     if (tool === "Budget") trackUsage("budget_open");
     if (tool === "Tips") trackUsage("tips_open");
     if (tool === "Prijzen") trackUsage("prices_open");
-    if (tool) setToolsUsed(true);
     setActiveTool(tool);
   };
   useEffect(() => setActiveTool(undefined), [familyId, listId]);
   const priceDay = brusselsDate();
   const hints = useMemo(() => buildPriceHints(shopping, priceDay), [shopping, priceDay]);
-  const [toolsUsed, setToolsUsed] = useState(false);
-  const { memberNames } = useFamilyMemberNames(isOnline && !readFailed ? familyId : null);
+  const needsMemberNames = useMemo(() => sourceItems.some(
+    (item) => !item.addedByName?.trim() && looksLikeAuthUserId(item.addedBy),
+  ), [sourceItems]);
+  const { memberNames } = useFamilyMemberNames(isOnline && !readFailed && needsMemberNames ? familyId : null);
   const { data: historyItems = [] } = useGroceryHistory(familyId, {
-    enabled: (toolsUsed || historySuggestionsActive) && online,
+    enabled: (activeTool === "Tips" || activeTool === "Scan" || historySuggestionsActive) && online,
   });
   const items = useMemo(() => {
     const seen = new Set(pendingDeletes.map((entry) => entry.id));
@@ -212,20 +215,21 @@ export default function GroceryList() {
   });
 
   // Reorders and bulk edits can deliver many row events together. Reconcile
-  // them in arrival order with a single storage write and history refresh.
-  const realtimeBatch = useRef<GroceryChange[]>([]);
+  // them in arrival order with a single storage write and at most one history refresh.
+  const realtimeBatch = useRef(newBatch());
   const flushTimer = useRef<number>();
   useEffect(() => () => {
     window.clearTimeout(flushTimer.current);
     flushTimer.current = undefined;
-    realtimeBatch.current = [];
+    realtimeBatch.current = newBatch();
   }, [familyId, user?.id]);
 
-  const saveConfirmed = (incoming: GroceryChange[]) => {
+  const saveConfirmed = (incoming?: GroceryChange[], isInsert = false) => {
     window.clearTimeout(flushTimer.current);
     flushTimer.current = undefined;
-    const changes = realtimeBatch.current.concat(incoming);
-    realtimeBatch.current = [];
+    const batch = realtimeBatch.current;
+    const changes = incoming ? batch.changes.concat(incoming) : batch.changes;
+    realtimeBatch.current = newBatch();
     if (!familyId || !user || getActiveUserId() !== user.id || isAccessDenied) return;
     const key = ["/api/grocery-items", familyId];
     const state = queryClient.getQueryState(key);
@@ -242,6 +246,11 @@ export default function GroceryList() {
         isOfflineData: old.isOfflineData ?? false,
       });
     });
+    // Only new pending rows are safe to skip. An update can reopen an uncached purchase.
+    if (batch.insertsOnly && (!incoming || isInsert) &&
+      changes.every(change => typeof change !== "number" && change.completed === false && change.archivedAt == null)) {
+      return;
+    }
     void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
     // Unpriced edits do not change the spending ledger. A price removal
     // still needs to refresh it, even when the new price is null.
@@ -252,16 +261,17 @@ export default function GroceryList() {
     }
   };
 
-  const bufferChange = (change: GroceryChange) => {
+  const bufferChange = (change: GroceryChange, isInsert = false) => {
     if (typeof change !== "number" && change.familyId !== familyId) return;
-    realtimeBatch.current.push(change);
-    flushTimer.current ??= window.setTimeout(() => saveConfirmed([]), 16);
+    realtimeBatch.current.changes.push(change);
+    realtimeBatch.current.insertsOnly &&= isInsert;
+    flushTimer.current ??= window.setTimeout(() => saveConfirmed(), 16);
   };
   const confirmItem = (item: GroceryItem) => saveConfirmed([item]);
   useWebSocket({
     familyId: isAccessDenied || lists.revoked || isOfflineMembership ? null : familyId,
     onResync: resume,
-    onItemAdded: bufferChange,
+    onItemAdded: item => bufferChange(item, true),
     onItemUpdated: bufferChange,
     onItemDeleted: bufferChange,
   });
@@ -337,7 +347,7 @@ export default function GroceryList() {
     },
     onSuccess: item => {
       if (!item || "deleted" in item) return;
-      confirmItem(item);
+      saveConfirmed([item], true);
       trackUsage("item_added");
     },
     onError: (error) => {

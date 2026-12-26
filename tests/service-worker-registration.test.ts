@@ -50,11 +50,7 @@ describe("registerServiceWorker", () => {
     const update = vi.fn();
     const register = vi.fn().mockResolvedValue({ update });
     const serviceWorkerAddEventListener = vi.fn();
-    const addEventListener = vi.fn((event: string, callback: () => void) => {
-      if (event === "load") {
-        callback();
-      }
-    });
+    const events = new EventTarget();
 
     Object.defineProperty(globalThis, "navigator", {
       value: {
@@ -67,13 +63,14 @@ describe("registerServiceWorker", () => {
       configurable: true,
     });
     Object.defineProperty(globalThis, "window", {
-      value: { addEventListener },
+      value: events,
       configurable: true,
     });
 
     registerServiceWorker({ enabled: true });
 
-    expect(addEventListener).toHaveBeenCalledWith("load", expect.any(Function));
+    expect(register).not.toHaveBeenCalled();
+    events.dispatchEvent(new Event("load"));
     expect(register).toHaveBeenCalledWith(`/sw.js?v=${packageJson.version}`);
     expect(serviceWorkerAddEventListener).toHaveBeenCalledWith(
       "controllerchange",

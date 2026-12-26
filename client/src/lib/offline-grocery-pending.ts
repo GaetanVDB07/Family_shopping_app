@@ -1,3 +1,4 @@
+import { groceryCreateRef } from "@shared/grocery-create-ref";
 import type { GroceryItem } from "@shared/schema";
 import { inspectGroceryQueue, resolveItemId } from "@/lib/offline-grocery-queue";
 
@@ -6,10 +7,28 @@ export function applyQueuedGroceryMutations(
   items: GroceryItem[],
   userId: string,
 ): GroceryItem[] {
+  // An echo can also land just after replay removed the queue entry but
+  // before the refetch replaced the temporary row in the query cache.
+  const rows = items.some(item => item.id < 0)
+    ? items.filter(item => {
+        if (item.id > 0) return true;
+        const remoteId = resolveItemId(familyId, userId, item.id);
+        return remoteId === item.id || !items.some(row => row.id === remoteId);
+      })
+    : items;
   return inspectGroceryQueue(familyId, userId).ready.reduce<GroceryItem[]>(
     (currentItems, mutation) => {
       if (mutation.type === "add") {
-        if (currentItems.some((item) => item.id === mutation.payload.tempId)) {
+        const { tempId } = mutation.payload;
+        const ref = groceryCreateRef(userId, familyId, mutation.clientMutationId);
+        const saved = currentItems.find(item => item.id > 0 && item.familyId === familyId && item.createRef === ref);
+        if (saved) {
+          // Keep the ID used by pending edits and Undo until the POST is
+          // acknowledged. A refresh or Realtime can deliver the saved row first.
+          return currentItems.filter(item => item.id !== tempId)
+            .map(item => item === saved ? { ...saved, id: tempId } : item);
+        }
+        if (currentItems.some((item) => item.id === tempId)) {
           return currentItems;
         }
 
@@ -26,7 +45,7 @@ export function applyQueuedGroceryMutations(
             unit: mutation.payload.unit ?? null,
             notes: mutation.payload.notes ?? null,
             completed: mutation.payload.completed,
-            addedBy: mutation.payload.addedBy ?? "Offline",
+            addedBy: mutation.payload.addedByName ?? mutation.payload.addedBy ?? "Offline",
             addedByName: mutation.payload.addedByName ?? null,
             familyId,
             addedAt: now,
@@ -61,6 +80,6 @@ export function applyQueuedGroceryMutations(
 
       return currentItems.filter((item) => !matches(item));
     },
-    items,
+    rows,
   );
 }

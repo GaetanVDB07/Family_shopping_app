@@ -47,8 +47,17 @@ for (const [theme, width] of [['light', 320], ['dark', 390]] as const) {
     await checkAccessibility(page, 'Sign in');
     if (process.env.E2E_PRODUCTION_BUILD) {
       await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-      const icons = await page.evaluate(async () => {
-        const manifest = await (await fetch('/manifest.webmanifest')).json();
+      const manifestUrl = await page.locator('link[rel=manifest]').evaluate((link: HTMLLinkElement) => link.href);
+      const manifest = await (await page.request.get(manifestUrl)).json();
+      expect(manifest).toMatchObject({
+        start_url: '/', scope: '/', display: 'standalone',
+        icons: [
+          { sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      });
+      const icons = await page.evaluate(async manifest => {
         const paths = [...manifest.icons.map((icon: { src: string }) => icon.src),
           document.querySelector<HTMLLinkElement>('link[rel=apple-touch-icon]')!.href];
         return Promise.all(paths.map(async path => {
@@ -57,7 +66,7 @@ for (const [theme, width] of [['light', 320], ['dark', 390]] as const) {
           const image = await createImageBitmap(await cached.blob());
           return [image.width, image.height];
         }));
-      });
+      }, manifest);
       expect(icons).toEqual([[192, 192], [512, 512], [512, 512], [180, 180]]);
     }
 

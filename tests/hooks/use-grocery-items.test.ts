@@ -58,7 +58,7 @@ describe("useGroceryItems", () => {
     } as any);
   });
 
-  it("disables the query when no family id is provided", () => {
+  it("disables the query and returns no rows without a family id", async () => {
     renderHook(() => useGroceryItems(null));
 
     expect(mockedUseQuery).toHaveBeenCalledWith(
@@ -67,11 +67,6 @@ describe("useGroceryItems", () => {
         enabled: false,
       }),
     );
-  });
-
-  it("returns an empty array when the family id is missing", async () => {
-    renderHook(() => useGroceryItems(null));
-
     const queryFn = mockedUseQuery.mock.calls[0][0]
       .queryFn as () => Promise<unknown>;
     const result = await queryFn();
@@ -80,7 +75,7 @@ describe("useGroceryItems", () => {
   });
 
   it("renders persisted items immediately and revalidates them in the background", () => {
-    const cached = [groceryItem({ name: "Snelle melk" })];
+    const cached = [groceryItem({ name: "Snelle melk", createRef: "user-1:sent" })];
     setCachedGroceryItems("family-1", cached, "user-1");
 
     renderHook(() => useGroceryItems("family-1"));
@@ -129,20 +124,6 @@ describe("useGroceryItems", () => {
       groceryItem({ id: 1, name: "Melk", completed: true }),
     ]);
     expect(getCachedGroceryItems("family-1", "user-1")).toEqual(items);
-  });
-
-  it("returns cached items when the network request fails", async () => {
-    const cached = [groceryItem({ name: "Appels" })];
-    setCachedGroceryItems("family-1", cached, "user-1");
-    mockedApiRequest.mockRejectedValue(new Error("offline"));
-
-    renderHook(() => useGroceryItems("family-1"));
-
-    const queryFn = mockedUseQuery.mock.calls[0][0]
-      .queryFn as () => Promise<unknown>;
-    const result = await queryFn();
-
-    expect(Array.from(result as unknown[])).toEqual(cached);
   });
 
   it("does not expose cached items after an authorization failure", async () => {
@@ -216,6 +197,7 @@ describe("useGroceryItems", () => {
       .queryFn as () => Promise<unknown>;
     const result = await queryFn();
 
+    expect(result).toHaveProperty("isOfflineData", true);
     expect(Array.from(result as unknown[])).toEqual([
       groceryItem({ id: 1, name: "Melk", completed: true }),
       expect.objectContaining({

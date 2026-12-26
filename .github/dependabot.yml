@@ -13,3 +13,8 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    groups:
+      # Every open update PR reruns all checks after each merge into develop, so
+      # one PR for all actions costs a fraction of one PR per action.
+      actions:
+        patterns: ['*']

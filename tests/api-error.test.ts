@@ -75,9 +75,13 @@ describe("notifyMaxLengthLimit", () => {
     const toast = vi.fn();
 
     notifyMaxLengthLimit(toast, 100);
+    vi.advanceTimersByTime(1499);
     notifyMaxLengthLimit(toast, 100);
 
     expect(toast).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    notifyMaxLengthLimit(toast, 100);
+    expect(toast).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
   });
 });

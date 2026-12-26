@@ -62,31 +62,6 @@ describe('AddItemForm', () => {
     expect(panel).toHaveStyle({ bottom: '0px' });
   });
 
-  it('hides optional fields until the user expands Meer details', () => {
-    render(
-      <AddItemForm
-        onAddItem={vi.fn()}
-        onReactivateItem={vi.fn()}
-        isLoading={false}
-        existingItems={[]}
-      />
-    );
-
-    expect(screen.queryByLabelText('Aantal (optioneel)')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Notitie (optioneel)')).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'Melk' },
-    });
-
-    expect(screen.queryByLabelText('Aantal (optioneel)')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
-
-    expect(screen.getByLabelText('Aantal (optioneel)')).toBeInTheDocument();
-    expect(screen.getByLabelText('Notitie (optioneel)')).toBeInTheDocument();
-  });
-
   it('preserves collapsed detail values until a history selection resets the draft', () => {
     render(
       <AddItemForm
@@ -97,7 +72,9 @@ describe('AddItemForm', () => {
       />,
     );
     const name = screen.getByPlaceholderText('Voeg een item toe...');
+    expect(screen.queryByLabelText('Notitie (optioneel)')).toBeNull();
     fireEvent.change(name, { target: { value: 'mel' } });
+    expect(screen.queryByLabelText('Aantal (optioneel)')).toBeNull();
     fireEvent.click(screen.getByText('Meer details'));
     fireEvent.change(screen.getByLabelText('Aantal (optioneel)'), { target: { value: '2' } });
     fireEvent.click(screen.getByText('Minder details'));
@@ -121,7 +98,7 @@ describe('AddItemForm', () => {
         isLoading={false}
         existingItems={[
           baseItem({ id: 1, name: 'Apples', completed: true }),
-          baseItem({ id: 2, name: 'Banana', completed: false }),
+          baseItem({ id: 2, name: 'Apple pie', completed: false }),
         ]}
       />
     );
@@ -131,56 +108,15 @@ describe('AddItemForm', () => {
     fireEvent.change(input, { target: { value: 'app' } });
 
     const suggestion = await screen.findByRole('button', { name: 'Apples' });
+    expect(screen.queryByRole('button', { name: 'Apple pie' })).toBeNull();
+    fireEvent.mouseDown(suggestion);
+    expect(onReactivateItem).not.toHaveBeenCalled();
     fireEvent.click(suggestion);
 
     expect(onReactivateItem).toHaveBeenCalledTimes(1);
     expect(onReactivateItem).toHaveBeenCalledWith(1);
     expect(input.value).toBe('');
     expect(onAddItem).not.toHaveBeenCalled();
-  });
-
-  it('does not select a suggestion on mouse down, only on click', async () => {
-    const onReactivateItem = vi.fn();
-
-    render(
-      <AddItemForm
-        onAddItem={vi.fn()}
-        onReactivateItem={onReactivateItem}
-        isLoading={false}
-        existingItems={[baseItem({ id: 1, name: 'Apples', completed: true })]}
-      />
-    );
-
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'app' },
-    });
-
-    const suggestion = await screen.findByRole('button', { name: 'Apples' });
-    fireEvent.mouseDown(suggestion);
-
-    expect(onReactivateItem).not.toHaveBeenCalled();
-
-    fireEvent.click(suggestion);
-
-    expect(onReactivateItem).toHaveBeenCalledTimes(1);
-    expect(onReactivateItem).toHaveBeenCalledWith(1);
-  });
-
-  it('does not suggest pending items that are already on the list', () => {
-    render(
-      <AddItemForm
-        onAddItem={vi.fn()}
-        onReactivateItem={vi.fn()}
-        isLoading={false}
-        existingItems={[baseItem({ id: 5, name: 'Carrots', completed: false })]}
-      />
-    );
-
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'car' },
-    });
-
-    expect(screen.queryByRole('button', { name: 'Carrots' })).not.toBeInTheDocument();
   });
 
   it('warns and blocks adding an active duplicate item', async () => {
@@ -191,14 +127,14 @@ describe('AddItemForm', () => {
         onAddItem={onAddItem}
         onReactivateItem={vi.fn()}
         isLoading={false}
-        existingItems={[baseItem({ id: 5, name: 'Melk', completed: false })]}
+        existingItems={[baseItem({ id: 5, name: 'Rode paprika', completed: false })]}
       />
     );
 
     const input = screen.getByPlaceholderText('Voeg een item toe...') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: '  melk  ' } });
+    fireEvent.change(input, { target: { value: '  rode   paprika  ' } });
 
-    expect(screen.getByText('Melk staat al op de lijst')).toBeInTheDocument();
+    expect(screen.getByText('Rode paprika staat al op de lijst')).toBeInTheDocument();
 
     const form = input.closest('form');
     await act(async () => {
@@ -209,25 +145,8 @@ describe('AddItemForm', () => {
     expect(onAddItem).not.toHaveBeenCalled();
     expect(toastSpy).toHaveBeenCalledWith({
       title: 'Staat al op de lijst',
-      description: 'Melk staat al op de lijst',
+      description: 'Rode paprika staat al op de lijst',
     });
-  });
-
-  it('normalizes extra spaces when detecting active duplicates', () => {
-    render(
-      <AddItemForm
-        onAddItem={vi.fn()}
-        onReactivateItem={vi.fn()}
-        isLoading={false}
-        existingItems={[baseItem({ id: 5, name: 'Rode paprika', completed: false })]}
-      />
-    );
-
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'rode   paprika' },
-    });
-
-    expect(screen.getByText('Rode paprika staat al op de lijst')).toBeInTheDocument();
   });
 
   it('prefers the most recently completed item when multiple history matches exist', () => {
@@ -255,34 +174,7 @@ describe('AddItemForm', () => {
     expect(onReactivateItem).toHaveBeenCalledWith(2);
   });
 
-  it('submits a new item and clears the field', async () => {
-    const onAddItem = vi.fn().mockResolvedValue(undefined);
-    const onReactivateItem = vi.fn();
-
-    render(
-      <AddItemForm
-        onAddItem={onAddItem}
-        onReactivateItem={onReactivateItem}
-        isLoading={false}
-        existingItems={[]}
-      />
-    );
-
-    const input = screen.getByPlaceholderText('Voeg een item toe...') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: '  Bread  ' } });
-
-    const form = input.closest('form');
-    await act(async () => {
-      fireEvent.submit(form!);
-      await Promise.resolve();
-    });
-
-    expect(onAddItem).toHaveBeenCalledWith('Bread', 'Familie', undefined);
-    expect(input.value).toBe('');
-    expect(onReactivateItem).not.toHaveBeenCalled();
-  });
-
-  it('keeps the submit button visible after the input loses focus', async () => {
+  it('submits a trimmed item after blur and clears the draft', async () => {
     const onAddItem = vi.fn().mockResolvedValue(undefined);
 
     render(
@@ -295,7 +187,7 @@ describe('AddItemForm', () => {
     );
 
     const input = screen.getByPlaceholderText('Voeg een item toe...') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'Melk' } });
+    fireEvent.change(input, { target: { value: '  Melk  ' } });
     fireEvent.blur(input);
 
     const submitButton = screen.getByRole('button', { name: 'Voeg toe (Melk)' });
@@ -306,10 +198,11 @@ describe('AddItemForm', () => {
       await Promise.resolve();
     });
 
-    expect(onAddItem).toHaveBeenCalledWith('Melk', 'Familie', undefined);
+    expect(onAddItem).toHaveBeenCalledExactlyOnceWith('Melk', 'Familie', undefined);
+    expect(input).toHaveValue('');
   });
 
-  it('submits notes when provided', async () => {
+  it('trims notes, quantity and unit before submitting', async () => {
     const onAddItem = vi.fn().mockResolvedValue(undefined);
     const onReactivateItem = vi.fn();
 
@@ -326,36 +219,7 @@ describe('AddItemForm', () => {
       target: { value: 'Melk' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
-    fireEvent.change(screen.getByLabelText('Notitie (optioneel)'), {
-      target: { value: '  Halfvolle melk  ' },
-    });
-
-    const form = screen.getByPlaceholderText('Voeg een item toe...').closest('form');
-    await act(async () => {
-      fireEvent.submit(form!);
-      await Promise.resolve();
-    });
-
-    expect(onAddItem).toHaveBeenCalledWith('Melk', 'Familie', { notes: 'Halfvolle melk' });
-  });
-
-  it('submits quantity and unit when provided', async () => {
-    const onAddItem = vi.fn().mockResolvedValue(undefined);
-    const onReactivateItem = vi.fn();
-
-    render(
-      <AddItemForm
-        onAddItem={onAddItem}
-        onReactivateItem={onReactivateItem}
-        isLoading={false}
-        existingItems={[]}
-      />
-    );
-
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'Melk' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
+    fireEvent.change(screen.getByLabelText('Notitie (optioneel)'), { target: { value: '  Halfvolle melk  ' } });
     fireEvent.change(screen.getByLabelText('Aantal (optioneel)'), {
       target: { value: ' 2 ' },
     });
@@ -370,6 +234,7 @@ describe('AddItemForm', () => {
     });
 
     expect(onAddItem).toHaveBeenCalledWith('Melk', 'Familie', {
+      notes: 'Halfvolle melk',
       quantity: '2',
       unit: 'L',
     });

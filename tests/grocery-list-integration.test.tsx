@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import FamiliesOverview from "@/pages/families-overview";
 import GroceryList from "@/pages/grocery-list";
 import { setAuthTokenGetter } from "@/lib/queryClient";
 import { getCachedGroceryItems, setCachedGroceryItems } from "@/lib/offline-grocery-cache";
@@ -14,8 +15,8 @@ import type { useWebSocket } from "@/hooks/use-websocket";
 import { defaultShopping } from "@/lib/shopping-lists";
 
 const families = [
-  { familyId: "a", familyName: "Familie A", role: "admin" },
-  { familyId: "b", familyName: "Familie B", role: "member" },
+  { id: "a", name: "Familie A", familyId: "a", familyName: "Familie A", role: "admin" },
+  { id: "b", name: "Familie B", familyId: "b", familyName: "Familie B", role: "member" },
 ];
 vi.mock("@/lib/realtime", () => ({ default: {} }));
 let socket: Parameters<typeof useWebSocket>[0];
@@ -34,18 +35,48 @@ const item: GroceryItem = {
   archivedAt: null, quantity: null, unit: null, notes: null,
 };
 const key = ["/api/grocery-items", "a"];
+const authorId = "22222222-2222-2222-2222-222222222222";
+const pending = { ...item, id: 2, name: "Appels", completed: false, completedAt: null, priceCents: 250 };
+const historyUrl = "/api/grocery-items/a/history";
+const shoppingUrl = "/api/shopping/a";
 let client: QueryClient;
 
-function mountList() {
-  const route = memoryLocation({ path: "/grocery-list/a", record: true });
+function mountList(path = "/grocery-list/a") {
+  const route = memoryLocation({ path, record: true });
   const result = render(
     <QueryClientProvider client={client}>
       <Router hook={route.hook}>
+        <Route path="/families"><FamiliesOverview /></Route>
         <Route path="/grocery-list/:familyId">{({ familyId }) => <GroceryList key={familyId} />}</Route>
       </Router>
     </QueryClientProvider>,
   );
   return { ...result, route };
+}
+
+function mockHistory() {
+  const history = vi.fn(() => Response.json([{ ...item, id: 2, name: "Appels" }]));
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === "/api/grocery-items/a/history" ? history() : Response.json([]));
+  return history;
+}
+
+async function observeListRequests(onPost?: () => void) {
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    requests.push(`${init.method} ${url}`);
+    if (init.method === "POST") {
+      onPost?.();
+      return Response.json({ ...pending, priceCents: JSON.parse(String(init.body)).priceCents ?? null });
+    }
+    return Response.json(url === shoppingUrl ? defaultShopping : [item]);
+  });
+  setCachedGroceryItems("a", [item], "shopper");
+  client.setQueryData([...key, "history"], [item]);
+  mountList();
+  // Focus enables the real history query while both reads are still fresh.
+  await userEvent.click(screen.getByPlaceholderText("Voeg een item toe..."));
+  return requests;
 }
 
 describe("Grocery list with real React Query hooks", () => {
@@ -58,9 +89,6 @@ describe("Grocery list with real React Query hooks", () => {
     for (const { familyId } of families) {
       client.setQueryData(["/api/shopping", familyId], defaultShopping);
       client.setQueryData(["/api/grocery-items", familyId], [{ ...item, familyId }]);
-      client.setQueryData(["/api/family", familyId, "member-names"], {
-        members: [{ userName: "Lisa", userId: "shopper" }],
-      });
     }
   });
 
@@ -71,12 +99,122 @@ describe("Grocery list with real React Query hooks", () => {
     vi.restoreAllMocks();
   });
 
+  it("only prefetches groceries from the overview when items include author names", async () => {
+    client.removeQueries({ queryKey: key });
+    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/grocery-items/a"
+      ? [{ ...item, addedBy: authorId }]
+      : { members: [] }));
+    vi.stubGlobal("fetch", fetch);
+    mountList("/families");
+    const open = screen.getAllByRole("button", { name: "Boodschappenlijst" })[0];
+    await userEvent.hover(open);
+    await waitFor(() => expect(client.getQueryData(key)).toBeDefined());
+    await userEvent.click(open);
+    expect(await screen.findByText(/door Lisa/)).toBeVisible();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/grocery-items/a"]);
+  });
+
+  it("skips member names on direct open until a Realtime row has an unresolved UUID", async () => {
+    client.setQueryData(key, [{ ...item, addedByName: null }]);
+    const fetch = vi.fn(async () => Response.json({ members: [{ userId: authorId, userName: "Sam" }] }));
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    expect(screen.getByText(/door Lisa/)).toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+
+    act(() => socket.onItemAdded({ ...item, id: 2, name: "Appels", addedBy: authorId, addedByName: "  " }));
+    expect(await screen.findByText(/door Sam/)).toBeVisible();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/family/a/member-names", expect.objectContaining({ method: "GET" }));
+  });
+
+  it("resolves legacy UUIDs with one member names request", async () => {
+    client.setQueryData(key, [{ ...item, addedBy: authorId, addedByName: null }]);
+    const fetch = vi.fn(async () => Response.json({ members: [{ userId: authorId, userName: "Sam" }] }));
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    expect(await screen.findByText(/door Sam/)).toBeVisible();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/family/a/member-names", expect.objectContaining({ method: "GET" }));
+  });
+
+  it("does not request member names for a UUID with offline membership", () => {
+    offlineMembership = true;
+    client.setQueryData(key, [{ ...item, addedBy: authorId, addedByName: null }]);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    expect(screen.getByText("Melk")).toBeVisible();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("does not feed derived names back into the query while idle", async () => {
+    client.setQueryData(key, [{ ...item, addedBy: authorId, addedByName: null }]);
+    client.setQueryData(["/api/family", "a", "member-names"], {
+      members: [{ userName: "Lisa", userId: authorId }],
+    });
     const writes = vi.spyOn(client, "setQueryData");
     mountList();
     expect(screen.getByText(/door Lisa/)).toBeInTheDocument();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
     expect(writes).not.toHaveBeenCalled();
+  });
+
+  it.each(["Budget", "Prijzen"])("skips grocery history with an idle input when opening %s", async (tool) => {
+    const user = userEvent.setup();
+    const history = mockHistory();
+    mountList();
+    expect(screen.getByPlaceholderText("Voeg een item toe...")).not.toHaveFocus();
+    expect(history).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Menu openen" }));
+    await user.click(screen.getByRole("menuitem", { name: tool }));
+    await screen.findByRole("dialog", {}, { timeout: 5000 });
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("defers a history refresh after closing Tips until Scan opens", async () => {
+    const user = userEvent.setup();
+    const history = mockHistory();
+    mountList();
+    await user.click(screen.getByRole("button", { name: "Menu openen" }));
+    await user.click(screen.getByRole("menuitem", { name: "Tips" }));
+    await screen.findByRole("dialog", { name: "Suggesties" }, { timeout: 5000 });
+    expect(history).toHaveBeenCalledOnce();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    act(() => socket.onItemUpdated({ ...item, name: "Halfvolle melk" }));
+    await screen.findByText("Halfvolle melk");
+    expect(history).toHaveBeenCalledOnce();
+    expect(client.getQueryState([...key, "history"])?.isInvalidated).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Scan" }));
+    await screen.findByRole("dialog", { name: "Barcode scannen" });
+    expect(history).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps history disabled when scanning offline", async () => {
+    offlineMembership = true;
+    const history = mockHistory();
+    mountList();
+    await userEvent.click(screen.getByRole("button", { name: "Scan" }));
+    await screen.findByRole("dialog", { name: "Barcode scannen" }, { timeout: 5000 });
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("loads history suggestions on desktop autofocus and keeps them active for a blurred draft", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const user = userEvent.setup();
+    const history = mockHistory();
+    mountList();
+    const input = screen.getByPlaceholderText("Voeg een item toe...");
+    expect(input).toHaveFocus();
+    await screen.findByRole("button", { name: "Appels" });
+    expect(history).toHaveBeenCalledOnce();
+    await user.type(input, "App");
+    await user.tab();
+    expect(input).not.toHaveFocus();
+    await act(async () => { await client.invalidateQueries({ queryKey: [...key, "history"] }); });
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Appels" })).toBeVisible();
   });
 
   it("drops cached list names and spending on a confirmed shopping access denial", async () => {
@@ -104,6 +242,45 @@ describe("Grocery list with real React Query hooks", () => {
     expect(screen.queryByText("Melk")).not.toBeInTheDocument();
     expect(client.getQueryData<GroceryItem[]>(key)?.map(row => row.id)).toEqual([2]);
     expect(getCachedGroceryItems("a", "shopper")?.map(row => row.id)).toEqual([2]);
+  });
+
+  it("skips history and shopping reads for a priced add and its batched Realtime echo", async () => {
+    const requests = await observeListRequests();
+    await userEvent.keyboard("Appels");
+    await userEvent.click(screen.getByText("Meer details"));
+    await userEvent.type(screen.getByLabelText("Totaalprijs in euro"), "2,50{Enter}");
+    await screen.findByText("Appels");
+    expect(getCachedGroceryItems("a", "shopper")?.[1]).toMatchObject({ id: 2, priceCents: 250 });
+    await userEvent.click(screen.getByPlaceholderText("Voeg een item toe..."));
+    act(() => {
+      socket.onItemAdded(pending);
+      socket.onItemAdded({ ...pending, id: 3, name: "Peren", priceCents: null });
+    });
+    await screen.findByText("Peren");
+    expect(client.getQueryData<GroceryItem[]>(key)?.map(row => row.id)).toEqual([1, 2, 3]);
+    expect(getCachedGroceryItems("a", "shopper")?.map(row => row.id)).toEqual([1, 2, 3]);
+    expect(requests).toEqual(["POST /api/grocery-items"]);
+  });
+
+  it.each([
+    ["completed insert", () => socket.onItemAdded({ ...pending, completed: true })],
+    ["archived insert", () => socket.onItemAdded({ ...pending, archivedAt: new Date() })],
+    ["reactivation absent from the active cache", () => socket.onItemUpdated(pending)],
+    ["mixed pending batch", () => {
+      socket.onItemUpdated(pending);
+      socket.onItemAdded({ ...pending, id: 3, name: "Peren" });
+    }],
+  ] as const)("refreshes history and shopping for a priced %s", async (_, deliver) => {
+    const requests = await observeListRequests();
+    act(deliver);
+    await waitFor(() => expect(requests).toEqual([`GET ${historyUrl}`, `GET ${shoppingUrl}`]));
+  });
+
+  it("refreshes both queries when an add response flushes a buffered pending update", async () => {
+    const requests = await observeListRequests(() => socket.onItemUpdated({ ...item, completed: false, priceCents: 150 }));
+    await userEvent.keyboard("Appels{Enter}");
+    await screen.findByText("Appels");
+    expect(requests).toEqual(["POST /api/grocery-items", `GET ${historyUrl}`, `GET ${shoppingUrl}`]);
   });
 
   it("keeps a second shopper's newer changes when a pending toggle fails", async () => {
