@@ -21,7 +21,7 @@ in the [deployment guide](../docs/DEPLOYMENT.md).
 On fresh GitHub-hosted runners the release workflow installs Chromium's headless
 shell and system packages alongside the [experimental Supabase Docker stack](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/docs/stack-commands.md).
 Only Postgres, Auth, REST and Realtime are needed. When adding a test that uses
-another service, update the exclusions in `run-local-e2e.mjs`. The four browser
+another service, update the exclusions in `run-local-e2e.mjs`. The six browser
 workers share this stack, so each test needs isolated accounts and family data.
 Keep the connectivity scenario early in discovery order so its automatic retry
 can run alongside the other flows.

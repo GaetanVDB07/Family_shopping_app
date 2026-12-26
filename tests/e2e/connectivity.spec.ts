@@ -20,6 +20,9 @@ const test = base.extend<{ family: { id: string; code: string; email: string; pa
     }
   },
 });
+// Each test owns a shopper and family. The other cases can finish while the
+// weak-signal test waits for the application's real automatic retry.
+test.describe.configure({ mode: 'parallel' });
 // Playwright can only drop requests that don't pass through a service worker.
 test.use({ serviceWorkers: 'block' });
 

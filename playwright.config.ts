@@ -4,10 +4,10 @@ const githubHosted = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER
 
 export default defineConfig({
   testDir: './tests/e2e',
-  // Playwright discovers files by name. Start connectivity, receipt, release and
-  // shared shopping first so the real retry overlaps the three longest UI flows.
+  // Start the four isolated connectivity cases alongside receipt and release.
+  // The short cases free workers for shopping while the real retry is pending.
   fullyParallel: false,
-  workers: githubHosted ? 4 : 1,
+  workers: githubHosted ? 6 : 1,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,
