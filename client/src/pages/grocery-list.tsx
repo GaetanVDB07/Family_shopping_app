@@ -1069,8 +1069,15 @@ export default function GroceryList() {
                 )) : isReorderMode && canReorderItems ? (
                   <Suspense
                     fallback={
-                      <div className="space-y-2" aria-busy="true" aria-label="Lijst laden">
-                        {filteredItems.pending.map((item) => (
+                      // Reserve the full height (4rem rows with 0.5rem gaps), but only
+                      // animate a screenful while the drag controls load.
+                      <div
+                        className="space-y-2"
+                        aria-busy="true"
+                        aria-label="Lijst laden"
+                        style={{ minHeight: `${filteredItems.pending.length * 4.5 - 0.5}rem` }}
+                      >
+                        {filteredItems.pending.slice(0, 12).map((item) => (
                           <Skeleton key={item.id} className="h-16 w-full rounded-xl" />
                         ))}
                       </div>
