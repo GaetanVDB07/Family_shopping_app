@@ -95,7 +95,6 @@ const routes: Route[] = [
   ['POST', /^\/cleanup-duplicates$/, handleCleanupDuplicates],
 ];
 
-// Main handler function
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   const requestStartedAt = Date.now();
   let isKeepalive = false;
@@ -104,7 +103,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     applyCorsHeaders(req, res);
     instrumentApiResponse(req, res, requestStartedAt);
 
-    // Handle preflight requests
     if (req.method === 'OPTIONS') {
       return res.status(200).end();
     }
@@ -112,7 +110,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const { url, method } = req;
     const pathname = new URL(url, 'http://localhost').pathname;
 
-    // Remove /api prefix if present
     const apiPath = pathname.replace(/^\/api(?=\/)/, '');
     isKeepalive = apiPath === '/cron/keepalive';
 
@@ -127,20 +124,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }));
     }
 
-    if (typeof res.once === 'function') {
-      res.once('finish', () => {
-        console.log(JSON.stringify({
-          level: 'info',
-          message: 'api_request_completed',
-          requestId: getRequestId(req),
-          method,
-          route: apiPath,
-          status: res.statusCode,
-          duration_ms: Date.now() - requestStartedAt,
-          region: process.env.VERCEL_REGION || null,
-        }));
-      });
-    }
+    res.once?.('finish', () => {
+      console.log(JSON.stringify({
+        level: 'info',
+        message: 'api_request_completed',
+        requestId: getRequestId(req),
+        method,
+        route: apiPath,
+        status: res.statusCode,
+        duration_ms: Date.now() - requestStartedAt,
+        region: process.env.VERCEL_REGION || null,
+      }));
+    });
 
     for (const [verb, pattern, handle] of routes) {
       if (verb !== '*' && verb !== method) continue;

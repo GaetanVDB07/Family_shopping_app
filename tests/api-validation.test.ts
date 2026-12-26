@@ -66,8 +66,13 @@ describe("API request schemas", () => {
   });
 
   it("rejects invalid join codes", () => {
-    const result = joinFamilyRequestSchema.safeParse({ code: "ABC123" });
-    expect(result.success).toBe(false);
+    for (const code of ["ABC123", "12345"]) {
+      expect(joinFamilyRequestSchema.safeParse({ code }).success).toBe(false);
+    }
+  });
+
+  it("trims join codes", () => {
+    expect(joinFamilyRequestSchema.parse({ code: " 654321 " })).toEqual({ code: "654321" });
   });
 
   it("trims optional grocery fields and converts blanks to null", () => {

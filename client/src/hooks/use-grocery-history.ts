@@ -15,10 +15,6 @@ export function useGroceryHistory(
   const query = useQuery<GroceryItem[]>({
     queryKey: ["/api/grocery-items", familyId, "history"],
     queryFn: async () => {
-      if (!familyId) {
-        return [];
-      }
-
       const response = await apiRequest(
         "GET",
         `/api/grocery-items/${familyId}/history`,

@@ -87,6 +87,28 @@ describe('AddItemForm', () => {
     expect(screen.getByLabelText('Aantal (optioneel)')).toHaveValue('');
   });
 
+  it('suggests a product once despite extra spaces in its name or the query', () => {
+    render(
+      <AddItemForm
+        onAddItem={vi.fn()}
+        onReactivateItem={vi.fn()}
+        isLoading={false}
+        existingItems={[]}
+        historyItems={[baseItem({ name: 'Volle  melk', completed: true })]}
+        shopping={{
+          color: 'teal', icon: 'home', budgetCents: null, favoriteStores: [], lists: [], purchases: [],
+          recurring: [{ id: 'rule', listId: null, name: 'Volle melk', barcode: null, quantity: null, unit: null,
+            priceCents: null, lastAddedAt: '2020-01-01' }],
+        }}
+      />,
+    );
+    const name = screen.getByPlaceholderText('Voeg een item toe...');
+    fireEvent.change(name, { target: { value: 'volle' } });
+    expect(screen.getAllByRole('button', { name: /Volle\s+melk/ })).toHaveLength(1);
+    fireEvent.change(name, { target: { value: 'volle  m' } });
+    expect(screen.getAllByRole('button', { name: /Volle\s+melk/ })).toHaveLength(1);
+  });
+
   it('reactivates a completed item when selecting a suggestion', async () => {
     const onAddItem = vi.fn().mockResolvedValue(undefined);
     const onReactivateItem = vi.fn();
@@ -198,7 +220,7 @@ describe('AddItemForm', () => {
       await Promise.resolve();
     });
 
-    expect(onAddItem).toHaveBeenCalledExactlyOnceWith('Melk', 'Familie', undefined);
+    expect(onAddItem).toHaveBeenCalledExactlyOnceWith('Melk', undefined);
     expect(input).toHaveValue('');
   });
 
@@ -233,7 +255,7 @@ describe('AddItemForm', () => {
       await Promise.resolve();
     });
 
-    expect(onAddItem).toHaveBeenCalledWith('Melk', 'Familie', {
+    expect(onAddItem).toHaveBeenCalledWith('Melk', {
       notes: 'Halfvolle melk',
       quantity: '2',
       unit: 'L',

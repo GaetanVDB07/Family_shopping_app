@@ -4,42 +4,24 @@ import { generateFamilyCode } from '../../shared/join-security.js';
 import { getDatabase, type Database, type Transaction } from './database.js';
 import { HttpError, requireFamilyId } from './http.js';
 
-export async function countFamilyAdmins(database: Database, familyId: string, options: { excludeUserId?: string } = {}) {
-  const { excludeUserId } = options;
-  const conditions = [
-    eq(familyMembers.familyId, familyId),
-    eq(familyMembers.role, 'admin'),
-  ];
-
-  if (excludeUserId) {
-    conditions.push(ne(familyMembers.userId, excludeUserId));
-  }
-
+export async function countFamilyMembers(database: Database, familyId: string, options: { excludeUserId?: string; role?: 'admin' } = {}) {
+  const { excludeUserId, role } = options;
   const [result] = await database
     .select({ value: count() })
     .from(familyMembers)
-    .where(and(...conditions));
+    .where(and(
+      eq(familyMembers.familyId, familyId),
+      role && eq(familyMembers.role, role),
+      excludeUserId ? ne(familyMembers.userId, excludeUserId) : undefined,
+    ));
 
   return Number(result?.value ?? 0);
 }
 
-export async function countFamilyMembers(database: Database, familyId: string, options: { excludeUserId?: string } = {}) {
-  const { excludeUserId } = options;
-  const conditions = [eq(familyMembers.familyId, familyId)];
-
-  if (excludeUserId) {
-    conditions.push(ne(familyMembers.userId, excludeUserId));
-  }
-
-  const [result] = await database
-    .select({ value: count() })
-    .from(familyMembers)
-    .where(and(...conditions));
-
-  return Number(result?.value ?? 0);
+export function countFamilyAdmins(database: Database, familyId: string, options: { excludeUserId?: string } = {}) {
+  return countFamilyMembers(database, familyId, { ...options, role: 'admin' });
 }
 
-// Helper function to generate unique family codes
 export async function generateUniqueFamilyCode(database: Database) {
   let attempts = 0;
   const maxAttempts = 10;
@@ -47,7 +29,6 @@ export async function generateUniqueFamilyCode(database: Database) {
   while (attempts < maxAttempts) {
     const code = generateFamilyCode();
 
-    // Check if code already exists
     const [existingFamily] = await database
       .select()
       .from(families)
@@ -55,13 +36,12 @@ export async function generateUniqueFamilyCode(database: Database) {
       .limit(1);
 
     if (!existingFamily) {
-      return code; // Found unique code
+      return code;
     }
 
     attempts++;
   }
 
-  // If we couldn't generate a unique code after max attempts
   throw new Error('Unable to generate unique family code');
 }
 
@@ -100,6 +80,5 @@ export async function rotateInvitation(tx: Transaction, familyId: string) {
     .set({ code, codeExpiresAt: sql`now() + interval '30 days'` })
     .where(eq(families.id, familyId))
     .returning({ code: families.code, codeExpiresAt: families.codeExpiresAt });
-  if (!invite) throw new HttpError(409, 'Family changed during invitation renewal');
   return invite;
 }

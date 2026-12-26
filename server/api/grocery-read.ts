@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import { familyMembers, groceryItems, type GroceryItem, type FamilyMember } from '../../shared/schema.js';
 import { authenticateUser, type Shopper } from './auth.js';
 import { getDatabase, type Database } from './database.js';
+import { getUserFamilyMembership } from './grocery-lock.js';
 import { logApiStage, type ApiRequest, type ApiResponse } from './http.js';
 
 type GroceryRow = Omit<GroceryItem, 'addedBy'> & { addedByUserId: string };
@@ -34,37 +35,17 @@ export function resolveDenormalizedAddedByName(existingName: string | null, disp
 }
 
 export function resolveMemberDisplayName(member: FamilyMember, user: Shopper) {
-  return member?.userName
-    || user?.name
-    || user?.email?.split('@')[0]
+  return member.userName
+    || user.name
+    || user.email?.split('@')[0]
     || 'Onbekend';
 }
 
 function mapGroceryItemResponse(row: GroceryRow, nameByUserId: Map<string, string>) {
-  const displayName = row.addedByName
-    ?? nameByUserId.get(row.addedByUserId)
-    ?? row.addedByUserId;
+  const { addedByUserId, ...item } = row;
+  const addedByName = row.addedByName ?? nameByUserId.get(addedByUserId) ?? null;
 
-  return {
-    id: row.id,
-    createRef: row.createRef,
-    name: row.name,
-    quantity: row.quantity,
-    unit: row.unit,
-    notes: row.notes,
-    listId: row.listId,
-    priceCents: row.priceCents,
-    barcode: row.barcode,
-    completed: row.completed,
-    addedBy: displayName,
-    addedByName: row.addedByName ?? nameByUserId.get(row.addedByUserId) ?? null,
-    familyId: row.familyId,
-    addedAt: row.addedAt,
-    sortOrder: row.sortOrder,
-    completedAt: row.completedAt,
-    archivedAt: row.archivedAt,
-    createdAt: row.createdAt,
-  };
+  return { ...item, addedBy: addedByName ?? addedByUserId, addedByName };
 }
 
 export async function formatGroceryItemAddedBy(database: Database, familyId: string, item: GroceryItem, userFamily: FamilyMember, user: Shopper) {
@@ -109,26 +90,8 @@ async function resolveGroceryRows(database: Database, familyId: string, rows: Gr
   return rows.map((row) => mapGroceryItemResponse(row, nameByUserId));
 }
 
-const groceryColumns = {
-  id: groceryItems.id,
-  createRef: groceryItems.createRef,
-  name: groceryItems.name,
-  quantity: groceryItems.quantity,
-  unit: groceryItems.unit,
-  notes: groceryItems.notes,
-  listId: groceryItems.listId,
-  priceCents: groceryItems.priceCents,
-  barcode: groceryItems.barcode,
-  completed: groceryItems.completed,
-  addedByUserId: groceryItems.addedBy,
-  addedByName: groceryItems.addedByName,
-  familyId: groceryItems.familyId,
-  addedAt: groceryItems.addedAt,
-  sortOrder: groceryItems.sortOrder,
-  completedAt: groceryItems.completedAt,
-  archivedAt: groceryItems.archivedAt,
-  createdAt: groceryItems.createdAt,
-};
+const { addedBy, ...otherColumns } = getTableColumns(groceryItems);
+const groceryColumns = { ...otherColumns, addedByUserId: addedBy };
 
 export async function fetchGroceryItemsForFamily(database: Database, familyId: string) {
   const rows = await database
@@ -143,7 +106,7 @@ export async function fetchGroceryItemsForFamily(database: Database, familyId: s
   return resolveGroceryRows(database, familyId, rows);
 }
 
-async function fetchGroceryHistoryForFamily(database: Database, familyId: string, limit = 100) {
+async function fetchGroceryHistoryForFamily(database: Database, familyId: string) {
   const rows = await database
     .select(groceryColumns)
     .from(groceryItems)
@@ -155,7 +118,7 @@ async function fetchGroceryHistoryForFamily(database: Database, familyId: string
       ),
     ))
     .orderBy(desc(groceryItems.completedAt), desc(groceryItems.archivedAt), desc(groceryItems.addedAt))
-    .limit(limit);
+    .limit(100);
 
   return resolveGroceryRows(database, familyId, rows);
 }
@@ -166,19 +129,9 @@ export async function handleGetGroceryItemsByFamily(req: ApiRequest, res: ApiRes
   const database = await getDatabase();
   logApiStage(req, 'database_ready', databaseStartedAt);
 
-  // Verify user is a member of the requested family
   const membershipStartedAt = Date.now();
-  const [userFamilyMembership] = await database
-    .select()
-    .from(familyMembers)
-    .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
-  logApiStage(req, 'membership_query', membershipStartedAt, {
-    found: Boolean(userFamilyMembership),
-  });
-
-  if (!userFamilyMembership) {
-    return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-  }
+  await getUserFamilyMembership(database, user.id, familyId);
+  logApiStage(req, 'membership_query', membershipStartedAt);
 
   const groceryItemsStartedAt = Date.now();
   const items = await fetchGroceryItemsForFamily(database, familyId);
@@ -193,15 +146,7 @@ export async function handleGetGroceryHistoryByFamily(req: ApiRequest, res: ApiR
   const user = await authenticateUser(req);
   const database = await getDatabase();
 
-  const [userFamilyMembership] = await database
-    .select()
-    .from(familyMembers)
-    .where(and(eq(familyMembers.userId, user.id), eq(familyMembers.familyId, familyId)));
-
-  if (!userFamilyMembership) {
-    return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-  }
-
+  await getUserFamilyMembership(database, user.id, familyId);
   const items = await fetchGroceryHistoryForFamily(database, familyId);
 
   return res.status(200).json(items);

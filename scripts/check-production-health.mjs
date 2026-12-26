@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 
-function percentile(values, ratio) {
+export function percentile(values, ratio) {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * ratio) - 1)];
 }
@@ -31,7 +31,7 @@ export async function runProductionHealthCheck({
   for (let sample = 0; sample < samples; sample += 1) {
     const { response, durationMs } = await timedFetch(fetchImpl, `${root}/api/ping`);
     pingDurations.push(durationMs);
-    if (response.status >= 500 || !response.ok) {
+    if (!response.ok) {
       failures.push(`Ping sample ${sample + 1} returned HTTP ${response.status}`);
     }
   }
@@ -78,7 +78,6 @@ async function main() {
   const report = await runProductionHealthCheck({
     baseUrl,
     cronSecret: process.env.CRON_SECRET,
-    samples: Number(process.env.HEALTH_SAMPLES || 3),
     maxP95Ms: Number(process.env.MAX_API_P95_MS || 1_500),
   });
   console.log(JSON.stringify(report, null, 2));

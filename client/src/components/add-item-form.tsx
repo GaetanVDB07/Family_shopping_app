@@ -8,16 +8,10 @@ import { GroceryItem } from "@shared/schema";
 import { parsePriceCents } from "@/lib/euro";
 
 import type { ShoppingData } from "@shared/shopping";
+import { productKey as normalizeItemName } from "@shared/receipt-matching";
+import type { AddItemOptions } from "@/hooks/use-offline-grocery-sync";
 import { PriceHints } from "@/lib/price-hints";
 import { isDue } from "@/lib/shopping-insights";
-
-interface AddItemOptions {
-  barcode?: string;
-  priceCents?: number;
-  notes?: string;
-  quantity?: string;
-  unit?: string;
-}
 
 export const ADD_ITEM_INPUT_ID = "new-item-name";
 
@@ -26,7 +20,7 @@ interface AddItemFormProps {
   shopping?: ShoppingData;
   listId?: string | null;
   onWeekly?: (id: string) => Promise<void>;
-  onAddItem: (name: string, addedBy: string, options?: AddItemOptions) => Promise<void>;
+  onAddItem: (name: string, options?: AddItemOptions) => Promise<void>;
   onReactivateItem: (itemId: number) => void | Promise<void>;
   isLoading: boolean;
   existingItems: GroceryItem[];
@@ -42,13 +36,8 @@ interface MatchingExistingItem {
   recency: number;
 }
 
-function normalizeItemName(value: string): string {
-  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-NL");
-}
-
 function historyRecency(item: GroceryItem): number {
-  const timestamp = item.completedAt ?? item.archivedAt ?? item.addedAt ?? item.createdAt;
-  return timestamp instanceof Date ? timestamp.getTime() : new Date(timestamp).getTime();
+  return new Date(item.completedAt ?? item.archivedAt ?? item.addedAt).getTime();
 }
 
 export function AddItemForm({
@@ -84,7 +73,7 @@ export function AddItemForm({
   }, []);
 
   const matchingExistingItems = useMemo<MatchingExistingItem[]>(() => {
-    const query = name.trim().toLowerCase();
+    const query = normalizeItemName(name);
     if (!query && !(isFocused && shopping)) return [];
     const pending = new Set(existingItems.filter(i => !i.completed).map(i => normalizeItemName(i.name)));
 
@@ -100,8 +89,8 @@ export function AddItemForm({
         continue;
       }
 
-      const normalized = itemName.toLowerCase();
-      if (pending.has(normalizeItemName(itemName)) || !normalized.includes(query)) {
+      const normalized = normalizeItemName(itemName);
+      if (pending.has(normalized) || !normalized.includes(query)) {
         continue;
       }
 
@@ -231,14 +220,7 @@ export function AddItemForm({
 
     const trimmedName = name.trim();
 
-    if (!trimmedName) {
-      toast({
-        title: "Fout",
-        description: "Voer een boodschappenitem in",
-        variant: "destructive",
-      });
-      return;
-    }
+    if (!trimmedName) return;
 
     if (activeDuplicateItem) {
       toast({
@@ -273,7 +255,7 @@ export function AddItemForm({
         options.notes = trimmedNotes;
       }
 
-      await onAddItem(trimmedName, "Familie", Object.keys(options).length > 0 ? options : undefined);
+      await onAddItem(trimmedName, Object.keys(options).length > 0 ? options : undefined);
       resetDraft();
     } catch (error) {
       toastApiError(toast, error, "Er is iets misgegaan. Probeer het opnieuw.");
@@ -296,7 +278,7 @@ export function AddItemForm({
         const request = onReactivateItem(match.reactivateId);
         if (request) await request;
       } else {
-        await onAddItem(match.displayName, "Familie", {
+        await onAddItem(match.displayName, {
           barcode: match.barcode ?? undefined, quantity: match.weekly?.quantity ?? undefined, unit: match.weekly?.unit ?? undefined,
         });
         if (match.weekly) await onWeekly?.(match.weekly.id).catch(() => {
@@ -320,7 +302,7 @@ export function AddItemForm({
       className={`
         fixed left-0 right-0 z-40 overflow-y-auto overscroll-contain bg-background border-t border-border
         max-w-md mx-auto transition-colors duration-200 ease-out
-        ${isFocused || showDetails || matchingExistingItems.length > 0 ? "shadow-2xl border-primary/20" : "shadow-lg"}
+        ${isFocused || showDetails || matchingExistingItems.length > 0 ? "border-primary/20" : ""}
       `}
       style={{
         bottom: keyboardOffset,
