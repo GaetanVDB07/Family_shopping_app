@@ -114,23 +114,28 @@ async function startSupabase() {
   }
 }
 
-async function installChromium() {
-  console.log('Installing Chromium headless shell and system dependencies...');
-  const installer = spawn(process.execPath, [playwright, 'install', '--with-deps', '--only-shell', 'chromium'], {
+async function installChromium(...args) {
+  const installer = spawn(process.execPath, [playwright, ...args, 'chromium'], {
     stdio: 'inherit',
   });
   const [code, signal] = await once(installer, 'close');
-  if (code !== 0) throw new Error(`Chromium installation failed (${signal ?? code}).`);
+  if (code !== 0) throw new Error(`Playwright ${args[0]} failed (${signal ?? code}).`);
 }
 
 console.log('Starting local Supabase for release E2E tests...');
 let local;
 if (freshRunner && process.env.E2E_INSTALL_CHROMIUM === '1') {
-  // Start the installer before the synchronous CLI. Wait for both, even on failure.
-  const results = await Promise.allSettled([installChromium(), startSupabase()]);
+  // Start both installers before the synchronous CLI. The shell download needn't
+  // wait for apt, but the browser must not launch until all three tasks succeed.
+  console.log('Installing Chromium headless shell and system dependencies...');
+  const results = await Promise.allSettled([
+    installChromium('install-deps'),
+    installChromium('install', '--only-shell'),
+    startSupabase(),
+  ]);
   const errors = results.filter(result => result.status === 'rejected').map(result => result.reason);
   if (errors.length) throw new AggregateError(errors, 'Release environment setup failed.');
-  local = results[1].value;
+  local = results[2].value;
 } else {
   local = await startSupabase();
 }
