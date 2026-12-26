@@ -1,31 +1,28 @@
 import type { GroceryItem } from "./schema";
 
-function parseOptionalTimestamp(value: unknown): Date | null {
-  if (value == null) {
-    return null;
-  }
-
+// The database columns are `timestamp` in UTC. Realtime sends them without an
+// offset, which Date would otherwise read as the shopper's local time.
+function parseTimestamp(value: unknown): Date {
   if (value instanceof Date) {
     return value;
   }
 
-  return new Date(String(value));
+  const text = String(value);
+  return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? text : `${text}Z`);
+}
+
+function parseOptionalTimestamp(value: unknown): Date | null {
+  return value == null ? null : parseTimestamp(value);
 }
 
 /** Map Supabase Realtime row (snake_case) to app GroceryItem (camelCase). */
 export function mapRealtimeGroceryRow(row: Record<string, unknown>): GroceryItem {
   const createRef = row.create_ref ?? row.createRef;
   const createdAtRaw = row.created_at ?? row.createdAt;
-  const createdAt =
-    createdAtRaw instanceof Date
-      ? createdAtRaw
-      : new Date(String(createdAtRaw ?? Date.now()));
+  const createdAt = parseOptionalTimestamp(createdAtRaw) ?? new Date();
 
   const addedAtRaw = row.added_at ?? row.addedAt ?? createdAtRaw;
-  const addedAt =
-    addedAtRaw instanceof Date
-      ? addedAtRaw
-      : new Date(String(addedAtRaw ?? Date.now()));
+  const addedAt = parseOptionalTimestamp(addedAtRaw) ?? new Date();
 
   return {
     id: Number(row.id),

@@ -1,29 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { sortGroceryItems } from "../client/src/lib/grocery-item-sort";
-import type { GroceryItem } from "../shared/schema";
-
-function item(overrides: Partial<GroceryItem> & Pick<GroceryItem, "id" | "name">): GroceryItem {
-  return {
-    quantity: null,
-    unit: null,
-    notes: null,
-    completed: false,
-    addedBy: "User One",
-    familyId: "family-1",
-    addedAt: new Date("2026-01-01T00:00:00.000Z"),
-    sortOrder: 0,
-    createdAt: new Date("2026-01-01T00:00:00.000Z"),
-    ...overrides,
-  };
-}
+import { groceryItem } from "./helpers/grocery-item";
 
 describe("grocery item sort", () => {
   it("puts pending rows first, then orders by position and time added", () => {
     const sorted = sortGroceryItems([
-      item({ id: 1, name: "Brood", completed: true }),
-      item({ id: 2, name: "Melk", sortOrder: 2 }),
-      item({ id: 3, name: "Kaas", sortOrder: 1, addedAt: new Date("2026-01-02") }),
-      item({ id: 4, name: "Peren", sortOrder: 1 }),
+      groceryItem({ id: 1, name: "Brood", completed: true }),
+      groceryItem({ id: 2, name: "Melk", sortOrder: 2 }),
+      groceryItem({ id: 3, name: "Kaas", sortOrder: 1, addedAt: new Date("2026-06-19") }),
+      groceryItem({ id: 4, name: "Peren", sortOrder: 1 }),
     ]);
 
     expect(sorted.map((entry) => entry.id)).toEqual([4, 3, 2, 1]);

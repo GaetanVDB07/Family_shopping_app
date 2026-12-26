@@ -3,13 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import AuthPage, { ResetPasswordPage } from '@/pages/auth';
 
 const mockResetPasswordForEmail = vi.fn();
-const mockSignIn = vi.fn();
 const mockSignUp = vi.fn();
 const mockUpdatePassword = vi.fn();
 
 vi.mock('@/hooks/use-auth', () => ({
   useAuth: () => ({
-    signIn: mockSignIn,
     signUp: mockSignUp,
     resetPasswordForEmail: mockResetPasswordForEmail,
     updatePassword: mockUpdatePassword,
@@ -19,7 +17,6 @@ vi.mock('@/hooks/use-auth', () => ({
 describe('AuthPage', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    mockSignIn.mockResolvedValue({ data: {}, error: null });
     mockSignUp.mockResolvedValue({ data: {}, error: null });
     mockResetPasswordForEmail.mockResolvedValue({ data: {}, error: null });
   });
@@ -34,15 +31,6 @@ describe('AuthPage', () => {
     fireEvent.click(visibility);
     expect(visibility).toHaveAttribute('aria-pressed', 'true');
     expect(field).toHaveAttribute('type', 'text');
-  });
-
-  it('switches to the forgot password form', () => {
-    render(<AuthPage />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Wachtwoord vergeten?' }));
-
-    expect(screen.getByRole('button', { name: 'Resetlink versturen' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Wachtwoord')).not.toBeInTheDocument();
   });
 
   it('passes the display name when signing up', async () => {
@@ -65,6 +53,7 @@ describe('AuthPage', () => {
     render(<AuthPage />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Wachtwoord vergeten?' }));
+    expect(screen.queryByLabelText('Wachtwoord')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Email'), {
       target: { value: 'user@example.com' },
     });

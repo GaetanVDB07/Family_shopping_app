@@ -227,12 +227,8 @@ describe("offline grocery queue", () => {
   it("uses a user-and-family scoped Web Lock when available", async () => {
     const request = vi.fn(async (_key: string, run: () => Promise<unknown>) => run());
     vi.stubGlobal("navigator", { locks: { request } });
-    try {
-      await replayGroceryMutationQueue(family, vi.fn(), owner);
-      expect(request).toHaveBeenCalledWith(expect.stringContaining("user-1:family-1:"), expect.any(Function));
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await replayGroceryMutationQueue(family, vi.fn(), owner);
+    expect(request).toHaveBeenCalledWith(expect.stringContaining("user-1:family-1:"), expect.any(Function));
   });
 
   it("folds independent pending edits into a single POST while holding the replay lock", async () => {

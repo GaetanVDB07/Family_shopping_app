@@ -4,7 +4,7 @@ import { isValidJoinCode, normalizeJoinCodeInput } from '@/lib/family-code';
 export const PENDING_JOIN_CODE_KEY = 'pendingFamilyJoinCode';
 
 export function parseJoinCodeFromSearch(search: string): string | null {
-  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const params = new URLSearchParams(search);
   const raw = params.get('code');
   if (!raw) {
     return null;

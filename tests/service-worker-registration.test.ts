@@ -3,42 +3,27 @@ import { registerServiceWorker } from "@/lib/service-worker";
 import packageJson from "../package.json";
 
 describe("registerServiceWorker", () => {
-  const originalNavigator = globalThis.navigator;
-  const originalWindow = globalThis.window;
-
   afterEach(() => {
-    Object.defineProperty(globalThis, "navigator", {
-      value: originalNavigator,
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "window", {
-      value: originalWindow,
-      configurable: true,
-    });
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
   it("does nothing when service workers are unavailable", () => {
-    Object.defineProperty(globalThis, "navigator", {
-      value: {},
-      configurable: true,
-    });
+    const addEventListener = vi.fn();
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("window", { addEventListener });
 
-    expect(() => registerServiceWorker()).not.toThrow();
+    registerServiceWorker();
+
+    expect(addEventListener).not.toHaveBeenCalled();
   });
 
   it("does nothing when registration is disabled", () => {
     const register = vi.fn().mockResolvedValue({ update: vi.fn() });
     const addEventListener = vi.fn();
 
-    Object.defineProperty(globalThis, "navigator", {
-      value: { serviceWorker: { register } },
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "window", {
-      value: { addEventListener },
-      configurable: true,
-    });
+    vi.stubGlobal("navigator", { serviceWorker: { register } });
+    vi.stubGlobal("window", { addEventListener });
 
     registerServiceWorker({ enabled: false });
 
@@ -47,25 +32,14 @@ describe("registerServiceWorker", () => {
   });
 
   it("registers the production service worker after window load", () => {
-    const update = vi.fn();
-    const register = vi.fn().mockResolvedValue({ update });
+    const register = vi.fn().mockResolvedValue({ update: vi.fn() });
     const serviceWorkerAddEventListener = vi.fn();
     const events = new EventTarget();
 
-    Object.defineProperty(globalThis, "navigator", {
-      value: {
-        serviceWorker: {
-          controller: null,
-          register,
-          addEventListener: serviceWorkerAddEventListener,
-        },
-      },
-      configurable: true,
+    vi.stubGlobal("navigator", {
+      serviceWorker: { controller: null, register, addEventListener: serviceWorkerAddEventListener },
     });
-    Object.defineProperty(globalThis, "window", {
-      value: events,
-      configurable: true,
-    });
+    vi.stubGlobal("window", events);
 
     registerServiceWorker({ enabled: true });
 
@@ -83,30 +57,24 @@ describe("registerServiceWorker", () => {
     const dispatchEvent = vi.fn();
     const register = vi.fn().mockResolvedValue({ update: vi.fn() });
 
-    Object.defineProperty(globalThis, "navigator", {
-      value: {
-        serviceWorker: {
-          controller: {},
-          register,
-          addEventListener: vi.fn((event: string, callback: () => void) => {
-            if (event === "controllerchange") {
-              controllerChange = callback;
-            }
-          }),
-        },
-      },
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "window", {
-      value: {
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        controller: {},
+        register,
         addEventListener: vi.fn((event: string, callback: () => void) => {
-          if (event === "load") {
-            callback();
+          if (event === "controllerchange") {
+            controllerChange = callback;
           }
         }),
-        dispatchEvent,
       },
-      configurable: true,
+    });
+    vi.stubGlobal("window", {
+      addEventListener: vi.fn((event: string, callback: () => void) => {
+        if (event === "load") {
+          callback();
+        }
+      }),
+      dispatchEvent,
     });
 
     registerServiceWorker({ enabled: true });

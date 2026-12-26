@@ -2,6 +2,12 @@ import { groceryCreateRef } from "@shared/grocery-create-ref";
 import type { GroceryItem } from "@shared/schema";
 import { inspectGroceryQueue, resolveItemId } from "@/lib/offline-grocery-queue";
 
+export type GroceryItemsResult = GroceryItem[] & { isOfflineData?: boolean };
+
+export function withOfflineFlag(items: GroceryItem[], isOfflineData: boolean): GroceryItemsResult {
+  return Object.assign([...items], { isOfflineData });
+}
+
 export function applyQueuedGroceryMutations(
   familyId: string,
   items: GroceryItem[],
