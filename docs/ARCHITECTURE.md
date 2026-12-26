@@ -196,8 +196,8 @@ flowchart TB
   end
 
   subgraph Alt["Alternative (self-host)"]
-    A1["npm run build:prod"]
-    A2["npm run start:prod"]
+    A1["npm run build"]
+    A2["npm start"]
     A3["Express serves static + API"]
     A1 --> A2 --> A3
   end
@@ -217,7 +217,6 @@ Key config files:
 |------|---------|
 | `vite.config.ts` | React plugin, path aliases, build to `dist/public`, injects app version |
 | `vercel.json` | Static build + Node API routing + SPA fallback + daily keepalive cron |
-| `drizzle.config.ts` | Drizzle Kit schema push config |
 | `.env.example` | Required env vars: `DATABASE_URL`, Supabase keys, optional `ALLOWED_ORIGINS` |
 
 ---
