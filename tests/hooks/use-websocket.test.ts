@@ -269,6 +269,35 @@ describe('useWebSocket', () => {
     });
   });
 
+  it('resyncs after a token refresh, but not for a different family or user', async () => {
+    const onResync = vi.fn();
+    const signIn = (id: string, token: string) =>
+      mockedUseAuth.mockReturnValue({ ...mockedUseAuth(), user: { id } as any, session: { access_token: token } as any });
+    const { rerender } = renderHook(
+      ({ familyId }) => useWebSocket({ familyId, onItemAdded, onItemUpdated, onItemDeleted, onResync }),
+      { initialProps: { familyId: 'family-1' } },
+    );
+    const subscribed = async (count: number) => {
+      await waitFor(() => expect(mockChannel.subscribe).toHaveBeenCalledTimes(count));
+      subscribeStatusCallback?.('SUBSCRIBED');
+    };
+
+    await subscribed(1);
+    expect(onResync).not.toHaveBeenCalled();
+
+    signIn('user-1', 'new-token');
+    rerender({ familyId: 'family-1' });
+    await subscribed(2);
+    expect(onResync).toHaveBeenCalledTimes(1);
+
+    rerender({ familyId: 'family-2' });
+    await subscribed(3);
+    signIn('user-2', 'other-token');
+    rerender({ familyId: 'family-2' });
+    await subscribed(4);
+    expect(onResync).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a delayed CLOSED and row event after unsubscribe', async () => {
     vi.useFakeTimers();
     const { unmount } = renderHook(() => useWebSocket({

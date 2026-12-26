@@ -19,10 +19,11 @@ export function ReceiptEditor(props: Props) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
-  const reload = () => { setFailed(false); setDetail(undefined); setAttempt(n => n + 1); };
+  const reload = () => { setDetail(undefined); setAttempt(n => n + 1); };
   useEffect(() => {
     let active = true;
     if (online && !detail) {
+      setFailed(false);
       apiRequest("POST", "/api/shopping/" + familyId + "/receipt-detail", { id })
         .then(response => response.json())
         .then(data => { if (active) setDetail(data); })
