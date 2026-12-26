@@ -8,28 +8,31 @@ function worker() {
   vi.useFakeTimers();
   const listeners: Record<string, (event: any) => void> = {};
   const location = new URL("https://app.test/sw.js?v=3");
-  const cache = { addAll: vi.fn(), put: vi.fn() };
+  const cache = { addAll: vi.fn(), put: vi.fn(), match: vi.fn() };
   const match = vi.fn().mockResolvedValue(new Response("installed"));
   const network = vi.fn().mockImplementation(() =>
     new Promise(resolve => setTimeout(resolve, 1000, new Response("latest"))));
+  const keys = vi.fn().mockResolvedValue(["family-shopping-app-v3"]);
+  const remove = vi.fn();
   new Function("self", "caches", "fetch", source)(
-    { location, skipWaiting() {}, addEventListener(type: string, fn: (event: any) => void) { listeners[type] = fn; } },
-    { match, open: async () => cache }, network,
+    { location, clients: { claim() {} }, skipWaiting() {}, addEventListener(type: string, fn: (event: any) => void) { listeners[type] = fn; } },
+    { match, keys, delete: remove, open: async () => cache }, network,
   );
   function navigate(path: string, overrides = {}) {
     let response: Promise<Response> | undefined;
     listeners.fetch({
       request: { url: new URL(path, location).href, mode: "navigate", method: "GET", cache: "default", ...overrides },
+      waitUntil() {},
       respondWith(value: Promise<Response>) { response = value; },
     });
     return response;
   }
-  function install() {
+  function lifecycle(event: "install" | "activate") {
     let done!: Promise<void>;
-    listeners.install({ waitUntil(value: Promise<void>) { done = value; } });
+    listeners[event]({ waitUntil(value: Promise<void>) { done = value; } });
     return done;
   }
-  return { navigate, install, cache, match, network };
+  return { navigate, install: () => lifecycle("install"), activate: () => lifecycle("activate"), cache, match, keys, remove, network };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -78,15 +81,45 @@ it("publishes the new shell only after its entry and lazy files are saved", asyn
   const { install, network, cache } = worker();
   network.mockResolvedValueOnce(new Response("<title>Sign in to Wi-Fi</title>"));
   await expect(install()).rejects.toThrow("Missing app assets");
-  network.mockImplementation(async () => new Response('<script src="/assets/app.js"></script>'));
-  cache.addAll.mockRejectedValueOnce(new TypeError("lost connection"));
+  network.mockImplementation(async (path: string) => path === "/index.html"
+    ? new Response('<script src="/assets/app.js"></script>')
+    : new Response("export {}", { headers: { "Content-Type": "text/javascript" } }));
+  cache.addAll.mockRejectedValueOnce(new Error("lost connection"));
   await expect(install()).rejects.toThrow("lost connection");
-  expect(cache.put).not.toHaveBeenCalled();
+  expect(cache.put).not.toHaveBeenCalledWith("/index.html", expect.any(Response));
   await install();
   const files = cache.addAll.mock.lastCall![0];
-  expect(files).toEqual(expect.arrayContaining(["/favicon.svg", "/assets/app.js", "/assets/list.js"]));
+  expect(files).toContain("/favicon.svg");
   expect(files).not.toContain("/");
   expect(files).not.toContain("/index.html");
-  expect(cache.put).toHaveBeenCalledWith("/", expect.any(Response));
-  expect(cache.put).toHaveBeenCalledWith("/index.html", expect.any(Response));
+  expect(cache.put.mock.calls.slice(-4).map(([url]) => url)).toEqual([
+    "/assets/app.js", "/assets/list.js", "/", "/index.html",
+  ]);
+});
+
+it("does not install a broken release or save the host's fallback as a script", async () => {
+  const { navigate, install, network, cache } = worker();
+  network.mockImplementation(async () => new Response('<script src="/assets/app.js"></script>', {
+    headers: { "Content-Type": "text/html; charset=utf-8" },
+  }));
+  await expect(install()).rejects.toThrow("Missing app asset");
+  const script = await navigate("/assets/list.js", { mode: "cors" });
+  expect(script?.type).toBe("error");
+  expect(cache.put).not.toHaveBeenCalled();
+});
+
+it("loads an old page's lazy controls from the preceding installation after an update", async () => {
+  const { navigate, activate, keys, match, remove, network } = worker();
+  keys.mockResolvedValue(["family-shopping-app-v1", "other-cache", "family-shopping-app-v2", "family-shopping-app-v3"]);
+  await activate();
+  expect(remove).toHaveBeenCalledExactlyOnceWith("family-shopping-app-v1");
+  keys.mockResolvedValue(["other-cache", "family-shopping-app-v2", "family-shopping-app-v3"]);
+  for (const name of ["sortable-grocery-list", "barcode-decoder"]) {
+    const path = "/assets/" + name + "-old.js";
+    match.mockResolvedValueOnce(new Response("export {}", { headers: { "Content-Type": "text/javascript" } }));
+    expect(await (await navigate(path, { mode: "cors" }))?.text()).toBe("export {}");
+    expect(match).toHaveBeenLastCalledWith(expect.objectContaining({ url: "https://app.test" + path }),
+      { cacheName: "family-shopping-app-v2" });
+  }
+  expect(network).not.toHaveBeenCalled();
 });

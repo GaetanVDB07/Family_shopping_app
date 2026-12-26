@@ -8,6 +8,11 @@ const APP_SHELL = [
 const OFFLINE_ASSETS = [];
 const PAGE_WAIT_MS = 200;
 
+// The host can return the SPA's HTML with status 200 for a missing hashed file.
+function isAsset(response) {
+  return response.ok && !response.redirected && !/^text\/html/i.test(response.headers.get('Content-Type') || '');
+}
+
 async function cacheAppShell(cache) {
   // An update can reuse the active worker's URL. Keep its page usable if
   // downloading the new release is interrupted.
@@ -19,7 +24,12 @@ async function cacheAppShell(cache) {
   // Both URLs serve the same page. A second request to / can get stuck
   // behind the very navigation that needed the saved shell.
   const files = APP_SHELL.filter(path => path !== '/' && path !== '/index.html');
-  await cache.addAll([...new Set([...files, ...assetPaths, ...OFFLINE_ASSETS])]);
+  const assets = [...new Set([...assetPaths, ...OFFLINE_ASSETS])];
+  await Promise.all([cache.addAll(files), ...assets.map(async path => {
+    const response = await fetch(path);
+    if (!isAsset(response)) throw new Error('Missing app asset');
+    await cache.put(path, response);
+  })]);
   await cache.put('/', page.clone());
   await cache.put('/index.html', page);
 }
@@ -30,11 +40,12 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  // An already open page can still import the previous release's chunks.
   event.waitUntil(
     caches.keys().then((cacheNames) =>
       Promise.all(cacheNames.filter((name) =>
         name.startsWith('family-shopping-app-v') && name !== CACHE_NAME
-      ).map((name) => caches.delete(name))),
+      ).slice(0, -1).map((name) => caches.delete(name))),
     ),
   );
   self.clients.claim();
@@ -74,9 +85,18 @@ self.addEventListener('fetch', (event) => {
 
   // Keep the worker alive until a lazy route is persisted, even on a quick close.
   const response = caches.open(CACHE_NAME).then(async cache => {
+    const asset = url.pathname.startsWith('/assets/');
     const hit = await cache.match(request);
-    if (hit) return { result: hit };
+    if (hit && (!asset || isAsset(hit))) return { result: hit };
+    if (asset) {
+      // Only hashed assets are safe to reuse across releases.
+      const previous = (await caches.keys()).find(name =>
+        name.startsWith('family-shopping-app-v') && name !== CACHE_NAME);
+      const old = previous && await caches.match(request, { cacheName: previous });
+      if (old && isAsset(old)) return { result: old };
+    }
     const result = await fetch(request);
+    if (asset && !isAsset(result)) return { result: Response.error() };
     return { result, written: result.ok ? cache.put(request, result.clone()) : undefined };
   });
   event.waitUntil(response.then(({ written }) => written).catch(() => undefined));
