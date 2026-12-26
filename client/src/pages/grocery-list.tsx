@@ -52,6 +52,7 @@ import { toastApiError } from "@/lib/api-error";
 import { ConnectionError, sendListChange } from "@/lib/list-change";
 import { playCheckoffFeedback } from "@/lib/checkoff-feedback";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { useCoalescedRefresh } from "@/hooks/use-coalesced-refresh";
 import { useRefetchOnVisibility } from "@/hooks/use-refetch-on-visibility";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useOfflineGrocerySync } from "@/hooks/use-offline-grocery-sync";
@@ -213,8 +214,11 @@ export default function GroceryList() {
     onRefresh: async () => { await resume(); },
   });
 
+  const readableFamilyId = isAccessDenied || lists.revoked ? undefined : familyId;
+  const refresh = useCoalescedRefresh(readableFamilyId, user?.id);
+
   // Reorders and bulk edits can deliver many row events together. Reconcile
-  // them in arrival order with a single storage write and at most one history refresh.
+  // them in arrival order with a single storage write.
   const realtimeBatch = useRef(newBatch());
   const flushTimer = useRef<number>();
   useEffect(() => () => {
@@ -250,13 +254,14 @@ export default function GroceryList() {
       changes.every(change => typeof change !== "number" && change.completed === false && change.archivedAt == null)) {
       return;
     }
-    void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
+    // The shopper's own confirmed changes can refresh immediately.
+    refresh("history", !!incoming);
     // Unpriced edits do not change the spending ledger. A price removal
     // still needs to refresh it, even when the new price is null.
     const priced = new Set(cached?.filter(row => row.priceCents != null).map(row => row.id));
     if (changes.some(change => typeof change === "number" ? priced.has(change)
       : change.priceCents != null || priced.has(change.id))) {
-      void queryClient.invalidateQueries({ queryKey: ["/api/shopping", familyId] });
+      refresh("shopping", !!incoming);
     }
   };
 
@@ -268,7 +273,7 @@ export default function GroceryList() {
   };
   const confirmItem = (item: GroceryItem) => saveConfirmed([item]);
   useWebSocket({
-    familyId: isAccessDenied || lists.revoked || isOfflineMembership ? null : familyId,
+    familyId: isOfflineMembership ? null : readableFamilyId,
     onResync: resume,
     onItemAdded: item => bufferChange(item, true),
     onItemUpdated: bufferChange,
@@ -421,7 +426,7 @@ export default function GroceryList() {
         setCachedGroceryItems(familyId, cached.filter(row => (row.listId ?? null) !== clearedListId), user.id);
         void refetch();
       }
-      void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
+      refresh("history", true);
       const archivedCount = response.archivedCount ?? 0;
       const deletedCount = response.deletedCount ?? 0;
       const description = archivedCount > 0

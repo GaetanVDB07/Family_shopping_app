@@ -14,8 +14,11 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
   const queryKey = ["/api/shopping", familyId];
   const query = useQuery<ShoppingData>({
     queryKey,
-    queryFn: async () => {
-      const data: ShoppingData = await (await apiRequest("GET", endpoint, undefined, undefined, {
+    queryFn: async ({ signal }) => {
+      // On older browsers apiRequest can still cancel on logout. React Query
+      // discards cancelled reads even when fetch itself has to finish.
+      const cancel = typeof AbortSignal.any === "function" ? signal : undefined;
+      const data: ShoppingData = await (await apiRequest("GET", endpoint, undefined, cancel, {
         revalidate: client.getQueryData(queryKey),
       })).json();
       if (!Array.isArray(data?.lists) || !Array.isArray(data.recurring) || !Array.isArray(data.purchases)) {
