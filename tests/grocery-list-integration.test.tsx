@@ -1,5 +1,5 @@
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Router } from "wouter";
@@ -382,6 +382,29 @@ describe("Grocery list with real React Query hooks", () => {
     await userEvent.type(screen.getByPlaceholderText("Voeg een item toe..."), "Appels{Enter}");
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].clientMutationId).toBe(posts[0].clientMutationId);
+  });
+
+  it("clears the confirmed list from the offline cache after switching lists", async () => {
+    const market = { ...item, id: 2, name: "Appels", listId: "market" };
+    client.setQueryData(["/api/shopping", "a"], { ...defaultShopping, lists: [{ id: "market", name: "Markt" }] });
+    client.setQueryData(key, [item, market]);
+    setCachedGroceryItems("a", [item, market], "shopper");
+    let respond!: (response: Response) => void;
+    const fetch = vi.fn((_url: string, init: RequestInit) => init.method === "DELETE"
+      ? new Promise<Response>(resolve => { respond = resolve; })
+      : Promise.resolve(new Response("", { status: 503 })));
+    vi.stubGlobal("fetch", fetch);
+    const user = userEvent.setup();
+    mountList();
+    await user.click(screen.getByRole("button", { name: "Acties" }));
+    await user.click(screen.getByRole("menuitem", { name: "Wis alles" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /wis|verwijder/i }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/grocery-items/delete-all/a", expect.anything()));
+    await user.click(screen.getByRole("button", { name: "Boodschappen" }));
+    await user.click(screen.getByRole("button", { name: "Markt" }));
+    await act(async () => respond(Response.json({ deletedCount: 1 })));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(getCachedGroceryItems("a", "shopper")?.map(row => row.name)).toEqual(["Appels"]);
   });
 
   it("opens settings for the family shown after a cached switch", async () => {

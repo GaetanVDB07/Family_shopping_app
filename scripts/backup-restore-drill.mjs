@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import dotenv from 'dotenv';
 
 const IMAGE = 'postgres:17-alpine';
@@ -175,10 +176,11 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
   const envPath = path.join(tempDirectory, 'source.env');
   const source = new URL(sourceDatabaseUrl);
   const databaseName = decodeURIComponent(source.pathname.replace(/^\//, ''));
+  const isLocal = /^(127\.0\.0\.1|localhost)$/.test(source.hostname);
   const sslMode = source.searchParams.get('sslmode')
-    || (/^(127\.0\.0\.1|localhost)$/.test(source.hostname) ? 'disable' : 'require');
+    || (isLocal ? 'disable' : 'require');
   const libpqEnvironment = [
-    `PGHOST=${/^(127\.0\.0\.1|localhost)$/.test(source.hostname) ? 'host.docker.internal' : source.hostname}`,
+    `PGHOST=${isLocal ? 'host.docker.internal' : source.hostname}`,
     `PGPORT=${source.port || '5432'}`,
     `PGUSER=${decodeURIComponent(source.username)}`,
     `PGPASSWORD=${decodeURIComponent(source.password)}`,
@@ -188,6 +190,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
   await writeFile(envPath, `${libpqEnvironment}\n`, { mode: 0o600 });
   run('docker', [
     'run', '--rm', '--env-file', envPath,
+    ...(isLocal ? ['--add-host=host.docker.internal:host-gateway'] : []),
     '--volume', `${dockerMountPath(tempDirectory)}:/backup`,
     IMAGE,
     'pg_dump', '--format=custom', '--no-owner', '--no-privileges',
@@ -207,16 +210,13 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
   return dumpPath;
 }
 
-function parseArgs() {
-  const inputIndex = process.argv.indexOf('--encrypted-input');
-  return {
-    encryptedInput: inputIndex >= 0 ? process.argv[inputIndex + 1] : null,
-  };
-}
-
 async function main() {
+  // Never fall back to dumping production when the path is missing.
+  const { values: { 'encrypted-input': encryptedInput } } = parseArgs({
+    options: { 'encrypted-input': { type: 'string' } },
+  });
+  if (encryptedInput === '') throw new Error('--encrypted-input requires a file path.');
   dotenv.config({ path: '.env.production', quiet: true });
-  const { encryptedInput } = parseArgs();
   const outputPath = process.env.BACKUP_OUTPUT ? path.resolve(process.env.BACKUP_OUTPUT) : null;
   const passphrase = process.env.BACKUP_ENCRYPTION_KEY;
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'shopping-restore-drill-'));

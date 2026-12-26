@@ -207,7 +207,12 @@ export function SettingsPage() {
     onSuccess: async (result) => {
       if (user) purgeAllOfflineData(user.id);
       queryClient.clear();
-      await signOut();
+      try {
+        // Local scope drops this device's session even when the server call fails.
+        await signOut({ scope: "local" });
+      } catch {
+        // The account is already deleted, so this must not reach onError.
+      }
       setLocation("/");
       if (result.deletionPending) {
         toast({ title: "Verwijdering aangevraagd", description: "Je gegevens zijn verwijderd. Je inlogaccount wordt automatisch verder afgehandeld." });
