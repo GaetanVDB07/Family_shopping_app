@@ -6,21 +6,26 @@ const APP_SHELL = [
 ];
 // The build includes lazy page chunks for an offline restart on the first visit.
 const OFFLINE_ASSETS = [];
+const PAGE_WAIT_MS = 200;
 
-async function cacheDiscoveredAssets(cache) {
-  const response = (await cache.match('/index.html')) ?? (await fetch('/index.html'));
-  const html = await response.text();
+async function cacheAppShell(cache) {
+  // An update can reuse the active worker's URL. Keep its page usable if
+  // downloading the new release is interrupted.
+  const page = await fetch('/index.html');
+  if (!page.ok || page.redirected) throw new Error('App shell unavailable');
+  const html = await page.clone().text();
   const assetPaths = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)).map((match) => match[1]);
-  await cache.addAll([...new Set([...assetPaths, ...OFFLINE_ASSETS])]);
+  if (!assetPaths.length) throw new Error('Missing app assets');
+  // Both URLs serve the same page. A second request to / can get stuck
+  // behind the very navigation that needed the saved shell.
+  const files = APP_SHELL.filter(path => path !== '/' && path !== '/index.html');
+  await cache.addAll([...new Set([...files, ...assetPaths, ...OFFLINE_ASSETS])]);
+  await cache.put('/', page.clone());
+  await cache.put('/index.html', page);
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(APP_SHELL);
-      await cacheDiscoveredAssets(cache);
-    }),
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then(cacheAppShell));
   self.skipWaiting();
 });
 
@@ -35,23 +40,35 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+function openPage(request, url) {
+  const savedPage = () => caches.match('/index.html', { cacheName: CACHE_NAME });
+  const network = fetch(request).catch(savedPage);
+  // Give the latest release a head start. Only a plain list launch can use
+  // the installed shell while online. Reloads and invite links still wait.
+  if (request.cache !== 'default' || url.search || !/^\/(?:grocery-list(?:\/[\w-]+)?)?$/.test(url.pathname)) {
+    return network;
+  }
+
+  let timer;
+  const slow = new Promise(resolve => { timer = setTimeout(resolve, PAGE_WAIT_MS); });
+  const fallback = slow.then(savedPage).then(hit => hit || network, () => network);
+  return Promise.race([network, fallback]).finally(() => clearTimeout(timer));
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  if (url.pathname.startsWith('/api/')) {
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 
   if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(() => caches.match('/index.html')),
-    );
+    event.respondWith(openPage(request, url));
     return;
   }
 
-  if (request.method !== 'GET' || url.origin !== self.location.origin ||
-      (!url.pathname.startsWith('/assets/') && !APP_SHELL.includes(url.pathname))) {
+  if (!url.pathname.startsWith('/assets/') && !APP_SHELL.includes(url.pathname)) {
     return;
   }
 
