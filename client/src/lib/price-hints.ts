@@ -4,7 +4,7 @@ import { compareStorePrices, familyStores, recentPrice, usablePrice, type StoreP
 import { brusselsDate } from "@shared/product";
 import { receiptLookup, packageCount, priceKey, productKey } from "@shared/receipt-matching";
 import { packSize } from "@shared/pack-size";
-import { formatEuro } from "./euro";
+import { formatDay, formatEuro } from "./euro";
 import { purchaseEstimates } from "./shopping-insights";
 
 type Item = { name: string; barcode?: string | null; quantity?: string | null; unit?: string | null; listId?: string | null };
@@ -76,7 +76,7 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
   const describe = (rows: ReturnType<typeof lookup>) =>
     rows.map(row => row.storeName + " " + formatEuro(row.cents) +
         (row.source === "shelf" ? " (rekprijs)" : recentPrice(row.day, today) ? "" :
-          " (kasticket " + row.day.split("-").reverse().join("/") + ")")).join(" · ");
+          " (kasticket " + formatDay(row.day) + ")")).join(" · ");
   const suggest = [...names].filter(([key]) => (known.get(key)?.size ?? 0) <= 1).map(([, rows]) => rows[0]);
   const products = suggest.map(({ name }) => ({ name, text: searchText(name), pack: packSize(name) }));
   function resolve(item: Item) {

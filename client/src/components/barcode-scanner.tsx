@@ -5,9 +5,10 @@ import type { ShoppingData } from "@shared/shopping";
 import type { GroceryItem, InsertGroceryItem } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
+import { formatDay, formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { compareStorePrices, recentPrice, familyStores, storeReference } from "@shared/store-prices";
-import { familyPrices, itemKey } from "@/lib/shopping-insights";
+import { productKey } from "@shared/receipt-matching";
+import { familyPrices } from "@/lib/shopping-insights";
 import { apiRequest } from "@/lib/queryClient";
 import { trackUsage } from "@/lib/usage";
 import { usePriceHistory } from "@/hooks/use-price-history";
@@ -151,7 +152,7 @@ export function BarcodeScanner({ items, history, listId, shopping, familyId, onl
   const amount = price ?? "";
   const priceCents = parsePriceCents(amount);
   const duplicate = valid && items.some(item => !item.completed &&
-    (item.barcode ? sameCode(item) : itemKey(product) === itemKey(item.name)));
+    (item.barcode ? sameCode(item) : productKey(product) === productKey(item.name)));
   const ready = valid && !!product.trim() && !duplicate && !busy && priceCents !== undefined;
   const familyHistory = <FamilyPrices prices={prices} shopping={shopping} listId={listId}
     onUse={busy || duplicate || !recentTotal || (references.length > 0 && singlePack) ? undefined : cents => setPrice(priceInputValue(cents))} />;
@@ -219,7 +220,7 @@ export function BarcodeScanner({ items, history, listId, shopping, familyId, onl
         <h3 className="font-semibold">Richtprijs per verpakking</h3>
         {references.map(({ store, price: p }) => <div key={store.id} className="grid gap-1">
           <div className="flex justify-between gap-2 font-medium"><span>{store.name}</span><strong>{formatEuro(p.cents)}</strong></div>
-          <p className="text-xs">{p.source === "receipt" ? "Kasticket" : "Rekprijs"} van {p.day.split("-").reverse().join("/")}</p>
+          <p className="text-xs">{p.source === "receipt" ? "Kasticket" : "Rekprijs"} van {formatDay(p.day)}</p>
           {singlePack && !duplicate && <Button type="button" variant="outline" disabled={busy || matches.loading}
             aria-label={"Prijs overnemen van " + store.name}
             onClick={() => setPrice(priceInputValue(p.cents))}>Prijs overnemen</Button>}
@@ -240,7 +241,7 @@ export function BarcodeScanner({ items, history, listId, shopping, familyId, onl
       {previous.length > 0 && <details className="text-sm text-muted-foreground">
         <summary className="cursor-pointer">Prijsgeschiedenis</summary>
         {previous.slice(0, 5).map(p => <p key={p.id} className="mt-1">
-          {stores.find(s => s.id === p.store)?.name} · {p.day.split("-").reverse().join("/")} · {formatEuro(p.cents)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
+          {stores.find(s => s.id === p.store)?.name} · {formatDay(p.day)} · {formatEuro(p.cents)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
           {p.discounted && " · Korting"}
         </p>)}
       </details>}
