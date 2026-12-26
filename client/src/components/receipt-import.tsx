@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Camera, CheckCircle2, ImagePlus, Pencil, Plus } from "lucide-react";
 import { barcodePattern, brusselsDate, sameBarcode } from "@shared/product";
-import { receiptLookup, packageCount, receiptItemSnapshot, sameReceiptItem, suggestedProduct, uniqueProduct } from "@shared/receipt-matching";
+import { receiptLookup, packageCount, productMatcher, receiptItemSnapshot, sameReceiptItem } from "@shared/receipt-matching";
 import { familyStores } from "@shared/store-prices";
 import { directoryStore, searchStores, type DirectoryStore } from "@shared/store-directory";
 import { trackUsage } from "@/lib/usage";
@@ -95,21 +95,23 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     (validQuantity(l.quantity) ? Number(l.quantity) : 0), adjustmentTotal(ticket.adjustments));
   const total = totalText === undefined ? ticket.total ?? sum : parsePriceCents(totalText, 99_999_999);
   const separate = !pricesOnly && confirmed?.store === storeId && confirmed.day === day && confirmed.total === total;
-  const candidates = items.filter(item => item.id > 0 && !shopping.linkedItems?.includes(item.id) &&
-    (item.completed ? item.completedAt && brusselsDate(new Date(item.completedAt)) === day : today === day));
+  const candidates = useMemo(() => items.filter(item => item.id > 0 && !shopping.linkedItems?.includes(item.id) &&
+    (item.completed ? item.completedAt && brusselsDate(new Date(item.completedAt)) === day : today === day)),
+    [items, shopping.linkedItems, day, today]);
+  const matcher = useMemo(() => productMatcher(candidates), [candidates]);
   const knownProduct = useMemo(() => receiptLookup(shopping.aliases), [shopping.aliases]);
   const matches = lines.map((line, index) => {
     if (!line.selected || pricesOnly) return;
     const link = links[index];
     if (link !== undefined) return link ? candidates.find(c => c.id === link.id && sameReceiptItem(c, link)) : undefined;
     const product = knownProduct(line, storeId);
-    const match = uniqueProduct(product, candidates);
+    const match = matcher.unique(product);
     if (match && (match.completed || (!line.variableWeight && packageCount(match) === Number(line.quantity)))) return match;
   });
   const rechecked = ticket.lines.findIndex(line => line.rechecked);
   const suggestions = lines.map((line, i) => line.selected && store && !pricesOnly &&
     links[i] === undefined && !matches[i] && !line.warning && !line.variableWeight
-    ? suggestedProduct(line, candidates) : undefined);
+    ? matcher.suggest(line) : undefined);
   const reason = total && sum !== total
     ? "Verschil van " + formatEuro(Math.abs(sum - total))
     : ticket.truncated ? "Onvolledig ticket"

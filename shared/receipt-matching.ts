@@ -1,4 +1,4 @@
-import { sameBarcode } from "./product.js";
+import { barcodePattern, sameBarcode } from "./product.js";
 import { packSize } from "./pack-size.js";
 import type { ShoppingData } from "./shopping.js";
 
@@ -46,29 +46,53 @@ export function receiptLookup(aliases: ShoppingData["aliases"]) {
   };
 }
 
-// Never let a similar description override a different barcode. A tie needs review.
-export function uniqueProduct<T extends Product>(line: Product, candidates: T[]) {
-  const codes = line.barcode ? candidates.filter(c => sameBarcode(c.barcode, line.barcode!)) : [];
-  const matches = codes.length ? codes : candidates.filter(c =>
-    !(line.barcode && c.barcode) && productKey(c.name) === productKey(line.name));
-  return matches.length === 1 ? matches[0] : undefined;
+const words = (value: string) => productKey(value).normalize("NFD").replace(/\p{M}/gu, "")
+  .replace(/[.,'’()-]/g, " ").trim().split(/\s+/).sort().join(" ");
+
+function groupBy<T>(values: T[], key: (value: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const value of values) {
+    const id = key(value);
+    const group = groups.get(id);
+    if (group) group.push(value);
+    else groups.set(id, [value]);
+  }
+  return groups;
 }
 
-// Weaker matches are suggestions only. A shopper must explicitly confirm one
-// before it can check off a product or teach the store-specific alias.
+// Normalising names is slow, so read the candidates once and reuse the result for every line.
+export function productMatcher<T extends Product>(candidates: T[]) {
+  const names = groupBy(candidates, c => productKey(c.name));
+  const barcodes = groupBy(candidates.filter(c => c.barcode && barcodePattern.test(c.barcode)), c => c.barcode!.padStart(14, "0"));
+  let similar: Map<string, { item: T; pack: ReturnType<typeof packSize> }[]> | undefined;
+  return {
+    // Never let a similar description override a different barcode. A tie needs review.
+    unique(line: Product) {
+      const matches = (line.barcode && barcodes.get(line.barcode.padStart(14, "0"))) ||
+        (names.get(productKey(line.name)) ?? []).filter(c => !(line.barcode && c.barcode));
+      return matches.length === 1 ? matches[0] : undefined;
+    },
+    // Weaker matches are suggestions only. A shopper must explicitly confirm one
+    // before it can check off a product or teach the store-specific alias.
+    suggest(line: Product) {
+      const pack = packSize(line.name);
+      const key = words(pack?.label ?? line.name);
+      if (key.length < 3 || !/\p{L}/u.test(key)) return;
+      similar ??= groupBy(candidates.map(item => ({ item, pack: packSize(item.name) })), c => words(c.pack?.label ?? c.item.name));
+      const matches = (similar.get(key) ?? []).filter(({ item, pack: other }) =>
+        !(item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)) &&
+        !(pack && other && (pack.unit !== other.unit || pack.amount !== other.amount || pack.count !== other.count)));
+      return matches.length === 1 ? matches[0].item : undefined;
+    },
+  };
+}
+
+export function uniqueProduct<T extends Product>(line: Product, candidates: T[]) {
+  return productMatcher(candidates).unique(line);
+}
+
 export function suggestedProduct<T extends Product>(line: Product, candidates: T[]) {
-  const words = (value: string) => productKey(value).normalize("NFD").replace(/\p{M}/gu, "")
-    .replace(/[.,'’()-]/g, " ").trim().split(/\s+/).sort().join(" ");
-  const pack = packSize(line.name);
-  const key = words(pack?.label ?? line.name);
-  if (key.length < 3 || !/\p{L}/u.test(key)) return;
-  const matches = candidates.filter(item => {
-    if (item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)) return false;
-    const other = packSize(item.name);
-    if (pack && other && (pack.unit !== other.unit || pack.amount !== other.amount || pack.count !== other.count)) return false;
-    return key === words(other?.label ?? item.name);
-  });
-  return matches.length === 1 ? matches[0] : undefined;
+  return productMatcher(candidates).suggest(line);
 }
 
 export function packageCount(item: { quantity?: string | null; unit?: string | null }) {
