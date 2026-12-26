@@ -170,7 +170,7 @@ throttled per browser and server instance. Messages, URLs and stacks are omitted
 ## Upgrade to 1.12.0
 
 Use the same Supabase project for PostgreSQL, Auth and Realtime in each environment.
-For a new project, push the public schema first. For an existing 1.11 installation,
+For a new project, use the versioned migrations above instead. For an existing 1.11 installation,
 the first SQL script below adds the required public column with a default.
 Run these scripts in order **before deploying the new API**, using the project's
 SQL editor or a privileged database connection.
@@ -241,11 +241,7 @@ Rebuild with the target project's public Vite variables before releasing.
 
 ### 4. Local Development
 ```bash
-# Copy development environment
-npm run dev:load-env
-
-# Or manually:
-cp .env.development .env
+# Reads .env.development
 npm run dev
 ```
 
@@ -272,7 +268,7 @@ npm run dev
 ### Daily Development
 ```bash
 # Start development server
-npm run dev:load-env
+npm run dev
 
 # Make changes and test locally
 # Commit and push to git
@@ -283,8 +279,8 @@ git push origin main
 
 ### Deploy Updates to Production
 ```bash
-# Build for production
-npm run build:prod
+# Build for production, with the VITE_* values set in your environment
+npm run build
 
 # Deploy (if using Vercel)
 vercel --prod

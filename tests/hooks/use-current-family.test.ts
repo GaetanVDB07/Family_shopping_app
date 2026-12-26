@@ -48,10 +48,6 @@ describe('useCurrentFamily', () => {
       allFamilies: [buildFamily(), buildFamily({ familyId: 'family-42' })],
       familiesLoading: false,
       hasFamilies: true,
-      familyMembership: null,
-      loading: false,
-      error: null,
-      hasFamily: true,
     });
 
     const { result } = renderHook(() => useCurrentFamily());
@@ -65,10 +61,6 @@ describe('useCurrentFamily', () => {
       allFamilies: [buildFamily({ familyId: 'family-99' })],
       familiesLoading: false,
       hasFamilies: true,
-      familyMembership: null,
-      loading: false,
-      error: null,
-      hasFamily: true,
     });
 
     const { result } = renderHook(() => useCurrentFamily());
@@ -84,10 +76,6 @@ describe('useCurrentFamily', () => {
       allFamilies: [],
       familiesLoading: false,
       hasFamilies: false,
-      familyMembership: null,
-      loading: false,
-      error: null,
-      hasFamily: false,
     });
 
     const { result } = renderHook(() => useCurrentFamily());
@@ -101,10 +89,6 @@ describe('useCurrentFamily', () => {
       allFamilies: [buildFamily({ familyId: 'family-1' }), buildFamily({ familyId: 'family-2' })],
       familiesLoading: false,
       hasFamilies: true,
-      familyMembership: null,
-      loading: false,
-      error: null,
-      hasFamily: true,
     });
 
     const { result } = renderHook(() => useCurrentFamily());

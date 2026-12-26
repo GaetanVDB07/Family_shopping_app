@@ -6,7 +6,7 @@ import { familyStores } from "@shared/store-prices";
 import { directoryStore, searchStores, type DirectoryStore } from "@shared/store-directory";
 import { trackUsage } from "@/lib/usage";
 import type { ShoppingAction, ShoppingData } from "@shared/shopping";
-import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
+import { formatDay, formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { adjustmentTotal, type Ticket } from "@shared/receipt";
 import { clearReceiptDraft, writeReceiptDraft, type DraftLine as Draft, type ReceiptDraft } from "@/lib/receipt-draft";
 import type { ShoppingToolsProps } from "./shopping-tools";
@@ -150,6 +150,11 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     }
     setLines(old => old.map((line, index) => i === index ? { ...line, ...patch } : line));
   };
+  const linkTo = (index: number, item?: (typeof candidates)[number]) => {
+    setExpanded(old => new Set(old).add(index));
+    setLinks(old => ({ ...old, [index]: item ? { id: item.id, ...receiptItemSnapshot(item) } : null }));
+    setChecked(false);
+  };
 
   function chooseStore(id: string) {
     setStore(id);
@@ -234,7 +239,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
     <h3 className="font-semibold" tabIndex={-1} ref={node => node?.focus()}>
       {conflict.exact ? "Al verwerkt" : "Mogelijk dubbel kasticket"}
     </h3>
-    <p>Je gezin heeft op {day.split("-").reverse().join("/")} bij {store?.name} al {conflict.count === 1
+    <p>Je gezin heeft op {formatDay(day)} bij {store?.name} al {conflict.count === 1
       ? "een kasticket" : conflict.count + " kastickets"} van {formatEuro(total)} bewaard. Er is niets bijgeteld.</p>
     <Button onClick={() => { clearReceiptDraft(draftKey); onClose(); }}>Klaar</Button>
     <Button variant="outline" onClick={() => {
@@ -254,7 +259,7 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
         onClick={() => setEditDetails(true)}>
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <strong className="block">{store.name}</strong>
-          <span className="text-xs text-muted-foreground">{day.split("-").reverse().join("/")} · {lines.length} producten</span>
+          <span className="text-xs text-muted-foreground">{formatDay(day)} · {lines.length} producten</span>
         </span>
         <strong className="tabular-nums">{formatEuro(total)}</strong>
         <Pencil className="size-4 shrink-0" aria-label="Winkel, datum of bedrag aanpassen" />
@@ -399,23 +404,14 @@ function Review({ ticket, shopping, preferred, onAction, onAddBranch, online, do
         {line.selected && staleLink(index) && <p role="alert">Je lijst is gewijzigd. Kies opnieuw of laat de regel los van je lijst.</p>}
         {suggestions[index] && <Button type="button" variant="outline"
           className="h-auto min-h-11 whitespace-normal break-words text-left" onClick={() => {
-            const item = suggestions[index]!;
             trackUsage("receipt_link_accepted");
-            setExpanded(old => new Set(old).add(index));
-            setLinks(old => ({ ...old, [index]: { id: item.id, ...receiptItemSnapshot(item) } }));
-            setChecked(false);
+            linkTo(index, suggestions[index]);
           }}>Koppel aan {suggestions[index].name}</Button>}
         {line.selected && !pricesOnly && (candidates.length > 0 || staleLink(index)) && <label className="grid gap-1 text-xs">
           Op je lijst
           <select className="h-11 w-full min-w-0 rounded-lg border bg-background px-2 text-base"
             aria-label={"Koppel regel " + (index + 1)} value={staleLink(index) ? "stale" : matches[index]?.id ?? ""}
-            onChange={event => {
-              const item = candidates.find(c => c.id === Number(event.target.value));
-              const choice = item ? { id: item.id, ...receiptItemSnapshot(item) } : null;
-              setExpanded(old => new Set(old).add(index));
-              setLinks(old => ({ ...old, [index]: choice }));
-              setChecked(false);
-            }}>
+            onChange={event => linkTo(index, candidates.find(c => c.id === Number(event.target.value)))}>
             {staleLink(index) && <option value="stale" disabled>Kies opnieuw</option>}
             <option value="">Niet koppelen</option>
             {candidates.filter(c => !c.barcode || !line.barcode || sameBarcode(c.barcode, line.barcode)).map(c =>

@@ -3,6 +3,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { familyMembers, families, type FamilyMember, type GroceryItem } from '../../shared/schema.js';
 import { authenticateUser } from './auth.js';
 import { getDatabase, type Database } from './database.js';
+import { getUserFamilyMembership } from './grocery-lock.js';
 import { fetchGroceryItemsForFamily } from './grocery-read.js';
 import { logApiStage, requireFamilyId, type ApiRequest, type ApiResponse } from './http.js';
 
@@ -155,18 +156,7 @@ export async function handleGetFamilyMemberNames(req: ApiRequest, res: ApiRespon
   const database = await getDatabase();
   const validatedFamilyId = requireFamilyId(familyId);
 
-  const [membership] = await database
-    .select({ userId: familyMembers.userId })
-    .from(familyMembers)
-    .where(and(
-      eq(familyMembers.userId, user.id),
-      eq(familyMembers.familyId, validatedFamilyId),
-    ))
-    .limit(1);
-
-  if (!membership) {
-    return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-  }
+  await getUserFamilyMembership(database, user.id, validatedFamilyId);
 
   const members = await database
     .select({
@@ -189,7 +179,6 @@ export async function handleGetFamilyDetailsByID(req: ApiRequest, res: ApiRespon
   const user = await authenticateUser(req);
   const database = await getDatabase();
 
-  // Check if user is a member of the requested family
   const [userFamily] = await database
     .select({
       family: families,

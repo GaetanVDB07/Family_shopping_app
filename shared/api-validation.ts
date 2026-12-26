@@ -16,9 +16,10 @@ const storePriceLine = z.strictObject({
 });
 const branch = z.string().max(95).refine(key => !!branchChain(key));
 export const storeSchema = z.union([z.enum(retailers), branch]);
+export const purchaseDay = z.iso.date().refine(value => value >= "1900-01-01" && value <= brusselsDate());
 const observation = {
   store: storeSchema,
-  day: z.iso.date().refine(value => value >= "1900-01-01" && value <= brusselsDate()),
+  day: purchaseDay,
 };
 
 export const shoppingActionSchema = z.discriminatedUnion("action", [
@@ -81,26 +82,8 @@ function requiredTrimmedString(maxLength: number, message: string) {
 }
 
 function optionalTrimmedString(maxLength: number) {
-  return z
-    .union([z.string(), z.null(), z.undefined()])
-    .transform((value) => {
-      if (value === null || value === undefined) {
-        return value;
-      }
-
-      const trimmed = String(value).trim();
-      if (trimmed.length === 0) {
-        return null;
-      }
-
-      return trimmed;
-    })
-    .pipe(
-      z.union([
-        z.string().max(maxLength, maxLengthMessage(maxLength)),
-        z.null(),
-      ]).optional(),
-    );
+  return z.string("Invalid input").trim().max(maxLength, maxLengthMessage(maxLength))
+    .transform(value => value || null).nullish();
 }
 
 export const createFamilyRequestSchema = z.object({

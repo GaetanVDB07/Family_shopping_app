@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { brusselsDate, sameBarcode } from "../../shared/product.js";
 import { productKey, productMatcher, packageCount, sameReceiptItem } from "../../shared/receipt-matching.js";
@@ -19,6 +19,18 @@ export function receiptFingerprint(input: Receipt) {
   return createHash("sha256").update(JSON.stringify([input.store, input.day, input.totalCents, lines])).digest("hex");
 }
 
+export async function insertReceiptLines(tx: Transaction, familyId: string, receiptId: string, revision: number,
+    lines: (Receipt["lines"][number] & { itemId: number | null })[]) {
+  const values = lines.map((line, i) => sql`(${familyId}, ${receiptId}, ${revision}, ${i},
+    ${line.name}, ${line.barcode}, ${line.quantity ?? 1}, ${line.cents}, ${line.discounted}, ${line.itemId},
+    ${line.variableWeight ?? false})`);
+  await tx.execute(sql`
+    INSERT INTO shopping_private.receipt_lines
+      (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id, variable_weight)
+    VALUES ${sql.join(values, sql`, `)}
+  `);
+}
+
 // Called inside the same family-locked transaction as the store price insert.
 export async function recordSpending(tx: Transaction, familyId: string, input: Receipt) {
   const canonical = receiptFingerprint(input);
@@ -36,9 +48,8 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
     ) candidates WHERE total_cents = ${input.totalCents} OR previous
   `);
   if (prior.count && prior.count !== input.confirmedReceiptCount) return prior;
-  const fingerprint = prior.exact
-    ? createHash("sha256").update(canonical + "/" + prior.count).digest("hex")
-    : canonical;
+  // The count can shrink after a correction, so it cannot make a repeat unique.
+  const fingerprint = prior.exact ? canonical + "/" + randomUUID() : canonical;
   const { rows: [receipt] } = await tx.execute<{ id: string }>(sql`
     INSERT INTO shopping_private.receipts (family_id, store, day, total_cents, fingerprint)
     VALUES (${familyId}, ${input.store}, ${input.day}, ${input.totalCents}, ${fingerprint})
@@ -96,14 +107,8 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
       }
     }
   }
-  const details = input.lines.map((line, i) => sql`(${familyId}, ${receipt.id}, 0, ${i},
-    ${line.name}, ${line.barcode}, ${line.quantity ?? 1}, ${line.cents}, ${line.discounted}, ${itemIds.get(line) ?? null},
-    ${line.variableWeight ?? false})`);
-  await tx.execute(sql`
-    INSERT INTO shopping_private.receipt_lines
-      (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id, variable_weight)
-    VALUES ${sql.join(details, sql`, `)}
-  `);
+  await insertReceiptLines(tx, familyId, receipt.id, 0,
+    input.lines.map(line => ({ ...line, itemId: itemIds.get(line) ?? null })));
   const purchases = [...linked.keys()].flatMap(r => r.purchase ? [r.purchase] : []);
   if (purchases.length) await tx.execute(sql`
     UPDATE shopping_private.purchases SET receipt_id = ${receipt.id}

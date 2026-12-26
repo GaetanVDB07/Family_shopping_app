@@ -46,10 +46,6 @@ export function receiptLookup(aliases: ShoppingData["aliases"]) {
   };
 }
 
-export function knownProduct(line: Product, store: string, aliases: ShoppingData["aliases"]) {
-  return receiptLookup(aliases)(line, store);
-}
-
 const words = (value: string) => productKey(value).normalize("NFD").replace(/\p{M}/gu, "")
   .replace(/[.,'’()-]/g, " ").trim().split(/\s+/).sort().join(" ");
 
