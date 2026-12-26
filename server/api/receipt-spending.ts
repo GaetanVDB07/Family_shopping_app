@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { brusselsDate, sameBarcode } from "../../shared/product.js";
-import { productKey, uniqueProduct, packageCount, sameReceiptItem } from "../../shared/receipt-matching.js";
+import { productKey, productMatcher, packageCount, sameReceiptItem } from "../../shared/receipt-matching.js";
 import type { ShoppingAction } from "../../shared/shopping.js";
 import type { Transaction } from "./database.js";
 import { HttpError } from "./http.js";
@@ -17,6 +17,18 @@ export function receiptFingerprint(input: Receipt) {
   // a ticket via another family member should not create a second expense.
   const lines = input.lines.map(l => JSON.stringify([productKey(l.name), l.quantity ?? 1, l.cents])).sort();
   return createHash("sha256").update(JSON.stringify([input.store, input.day, input.totalCents, lines])).digest("hex");
+}
+
+export async function insertReceiptLines(tx: Transaction, familyId: string, receiptId: string, revision: number,
+    lines: (Receipt["lines"][number] & { itemId: number | null })[]) {
+  const values = lines.map((line, i) => sql`(${familyId}, ${receiptId}, ${revision}, ${i},
+    ${line.name}, ${line.barcode}, ${line.quantity ?? 1}, ${line.cents}, ${line.discounted}, ${line.itemId},
+    ${line.variableWeight ?? false})`);
+  await tx.execute(sql`
+    INSERT INTO shopping_private.receipt_lines
+      (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id, variable_weight)
+    VALUES ${sql.join(values, sql`, `)}
+  `);
 }
 
 // Called inside the same family-locked transaction as the store price insert.
@@ -64,10 +76,13 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
   const linked = new Map<Candidate, number>();
   const itemIds = new Map<Receipt["lines"][number], number>();
   const aliases = new Map<string, { name: string; barcode: string | null } | null>();
+  let anyRow: ReturnType<typeof productMatcher<Candidate>> | undefined;
+  let looseRow: typeof anyRow;
   for (const line of input.lines) {
     if (line.skipMatch) continue;
     const item = line.matchId ? rows.find(r => r.id === line.matchId)
-      : uniqueProduct(line, rows.filter(r => line.matchId === undefined || r.id === null));
+      : (line.matchId === undefined ? anyRow ??= productMatcher(rows)
+        : looseRow ??= productMatcher(rows.filter(r => r.id === null))).unique(line);
     const expected = line.expectedItem;
     if (line.matchId && (!item || (item.barcode && line.barcode && !sameBarcode(item.barcode, line.barcode)) ||
         (expected && !sameReceiptItem(expected, item)))) {
@@ -92,14 +107,8 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
       }
     }
   }
-  const details = input.lines.map((line, i) => sql`(${familyId}, ${receipt.id}, 0, ${i},
-    ${line.name}, ${line.barcode}, ${line.quantity ?? 1}, ${line.cents}, ${line.discounted}, ${itemIds.get(line) ?? null},
-    ${line.variableWeight ?? false})`);
-  await tx.execute(sql`
-    INSERT INTO shopping_private.receipt_lines
-      (family_id, receipt_id, revision, position, name, barcode, quantity, cents, discounted, item_id, variable_weight)
-    VALUES ${sql.join(details, sql`, `)}
-  `);
+  await insertReceiptLines(tx, familyId, receipt.id, 0,
+    input.lines.map(line => ({ ...line, itemId: itemIds.get(line) ?? null })));
   const purchases = [...linked.keys()].flatMap(r => r.purchase ? [r.purchase] : []);
   if (purchases.length) await tx.execute(sql`
     UPDATE shopping_private.purchases SET receipt_id = ${receipt.id}

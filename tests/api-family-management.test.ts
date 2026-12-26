@@ -1,4 +1,6 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { request } from './helpers/api-request';
 
 const supabaseAuthMocks = vi.hoisted(() => ({
   deleteUser: vi.fn(async () => ({ error: null })),
@@ -54,12 +56,6 @@ type TestScenario = {
     role: 'admin' | 'member';
     userId: string;
   };
-  accountMemberships: Array<{
-    familyId: string;
-    role: 'admin' | 'member';
-    otherAdmins: number;
-    otherMembers: number;
-  }>;
 };
 
 let testScenario: TestScenario;
@@ -77,45 +73,10 @@ function defaultScenario(): TestScenario {
       role: 'member',
       userId: 'user-2',
     },
-    accountMemberships: [{
-      familyId: 'family-1',
-      role: 'admin',
-      otherAdmins: 0,
-      otherMembers: 0,
-    }],
   };
 }
 
-function conditionParams(condition: any): unknown[] {
-  if (!condition || typeof condition !== 'object') {
-    return [];
-  }
-
-  const params: unknown[] = [];
-  const seen = new Set<object>();
-  const visit = (value: any) => {
-    if (!value || typeof value !== 'object' || seen.has(value)) {
-      return;
-    }
-    seen.add(value);
-
-    if (value.constructor?.name === 'Param') {
-      params.push(value.value);
-      return;
-    }
-
-    for (const entry of Object.values(value)) {
-      if (Array.isArray(entry)) {
-        entry.forEach(visit);
-      } else {
-        visit(entry);
-      }
-    }
-  };
-
-  visit(condition);
-  return params;
-}
+const conditionParams = (condition: any): unknown[] => new PgDialect().sqlToQuery(condition).params;
 
 function familyIdFromParams(params: unknown[]) {
   return params.includes('family-2') ? 'family-2' : 'family-1';
@@ -136,11 +97,7 @@ function selectRowsFor(condition: any, isCountQuery: boolean) {
       return [{ value: testScenario.counts.familyAdmins }];
     }
 
-    if (excludesCurrentUser) {
-      return [{ value: testScenario.counts.otherMembers }];
-    }
-
-    return [{ value: 0 }];
+    return [{ value: testScenario.counts.otherMembers }];
   }
 
   const isFamilyCodeLookup = params.some(
@@ -155,11 +112,7 @@ function selectRowsFor(condition: any, isCountQuery: boolean) {
   const hasFamilyId = params.includes('family-1') || params.includes('family-2');
 
   if (hasUserId && !hasFamilyId) {
-    return testScenario.accountMemberships.map((membership) => ({
-      membershipId: `membership-${membership.familyId}`,
-      familyId: membership.familyId,
-      role: membership.role,
-    }));
+    return [{ familyId: 'family-1', role: 'admin' }];
   }
 
   if (params.includes(testScenario.targetMember.id)) {
@@ -174,29 +127,8 @@ function selectRowsFor(condition: any, isCountQuery: boolean) {
     }];
   }
 
-  if (hasUserId && hasFamilyId && params.includes('admin')) {
-    if (testScenario.membershipRole !== 'admin') {
-      return [];
-    }
-    return [{
-      family: {
-        id: familyId,
-        name: familyId === 'family-2' ? 'Family Two' : 'Family One',
-        code: 'ABC123',
-      },
-      member: {
-        id: 'admin-membership',
-        familyId,
-        userId: 'user-1',
-        userEmail: 'user1@test.dev',
-        userName: 'User One',
-        role: testScenario.membershipRole,
-        joinedAt: new Date('2026-01-01T00:00:00.000Z'),
-      },
-    }];
-  }
-
   if (hasUserId && hasFamilyId) {
+    if (params.includes('admin') && testScenario.membershipRole !== 'admin') return [];
     return [{
       id: 'current-membership',
       familyId,
@@ -209,20 +141,6 @@ function selectRowsFor(condition: any, isCountQuery: boolean) {
   }
 
   return [{
-    family: {
-      id: familyId,
-      name: familyId === 'family-2' ? 'Family Two' : 'Family One',
-      code: 'ABC123',
-    },
-    member: {
-      id: 'admin-membership',
-      familyId,
-      userId: 'user-1',
-      userEmail: 'user1@test.dev',
-      userName: 'User One',
-      role: testScenario.membershipRole,
-      joinedAt: new Date('2026-01-01T00:00:00.000Z'),
-    },
     familyId,
     userId: 'user-1',
     userEmail: 'user1@test.dev',
@@ -231,19 +149,12 @@ function selectRowsFor(condition: any, isCountQuery: boolean) {
   }];
 }
 
-function createSelectBuilder(selectedFields?: unknown) {
-  const isCountQuery = Boolean(
-    selectedFields
-    && typeof selectedFields === 'object'
-    && 'value' in (selectedFields as Record<string, unknown>),
-  );
+function createSelectBuilder(selectedFields: Record<string, unknown> = {}) {
+  const isCountQuery = 'value' in selectedFields;
 
   return {
     rows: [] as any[],
     from() {
-      return this;
-    },
-    innerJoin() {
       return this;
     },
     where(condition: any) {
@@ -255,6 +166,9 @@ function createSelectBuilder(selectedFields?: unknown) {
     },
     for(lock: string) {
       fakeDb.locks.push(lock);
+      return this;
+    },
+    orderBy() {
       return this;
     },
     then(resolve: any, reject: any) {
@@ -273,13 +187,7 @@ function createFakeDb() {
     deleteCalls: [] as unknown[][],
     insertCalls,
     updateCalls,
-    get familyInsertValues() {
-      return insertCalls[0] ?? null;
-    },
-    get memberInsertValues() {
-      return insertCalls[1] ?? null;
-    },
-    select: vi.fn((fields?: unknown) => createSelectBuilder(fields)),
+    select: vi.fn((fields?: Record<string, unknown>) => createSelectBuilder(fields)),
     insert: vi.fn(() => ({
       values: (values: any) => {
         insertCalls.push(values);
@@ -310,54 +218,10 @@ function createFakeDb() {
     delete: vi.fn(() => ({
       where: (condition: any) => {
         fakeDb.deleteCalls.push(conditionParams(condition));
-        const deleteResult = {
-          returning: vi.fn(async () => testScenario.accountMemberships.map((membership) => ({
-            familyId: membership.familyId,
-          }))),
-          then(resolve: any, reject: any) {
-            return Promise.resolve({ rowCount: 1 }).then(resolve, reject);
-          },
-        };
-        return deleteResult;
+        return { returning: vi.fn(async () => [{ familyId: 'family-1' }]) };
       },
     })),
   };
-}
-
-async function request(method: string, url: string, body?: unknown) {
-  const { default: handler } = await import('../api/index.js');
-  const req = {
-    method,
-    url,
-    headers: {
-      authorization: 'Bearer test-token',
-      host: 'localhost',
-    },
-    body,
-  };
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) {
-      this.headers[name] = value;
-      return this;
-    },
-    status(code: number) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data: unknown) {
-      this.body = data;
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-
-  await handler(req, res);
-  return res;
 }
 
 // The first load of the API takes seconds; keep it out of the first test's time limit.
@@ -387,11 +251,11 @@ describe('family management scoping', () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(fakeDb.familyInsertValues).toMatchObject({
+    expect(fakeDb.insertCalls[0]).toMatchObject({
       name: 'Test Family',
       createdBy: 'user-1',
     });
-    expect(fakeDb.memberInsertValues).toMatchObject({
+    expect(fakeDb.insertCalls[1]).toMatchObject({
       familyId: 'family-new',
       userId: 'user-1',
       userEmail: 'user1@test.dev',
@@ -550,7 +414,6 @@ describe('family management scoping', () => {
 
     expect(res.statusCode).toBe(200);
     expect(fakeDb.updateCalls).toContainEqual({ role: 'member' });
-    expect(fakeDb.updateCalls).toContainEqual({ role: 'admin' });
     expect(fakeDb.locks).toEqual(['update']);
     expect(fakeDb.updateCalls[0]).toEqual({ role: 'admin' });
   });
@@ -618,12 +481,6 @@ describe('account deletion safeguards', () => {
   });
 
   it('blocks account deletion when user is the only admin of a family with other members', async () => {
-    testScenario.accountMemberships = [{
-      familyId: 'family-1',
-      role: 'admin',
-      otherAdmins: 0,
-      otherMembers: 2,
-    }];
     testScenario.counts.otherAdmins = 0;
     testScenario.counts.otherMembers = 2;
 
@@ -637,12 +494,6 @@ describe('account deletion safeguards', () => {
   });
 
   it('allows account deletion when the user is the sole family member', async () => {
-    testScenario.accountMemberships = [{
-      familyId: 'family-1',
-      role: 'admin',
-      otherAdmins: 0,
-      otherMembers: 0,
-    }];
     testScenario.counts.otherAdmins = 0;
     testScenario.counts.otherMembers = 0;
 
@@ -650,7 +501,7 @@ describe('account deletion safeguards', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ message: 'Account deleted successfully' });
-    expect(fakeDb.deleteCalls.length).toBeGreaterThan(0);
+    expect(fakeDb.deleteCalls).toEqual([['family-1'], ['user-1']]);
     expect(supabaseAuthMocks.deleteUser).toHaveBeenCalledWith('user-1');
   });
 
@@ -678,7 +529,7 @@ describe('account deletion safeguards', () => {
 
     expect(res.statusCode).toBe(202);
     expect(res.body).toMatchObject({ deletionPending: true });
-    expect(fakeDb.deleteCalls.length).toBeGreaterThan(0);
+    expect(fakeDb.deleteCalls).toEqual([['family-1'], ['user-1']]);
     expect(fakeDb.execute.mock.invocationCallOrder.at(-1)).toBeLessThan(
       supabaseAuthMocks.deleteUser.mock.invocationCallOrder[0],
     );
@@ -699,17 +550,11 @@ describe('account deletion safeguards', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ message: 'Account deleted successfully' });
-    expect(fakeDb.deleteCalls.length).toBeGreaterThan(0);
+    expect(fakeDb.deleteCalls).toEqual([['family-1'], ['user-1']]);
     expect(supabaseAuthMocks.deleteUser).not.toHaveBeenCalled();
   });
 
   it('does not delete families where another admin can manage remaining members', async () => {
-    testScenario.accountMemberships = [{
-      familyId: 'family-1',
-      role: 'admin',
-      otherAdmins: 1,
-      otherMembers: 2,
-    }];
     testScenario.counts.otherAdmins = 1;
     testScenario.counts.otherMembers = 2;
 

@@ -2,7 +2,7 @@ import type { GroceryItem } from "@shared/schema";
 import type { ShoppingData } from "@shared/shopping";
 import { brusselsDate, sameBarcode } from "@shared/product";
 import { productKey } from "@shared/receipt-matching";
-import { recentPrice } from "@shared/store-prices";
+import { recentPrice, recentPriceDays } from "@shared/store-prices";
 
 type Purchases = ShoppingData["purchases"];
 
@@ -92,9 +92,12 @@ export function familyPrices(purchases: Purchases, barcode: string) {
 // Keep the fallback on a list row identical to the one in its budget.
 export function purchaseEstimates(purchases: Purchases, today: string) {
   const prices = new Map<string, { cents: number; at: number }>();
+  // Skip old purchases before formatting their Brussels day. Keep one extra UTC
+  // day so local midnight and daylight saving boundaries still use recentPrice.
+  const cutoff = Date.parse(today) - (recentPriceDays + 1) * 86_400_000;
   for (const purchase of purchases) {
     const date = new Date(purchase.purchasedAt);
-    if (!recentPrice(brusselsDate(date), today)) continue;
+    if (date.getTime() < cutoff || !recentPrice(brusselsDate(date), today)) continue;
     const key = priceKey(purchase);
     if ((prices.get(key)?.at ?? 0) < date.getTime()) {
       prices.set(key, { cents: purchase.priceCents, at: date.getTime() });

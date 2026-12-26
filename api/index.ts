@@ -9,7 +9,7 @@ import { handlePriceHistory } from '../server/api/price-history.js';
 import { handleProductLookup } from '../server/api/product-lookup.js';
 import { handleStores } from '../server/api/stores.js';
 import {
-  HttpError, applyCorsHeaders, bodyFamilyId, getRequestId, instrumentApiResponse, requireItemId,
+  HttpError, applyCorsHeaders, getRequestId, instrumentApiResponse, requireItemId,
   safeErrorCode, type ApiRequest, type ApiResponse,
 } from '../server/api/http.js';
 import {
@@ -17,10 +17,8 @@ import {
   handleDeleteAccount,
 } from '../server/api/account.js';
 import {
-  handleGetUserFamily,
   handleGetUserFamilies,
   handleBootstrap,
-  handleGetFamilyDetails,
   handleGetFamilyMemberNames,
   handleGetFamilyDetailsByID,
 } from '../server/api/family-read.js';
@@ -35,7 +33,6 @@ import {
   handleTransferAdmin,
 } from '../server/api/family-write.js';
 import {
-  handleGetGroceryItems,
   handleGetGroceryItemsByFamily,
   handleGetGroceryHistoryByFamily,
 } from '../server/api/grocery-read.js';
@@ -66,7 +63,6 @@ const routes: Route[] = [
     const user = await authenticateUser(req);
     return res.status(recordClientError(user.id, req.body)).end();
   }],
-  ['GET', /^\/user\/family$/, handleGetUserFamily],
   ['GET', /^\/user\/families$/, handleGetUserFamilies],
   ['DELETE', /^\/user\/account$/, handleDeleteAccount],
   ['GET', /^\/bootstrap$/, handleBootstrap],
@@ -80,16 +76,13 @@ const routes: Route[] = [
   ['POST', /^\/families$/, handleCreateFamily],
   ['POST', /^\/families\/join$/, handleJoinFamily],
   ['GET', /^\/family\/([^/]+)\/member-names$/, handleGetFamilyMemberNames],
-  ['GET', /^\/family\/details$/, handleGetFamilyDetails],
   ['GET', /^\/family\/details\/([^/]+)$/, handleGetFamilyDetailsByID],
-  ['DELETE', /^\/family\/details$/, (req, res) => handleDeleteFamily(req, res, bodyFamilyId(req.body))],
   ['DELETE', /^\/family\/details\/([^/]+)$/, handleDeleteFamily],
   ['PATCH', /^\/family\/details\/([^/]+)$/, handleRenameFamily],
   ['POST', /^\/family\/leave$/, handleLeaveFamily],
   ['DELETE', /^\/family\/members\/([^/]+)$/, handleRemoveFamilyMember],
   ['POST', /^\/family\/renew-invite$/, handleRenewInvite],
   ['POST', /^\/family\/transfer-admin$/, handleTransferAdmin],
-  ['GET', /^\/grocery-items$/, handleGetGroceryItems],
   ['GET', /^\/grocery-items\/([^/]+)\/history$/, handleGetGroceryHistoryByFamily],
   ['GET', /^\/grocery-items\/([^/]+)$/, handleGetGroceryItemsByFamily],
   ['POST', /^\/grocery-items$/, handleCreateGroceryItem],

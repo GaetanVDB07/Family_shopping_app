@@ -7,6 +7,23 @@ import {
   resolveGroceryItemAttribution,
 } from "@/lib/family-member-names";
 
+// Deliberately without addedByName: older cached rows do not have it.
+const cachedItem = {
+  id: 1,
+  name: "Melk",
+  quantity: null,
+  unit: null,
+  notes: null,
+  completed: false,
+  addedBy: "22222222-2222-2222-2222-222222222222",
+  familyId: "family-1",
+  addedAt: new Date(),
+  sortOrder: 0,
+  completedAt: null,
+  archivedAt: null,
+  createdAt: new Date(),
+};
+
 describe("family-member-names", () => {
   it("detects auth user ids", () => {
     expect(looksLikeAuthUserId("user-1")).toBe(false);
@@ -36,23 +53,7 @@ describe("family-member-names", () => {
   });
 
   it("re-applies member names to cached grocery items", () => {
-    const items = [
-      {
-        id: 1,
-        name: "Melk",
-        quantity: null,
-        unit: null,
-        notes: null,
-        completed: false,
-        addedBy: "22222222-2222-2222-2222-222222222222",
-        familyId: "family-1",
-        addedAt: new Date(),
-        sortOrder: 0,
-        completedAt: null,
-        archivedAt: null,
-        createdAt: new Date(),
-      },
-    ];
+    const items = [cachedItem];
     const map = new Map([["22222222-2222-2222-2222-222222222222", "Lisa"]]);
 
     const updated = applyMemberNamesToGroceryItems(items, map);
@@ -63,23 +64,7 @@ describe("family-member-names", () => {
   });
 
   it("does not cache raw auth user ids in addedByName", () => {
-    const items = [
-      {
-        id: 1,
-        name: "Melk",
-        quantity: null,
-        unit: null,
-        notes: null,
-        completed: false,
-        addedBy: "22222222-2222-2222-2222-222222222222",
-        familyId: "family-1",
-        addedAt: new Date(),
-        sortOrder: 0,
-        completedAt: null,
-        archivedAt: null,
-        createdAt: new Date(),
-      },
-    ];
+    const items = [cachedItem];
     const map = new Map([["33333333-3333-3333-3333-333333333333", "Papa"]]);
 
     const updated = applyMemberNamesToGroceryItems(items, map);
@@ -101,23 +86,7 @@ describe("family-member-names", () => {
   });
 
   it("preserves offline cache metadata when re-applying member names", () => {
-    const items = Object.assign([
-      {
-        id: 1,
-        name: "Melk",
-        quantity: null,
-        unit: null,
-        notes: null,
-        completed: false,
-        addedBy: "22222222-2222-2222-2222-222222222222",
-        familyId: "family-1",
-        addedAt: new Date(),
-        sortOrder: 0,
-        completedAt: null,
-        archivedAt: null,
-        createdAt: new Date(),
-      },
-    ], { isOfflineData: true });
+    const items = Object.assign([cachedItem], { isOfflineData: true });
     const map = new Map([["22222222-2222-2222-2222-222222222222", "Lisa"]]);
 
     const updated = applyMemberNamesToGroceryItems(items, map);

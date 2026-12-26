@@ -14,10 +14,12 @@ export function useGroceryHistory(
 
   const query = useQuery<GroceryItem[]>({
     queryKey: ["/api/grocery-items", familyId, "history"],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const response = await apiRequest(
         "GET",
         `/api/grocery-items/${familyId}/history`,
+        undefined,
+        typeof AbortSignal.any === "function" ? signal : undefined,
       );
       return (await response.json()) as GroceryItem[];
     },

@@ -1,4 +1,4 @@
-import React from "react";
+import { webcrypto } from "node:crypto";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import { enqueueGroceryMutation, getQueuedGroceryMutations, groceryValues } from
 import type { GroceryItem } from "@shared/schema";
 import type { useWebSocket } from "@/hooks/use-websocket";
 import { defaultShopping } from "@/lib/shopping-lists";
+import * as snapshot from "@shared/snapshot-etag";
 
 const families = [
   { id: "a", name: "Familie A", familyId: "a", familyName: "Familie A", role: "admin" },
@@ -61,6 +62,14 @@ function mockHistory() {
   return history;
 }
 
+function useRealtimeTimers() {
+  // A real Web Crypto digest can outlast the fake clock. Test revalidation separately with real timers.
+  vi.spyOn(snapshot, "snapshotETag").mockResolvedValue('W/"test"');
+  vi.useFakeTimers();
+}
+
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
 async function observeListRequests(onPost?: () => void) {
   const requests: string[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -93,6 +102,7 @@ describe("Grocery list with real React Query hooks", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     setAuthTokenGetter(() => null);
     client.clear();
     vi.unstubAllGlobals();
@@ -217,6 +227,46 @@ describe("Grocery list with real React Query hooks", () => {
     expect(screen.getByRole("button", { name: "Appels" })).toBeVisible();
   });
 
+  it("revalidates both live queries and stops using the old validator after a local change", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const tags = new Map<string, string>();
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const tag = new Headers(init.headers).get("If-None-Match");
+      if (!tag) throw new Error("Missing validator");
+      if (tags.has(url) && tags.get(url) !== tag) return Response.json([pending]);
+      tags.set(url, tag);
+      return new Response(null, { status: 304, headers: { ETag: tag } });
+    });
+    mountList();
+    const shoppingKey = ["/api/shopping", "a"];
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: shoppingKey });
+      await client.invalidateQueries({ queryKey: key });
+    });
+    expect(tags.has(shoppingUrl)).toBe(true);
+    expect(tags.has("/api/grocery-items/a")).toBe(true);
+    expect(client.getQueryState(shoppingKey)?.status).toBe("success");
+    expect(getCachedGroceryItems("a", "shopper")).toEqual([item]);
+    await act(async () => {
+      client.setQueryData(key, [{ ...item, name: "Melk lokaal" }]);
+      await client.invalidateQueries({ queryKey: key });
+    });
+    expect(await screen.findByText("Appels")).toBeInTheDocument();
+  });
+
+  it("requests a fresh list if a proxy strips the ETag from a 304", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const conditional: boolean[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      conditional.push(new Headers(init.headers).has("If-None-Match"));
+      return conditional.length === 1 ? new Response(null, { status: 304 }) : Response.json([pending]);
+    });
+    mountList();
+    await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+    expect(conditional).toEqual([true, false]);
+    expect(await screen.findByText("Appels")).toBeInTheDocument();
+  });
+
   it("drops cached list names and spending on a confirmed shopping access denial", async () => {
     const shoppingKey = ["/api/shopping", "a"];
     client.setQueryData(shoppingKey, { ...defaultShopping, lists: [{ id: "store", name: "Markt" }] });
@@ -252,11 +302,13 @@ describe("Grocery list with real React Query hooks", () => {
     await screen.findByText("Appels");
     expect(getCachedGroceryItems("a", "shopper")?.[1]).toMatchObject({ id: 2, priceCents: 250 });
     await userEvent.click(screen.getByPlaceholderText("Voeg een item toe..."));
+    useRealtimeTimers();
     act(() => {
       socket.onItemAdded(pending);
       socket.onItemAdded({ ...pending, id: 3, name: "Peren", priceCents: null });
     });
-    await screen.findByText("Peren");
+    await advance(1_000);
+    expect(screen.getByText("Peren")).toBeVisible();
     expect(client.getQueryData<GroceryItem[]>(key)?.map(row => row.id)).toEqual([1, 2, 3]);
     expect(getCachedGroceryItems("a", "shopper")?.map(row => row.id)).toEqual([1, 2, 3]);
     expect(requests).toEqual(["POST /api/grocery-items"]);
@@ -272,8 +324,10 @@ describe("Grocery list with real React Query hooks", () => {
     }],
   ] as const)("refreshes history and shopping for a priced %s", async (_, deliver) => {
     const requests = await observeListRequests();
+    useRealtimeTimers();
     act(deliver);
-    await waitFor(() => expect(requests).toEqual([`GET ${historyUrl}`, `GET ${shoppingUrl}`]));
+    await advance(1_000);
+    expect(requests).toEqual([`GET ${historyUrl}`, `GET ${shoppingUrl}`]);
   });
 
   it("refreshes both queries when an add response flushes a buffered pending update", async () => {
@@ -281,6 +335,140 @@ describe("Grocery list with real React Query hooks", () => {
     await userEvent.keyboard("Appels{Enter}");
     await screen.findByText("Appels");
     expect(requests).toEqual(["POST /api/grocery-items", `GET ${historyUrl}`, `GET ${shoppingUrl}`]);
+  });
+
+  it("refreshes both views and keeps session cancellation without AbortSignal.any", async () => {
+    const requests = await observeListRequests();
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("AbortSignal", { any: undefined });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      requests.push(url);
+      signals.push(init.signal!);
+      return Response.json(url === shoppingUrl ? defaultShopping : [item]);
+    });
+    useRealtimeTimers();
+    act(() => socket.onItemUpdated({ ...item, priceCents: 250 }));
+    await advance(1_000);
+    expect(requests).toEqual([historyUrl, shoppingUrl]);
+    expect(signals.every(signal => !signal.aborted)).toBe(true);
+    setAuthTokenGetter(() => null);
+    expect(signals.every(signal => signal.aborted)).toBe(true);
+  });
+
+  it("applies each Realtime batch but reads history and spending once per burst", async () => {
+    const requests = await observeListRequests();
+    useRealtimeTimers();
+    for (let count = 1; count <= 15; count++) {
+      act(() => socket.onItemUpdated({ ...item, priceCents: count === 1 ? 250 : null, quantity: String(count) }));
+      await advance(27);
+      expect(client.getQueryData<GroceryItem[]>(key)?.[0].quantity).toBe(String(count));
+    }
+    expect(requests).toEqual([]);
+    await advance(1_000);
+    expect(requests.sort()).toEqual([`GET ${historyUrl}`, `GET ${shoppingUrl}`]);
+  });
+
+  it("keeps reading during a continuous stream, including the last change", async () => {
+    const requests = await observeListRequests();
+    useRealtimeTimers();
+    for (let i = 0; i < 65; i++) {
+      act(() => socket.onItemUpdated({ ...item, quantity: String(i) }));
+      await advance(100);
+    }
+    expect(requests).toEqual([`GET ${historyUrl}`, `GET ${historyUrl}`]);
+    await advance(1_000);
+    expect(requests).toHaveLength(3);
+  });
+
+  it("lets a slow read finish and then catches up with changes during that read", async () => {
+    await observeListRequests();
+    useRealtimeTimers();
+    const historyKey = [...key, "history"];
+    let answer!: (response: Response) => void;
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json([{ ...item, name: "Latest" }]))
+      .mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    vi.stubGlobal("fetch", fetch);
+    act(() => { void client.refetchQueries({ queryKey: historyKey }); });
+    for (let i = 0; i < 5; i++) {
+      act(() => socket.onItemUpdated({ ...item, quantity: String(i) }));
+      await advance(1_000);
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0][1].signal?.aborted).toBe(false);
+    answer(Response.json([item]));
+    await advance(1_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData<GroceryItem[]>(historyKey)?.[0].name).toBe("Latest");
+  });
+
+  it("retains a pending refresh when an older response arrives while offline", async () => {
+    useRealtimeTimers();
+    const shoppingKey = ["/api/shopping", "a"];
+    let answer!: (response: Response) => void;
+    const fetch = vi.fn(async () => Response.json(defaultShopping))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { answer = resolve; }));
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    act(() => { void client.refetchQueries({ queryKey: shoppingKey }); });
+    act(() => socket.onItemUpdated({ ...item, priceCents: 250 }));
+    await advance(50);
+    offlineMembership = true;
+    client.setQueryData(key, [{ ...item, name: "Kaas" }]);
+    await advance(50);
+    expect(socket.familyId).toBeNull();
+    answer(Response.json(defaultShopping));
+    await advance(1_000);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(client.getQueryState(shoppingKey)?.isInvalidated).toBe(true);
+    offlineMembership = false;
+    client.setQueryData(key, [item]);
+    await advance(50);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("replaces a stuck first read when an update is waiting", async () => {
+    useRealtimeTimers();
+    client.removeQueries({ queryKey: ["/api/shopping", "a"] });
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json(defaultShopping))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetch);
+    mountList();
+    act(() => socket.onItemUpdated({ ...item, priceCents: 250 }));
+    await advance(31_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+    expect(client.getQueryData(["/api/shopping", "a"])).toEqual(defaultShopping);
+  });
+
+  it("cancels work on leaving the family but keeps the old data stale", async () => {
+    useRealtimeTimers();
+    const shoppingKey = ["/api/shopping", "a"];
+    const fetch = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetch);
+    const { route } = mountList();
+    act(() => { void client.refetchQueries({ queryKey: shoppingKey }); });
+    act(() => socket.onItemUpdated({ ...item, priceCents: 250 }));
+    await advance(50);
+    act(() => route.navigate("/grocery-list/b"));
+    await advance(5_000);
+    expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(client.getQueryState(shoppingKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["/api/shopping", "b"])?.isInvalidated).toBe(false);
+  });
+
+  it("keeps pending changes across a socket resync and skips unrelated reads on later joins", async () => {
+    const requests = await observeListRequests();
+    useRealtimeTimers();
+    act(() => socket.onItemUpdated({ ...item, priceCents: 250 }));
+    await advance(50);
+    act(() => { socket.onResync?.(); });
+    await advance(500);
+    expect(requests.sort()).toEqual(["GET /api/grocery-items/a", `GET ${historyUrl}`, `GET ${shoppingUrl}`]);
+    requests.length = 0;
+    act(() => { socket.onResync?.(); });
+    await advance(500);
+    expect(requests).toEqual(["GET /api/grocery-items/a"]);
   });
 
   it("keeps a second shopper's newer changes when a pending toggle fails", async () => {

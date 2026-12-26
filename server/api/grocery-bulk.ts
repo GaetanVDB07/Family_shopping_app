@@ -12,18 +12,52 @@ function bulkList(req: ApiRequest) {
   return requestedList(req, parseRequestBody(bulkListRequestSchema, req.body).listId);
 }
 
+function activeItems(familyId: string, listId: string | null, completed: boolean) {
+  return and(
+    eq(groceryItems.familyId, familyId),
+    listFilter(listId),
+    eq(groceryItems.completed, completed),
+    isNull(groceryItems.archivedAt),
+  );
+}
+
 async function batchUpdateGrocerySortOrder(tx: Transaction, familyId: string, orderedIds: number[], listId: string | null) {
-  await tx.execute(sql`
-    UPDATE public.grocery_items AS gi
-    SET sort_order = reorder.position - 1
-    FROM unnest(${sql.param(orderedIds)}::int[]) WITH ORDINALITY AS reorder(id, position)
-    WHERE gi.id = reorder.id
-      AND gi.family_id = ${familyId}::uuid
-      AND ${listId ? sql`gi.list_id = ${listId}` : sql`gi.list_id IS NULL`}
-      AND gi.completed = false
-      AND gi.archived_at IS NULL
-      AND gi.sort_order IS DISTINCT FROM reorder.position - 1
+  if (new Set(orderedIds).size !== orderedIds.length) {
+    throw new HttpError(400, 'Dubbele item-ID\'s zijn niet toegestaan');
+  }
+
+  const scope = sql`gi.family_id = ${familyId}::uuid
+    AND ${listId ? sql`gi.list_id = ${listId}` : sql`gi.list_id IS NULL`}
+    AND gi.completed = false AND gi.archived_at IS NULL`;
+
+  // Validate the entire permutation before writing, without sending every pending
+  // ID back to the API. A missing match or a stale count disables the whole update.
+  const { rows: [check] } = await tx.execute<{ pending: number; matched: number }>(sql`
+    WITH positions AS (
+      SELECT gi.id, reorder.position
+      FROM public.grocery_items AS gi
+      LEFT JOIN unnest(${sql.param(orderedIds)}::bigint[]) WITH ORDINALITY AS reorder(id, position)
+        ON gi.id = reorder.id
+      WHERE ${scope}
+    ), counts AS (
+      SELECT count(*)::int AS pending, count(position)::int AS matched FROM positions
+    ), changed AS (
+      UPDATE public.grocery_items AS gi
+      SET sort_order = positions.position - 1
+      FROM positions, counts
+      WHERE counts.pending = ${orderedIds.length} AND counts.matched = counts.pending
+        AND gi.id = positions.id AND ${scope}
+        AND gi.sort_order IS DISTINCT FROM positions.position - 1
+    )
+    SELECT pending, matched FROM counts
   `);
+
+  if (check.pending !== orderedIds.length) {
+    throw new HttpError(400, 'Alle openstaande items moeten worden meegestuurd');
+  }
+  if (check.matched !== check.pending) {
+    throw new HttpError(400, 'Ongeldige item-ID\'s');
+  }
 }
 
 export async function handleReorderGroceryItems(req: ApiRequest, res: ApiResponse) {
@@ -34,33 +68,6 @@ export async function handleReorderGroceryItems(req: ApiRequest, res: ApiRespons
   );
   const listId = requestedList(req, bodyList);
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
-    const pendingItems = await tx
-      .select({ id: groceryItems.id })
-      .from(groceryItems)
-      .where(and(
-        eq(groceryItems.familyId, userFamily.familyId),
-        listFilter(listId),
-        eq(groceryItems.completed, false),
-        isNull(groceryItems.archivedAt),
-      ));
-
-    const pendingIds = new Set(pendingItems.map((item) => item.id));
-    const orderedSet = new Set(orderedIds);
-
-    if (orderedSet.size !== orderedIds.length) {
-      throw new HttpError(400, 'Dubbele item-ID\'s zijn niet toegestaan');
-    }
-
-    if (orderedIds.length !== pendingIds.size) {
-      throw new HttpError(400, 'Alle openstaande items moeten worden meegestuurd');
-    }
-
-    for (const id of orderedIds) {
-      if (!pendingIds.has(id)) {
-        throw new HttpError(400, 'Ongeldige item-ID\'s');
-      }
-    }
-
     await batchUpdateGrocerySortOrder(tx, userFamily.familyId, orderedIds, listId);
 
     const items = await fetchGroceryItemsForFamily(tx, userFamily.familyId);
@@ -77,23 +84,13 @@ export async function handleDeleteAllGroceryItems(req: ApiRequest, res: ApiRespo
 
     const deletedPending = await tx
       .delete(groceryItems)
-      .where(and(
-        listFilter(listId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        eq(groceryItems.completed, false),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(activeItems(userFamily.familyId, listId, false))
       .returning({ id: groceryItems.id });
 
     const archivedCompleted = await tx
       .update(groceryItems)
       .set({ archivedAt: now })
-      .where(and(
-        listFilter(listId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        eq(groceryItems.completed, true),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(activeItems(userFamily.familyId, listId, true))
       .returning({ id: groceryItems.id, priceCents: groceryItems.priceCents });
 
     await updatePurchases(tx, familyId, archivedCompleted.filter(row => row.priceCents != null).map(row => row.id), 'archive');
@@ -115,12 +112,7 @@ export async function handleMarkAllItemsCompleted(req: ApiRequest, res: ApiRespo
     const updatedItems = await tx
       .update(groceryItems)
       .set({ completed: true, completedAt: now })
-      .where(and(
-        listFilter(listId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        eq(groceryItems.completed, false),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(activeItems(userFamily.familyId, listId, false))
       .returning();
 
     await updatePurchases(tx, familyId, updatedItems.filter(row => row.priceCents != null).map(row => row.id), 'record');
@@ -151,12 +143,7 @@ export async function handleMarkAllItemsPending(req: ApiRequest, res: ApiRespons
         addedBy: user.id,
         addedByName,
       })
-      .where(and(
-        listFilter(listId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        eq(groceryItems.completed, true),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(activeItems(userFamily.familyId, listId, true))
       .returning();
 
     await updatePurchases(tx, familyId, updatedItems.map(row => row.id), 'undo');

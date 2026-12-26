@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { z } from 'zod';
 import { familyIdRequestSchema, formatValidationError } from '../../shared/api-validation.js';
+import { snapshotETag } from '../../shared/snapshot-etag.js';
 
 export interface ApiRequest {
   headers: IncomingHttpHeaders;
@@ -19,6 +20,15 @@ export interface ApiResponse {
   json(body: unknown): unknown;
   end(): unknown;
   once?(event: 'finish', listener: () => void): unknown;
+}
+
+// Called only after the authenticated family read, including on serverless
+// runtimes where Express doesn't supply conditional responses.
+export async function sendSnapshot(req: ApiRequest, res: ApiResponse, userId: string, data: unknown) {
+  const tag = await snapshotETag(userId, req.url, JSON.stringify(data));
+  res.setHeader('ETag', tag);
+  if (req.headers['if-none-match'] === tag) return res.status(304).end();
+  return res.status(200).json(data);
 }
 
 export function bodyFamilyId(body: unknown) {
@@ -95,11 +105,10 @@ function getAllowedOrigins() {
 
 export function applyCorsHeaders(req: ApiRequest, res: ApiResponse) {
   const origin = req.headers.origin;
-  const isDev = process.env.NODE_ENV !== 'production';
   const isLocalOrigin = origin && LOCAL_ORIGIN_PREFIXES.some((prefix) => origin.startsWith(prefix));
   const isConfiguredOrigin = origin && getAllowedOrigins().includes(origin);
 
-  if (origin && (isLocalOrigin && isDev || isConfiguredOrigin)) {
+  if (origin && (isLocalOrigin && !isProduction() || isConfiguredOrigin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }
