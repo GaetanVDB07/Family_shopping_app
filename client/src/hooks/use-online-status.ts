@@ -1,15 +1,7 @@
 import { useEffect, useState } from "react";
 
-function getInitialOnlineStatus(): boolean {
-  if (typeof navigator === "undefined") {
-    return true;
-  }
-
-  return navigator.onLine;
-}
-
 export function useOnlineStatus(): boolean {
-  const [isOnline, setIsOnline] = useState(getInitialOnlineStatus);
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
 
   useEffect(() => {
     const updateOnlineStatus = () => {

@@ -13,10 +13,6 @@ export function resolveAddedByDisplayName(
   addedBy: string,
   nameByUserId: Map<string, string>,
 ): string {
-  if (!looksLikeAuthUserId(addedBy)) {
-    return addedBy;
-  }
-
   return nameByUserId.get(addedBy) ?? addedBy;
 }
 
@@ -49,26 +45,6 @@ export function resolveGroceryItemAttribution<T extends Pick<GroceryItem, "added
     addedBy: displayName,
     addedByName,
   };
-}
-
-export function buildFamilyMemberNameMap(
-  members: Array<{
-    userId: string;
-    userName: string | null;
-    userEmail?: string;
-  }>,
-): Map<string, string> {
-  const map = new Map<string, string>();
-
-  for (const member of members) {
-    const displayName =
-      member.userName?.trim() ||
-      member.userEmail?.split("@")[0]?.trim() ||
-      "Onbekend";
-    map.set(member.userId, displayName);
-  }
-
-  return map;
 }
 
 export function applyMemberNamesToGroceryItems(

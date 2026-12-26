@@ -111,7 +111,6 @@ export async function handleMarkAllItemsCompleted(req: ApiRequest, res: ApiRespo
   const user = await authenticateUser(req);
   const listId = bulkList(req);
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
-    // Mark all items as completed for this family
     const now = new Date();
     const updatedItems = await tx
       .update(groceryItems)
@@ -170,7 +169,6 @@ export async function handleMarkAllItemsPending(req: ApiRequest, res: ApiRespons
   return res.status(200).json(result);
 }
 
-// Cleanup duplicate items handler
 export async function handleCleanupDuplicates(req: ApiRequest, res: ApiResponse) {
   if (isProduction()) throw new HttpError(404, 'API route not found');
   const user = await authenticateUser(req);

@@ -220,7 +220,7 @@ describe('AddItemForm', () => {
       await Promise.resolve();
     });
 
-    expect(onAddItem).toHaveBeenCalledExactlyOnceWith('Melk', 'Familie', undefined);
+    expect(onAddItem).toHaveBeenCalledExactlyOnceWith('Melk', undefined);
     expect(input).toHaveValue('');
   });
 
@@ -255,7 +255,7 @@ describe('AddItemForm', () => {
       await Promise.resolve();
     });
 
-    expect(onAddItem).toHaveBeenCalledWith('Melk', 'Familie', {
+    expect(onAddItem).toHaveBeenCalledWith('Melk', {
       notes: 'Halfvolle melk',
       quantity: '2',
       unit: 'L',

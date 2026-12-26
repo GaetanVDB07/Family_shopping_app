@@ -1,9 +1,6 @@
 import { pgTable, text, serial, boolean, timestamp, uuid, unique, integer, index } from "drizzle-orm/pg-core";
-import { createInsertSchema } from "drizzle-zod";
-import { z } from "zod";
 import { sql } from "drizzle-orm";
 
-// Families table
 export const families = pgTable("families", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
@@ -13,7 +10,6 @@ export const families = pgTable("families", {
   createdBy: uuid("created_by").notNull(), // user id from auth.users
 });
 
-// Family members junction table
 export const familyMembers = pgTable("family_members", {
   id: uuid("id").primaryKey().defaultRandom(),
   familyId: uuid("family_id").notNull().references(() => families.id, { onDelete: "cascade" }),
@@ -27,7 +23,6 @@ export const familyMembers = pgTable("family_members", {
   userFamilyIndex: index("family_members_user_family_idx").on(table.userId, table.familyId),
 }));
 
-// Updated grocery items table
 export const groceryItems = pgTable("grocery_items", {
   id: serial("id").primaryKey(),
   createRef: text("create_ref"),
@@ -65,45 +60,16 @@ export const groceryItems = pgTable("grocery_items", {
   ),
 }));
 
-// Schemas for validation
-export const insertFamilySchema = createInsertSchema(families).omit({
-  id: true,
-  codeExpiresAt: true,
-  createdAt: true,
-});
-
-export const insertFamilyMemberSchema = createInsertSchema(familyMembers).omit({
-  id: true,
-  joinedAt: true,
-});
-
-export const insertGroceryItemSchema = createInsertSchema(groceryItems).omit({
-  createRef: true,
-  id: true,
-  createdAt: true,
-  addedAt: true,
-}).partial({
-  addedBy: true,  // Server will provide this
-  familyId: true, // Server will provide this
-});
-
-// Types
-export type Family = typeof families.$inferSelect;
-export type InsertFamily = z.infer<typeof insertFamilySchema>;
 export type FamilyMember = typeof familyMembers.$inferSelect;
-export type InsertFamilyMember = z.infer<typeof insertFamilyMemberSchema>;
 // Older offline snapshots predate these optional shopping fields.
 type GroceryRow = typeof groceryItems.$inferSelect;
 type ShoppingFields = "createRef" | "listId" | "priceCents" | "barcode";
 export type GroceryItem = Omit<GroceryRow, ShoppingFields> & Partial<Pick<GroceryRow, ShoppingFields>>;
-export type InsertGroceryItem = z.infer<typeof insertGroceryItemSchema>;
-
-// Auth types
-export interface User {
-  id: string;
-  email: string;
-  name?: string;
-}
+type NewGroceryRow = typeof groceryItems.$inferInsert;
+// The server fills in the omitted and optional fields.
+export type InsertGroceryItem =
+  Omit<NewGroceryRow, "createRef" | "id" | "createdAt" | "addedAt" | "addedBy" | "familyId">
+  & Partial<Pick<NewGroceryRow, "addedBy" | "familyId">>;
 
 // Extended types for multi-family support
 export interface UserFamilyMembership {
@@ -119,7 +85,6 @@ export interface UserFamilyMembership {
   code: string;
   createdAt: string;
   createdBy: string;
-  isActive?: boolean; // For current active family
 }
 
 export interface AppBootstrapData {
@@ -127,16 +92,3 @@ export interface AppBootstrapData {
   primaryFamilyId: string | null;
   groceryItems: GroceryItem[];
 }
-
-export interface FamilyWithRole extends Family {
-  role: string;
-  memberCount: number;
-}
-
-// WebSocket message types
-export type WebSocketMessage = 
-  | { type: 'itemAdded'; item: GroceryItem }
-  | { type: 'itemUpdated'; item: GroceryItem }
-  | { type: 'itemDeleted'; id: number }
-  | { type: 'sync'; items: GroceryItem[] }
-  | { type: 'familyUpdated'; family: Family };

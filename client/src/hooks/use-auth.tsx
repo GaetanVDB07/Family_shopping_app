@@ -53,7 +53,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!receivedAuthEvent) applySession(null);
     });
 
-    // Listen for auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         receivedAuthEvent = true;

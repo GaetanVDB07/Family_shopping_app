@@ -43,13 +43,12 @@ interface FamilyDetails {
   code: string;
   codeExpiresAt?: string;
   members: FamilyMember[];
-  userRole: string;
 }
 
 export default function FamilyManagement() {
   const [, setLocation] = useLocation();
   const params = useParams();
-  const { allFamilies, familiesLoading } = useFamilyStatus();
+  const { allFamilies } = useFamilyStatus();
   const { currentFamilyId } = useCurrentFamily();
   const { user } = useAuth();
   const { toast } = useToast();
@@ -61,11 +60,9 @@ export default function FamilyManagement() {
 
   const familyId = params.familyId || currentFamilyId;
   
-  // Find user's role in this family
   const userFamily = allFamilies.find(f => f.familyId === familyId);
   const isAdmin = userFamily?.role === "admin";
 
-  // Fetch family details including members - only for admins
   const { data: family, isLoading, error } = useQuery<FamilyDetails>({
     queryKey: ["/api/family/details", familyId],
     queryFn: async () => {
@@ -73,7 +70,7 @@ export default function FamilyManagement() {
       return response.json();
     },
     retry: 1,
-    enabled: !familiesLoading && isAdmin && !!familyId,
+    enabled: isAdmin && !!familyId,
   });
 
   const renewInvite = useMutation({
@@ -105,7 +102,6 @@ export default function FamilyManagement() {
     },
   });
 
-  // Delete family mutation
   const deleteFamilyMutation = useMutation({
     mutationFn: async () => {
       const response = await apiRequest("DELETE", `/api/family/details/${familyId}`);
@@ -124,7 +120,6 @@ export default function FamilyManagement() {
     },
   });
 
-  // Rename family mutation
   const renameFamilyMutation = useMutation({
     mutationFn: async (name: string) => {
       const response = await apiRequest("PATCH", `/api/family/details/${familyId}`, { name });
@@ -142,7 +137,6 @@ export default function FamilyManagement() {
     },
   });
 
-  // Transfer admin role mutation
   const transferAdminMutation = useMutation({
     mutationFn: async (memberId: string) => {
       const response = await apiRequest("POST", "/api/family/transfer-admin", { familyId, memberId });
@@ -160,31 +154,12 @@ export default function FamilyManagement() {
     },
   });
 
-  // Redirect if not admin (only after family data is loaded)
   useEffect(() => {
-    if (!familiesLoading && !isAdmin) {
+    if (!isAdmin) {
       setLocation("/families");
     }
-  }, [familiesLoading, isAdmin, setLocation]);
+  }, [isAdmin, setLocation]);
 
-  // Show loading while family membership is being checked
-  if (familiesLoading) {
-    return (
-      <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
-        <div className="bg-primary text-white p-4 sticky top-0 z-50 shadow-md">
-          <h1 className="text-lg font-semibold">Laden...</h1>
-        </div>
-        <div className="p-4">
-          <div className="animate-pulse">
-            <div className="h-4 bg-muted rounded w-3/4 mb-2"></div>
-            <div className="h-4 bg-muted rounded w-1/2"></div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Return null if not admin (will redirect via useEffect)
   if (!isAdmin) {
     return (
       <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
@@ -211,22 +186,9 @@ export default function FamilyManagement() {
   }
 
   const handleRemoveMember = (member: FamilyMember) => {
-    if (member.role === "admin") {
-      toast({
-        title: "Niet toegestaan",
-        description: "Je kunt de admin niet verwijderen.",
-        variant: "destructive",
-      });
-      return;
-    }
-    
     if (confirm(`Weet je zeker dat je ${member.userName || member.userEmail} wilt verwijderen?`)) {
       removeMemberMutation.mutate(member.id);
     }
-  };
-
-  const handleDeleteFamily = () => {
-    setShowDeleteDialog(true);
   };
 
   const confirmDeleteFamily = () => {
@@ -251,10 +213,6 @@ export default function FamilyManagement() {
   const handleCancelRename = () => {
     setIsEditingName(false);
     setEditName("");
-  };
-
-  const handleTransferAdmin = (member: FamilyMember) => {
-    setTransferTarget(member);
   };
 
   const confirmTransferAdmin = () => {
@@ -311,7 +269,6 @@ export default function FamilyManagement() {
 
   return (
     <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
-      {/* Header */}
       <header className="bg-primary text-white p-4 sticky top-0 z-50 shadow-md">
         <div className="flex items-center space-x-3">
           <Button variant="ghost" size="sm" onClick={() => setLocation("/families")} className="text-white hover:bg-white/20">
@@ -322,7 +279,6 @@ export default function FamilyManagement() {
       </header>
 
       <div className="p-4 space-y-6">
-        {/* Family Info Card */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center space-x-2">
@@ -402,7 +358,6 @@ export default function FamilyManagement() {
           </CardContent>
         </Card>
 
-        {/* Members List */}
         <Card>
           <CardHeader>
             <CardTitle>Familieleden ({family?.members?.length || 0})</CardTitle>
@@ -447,7 +402,7 @@ export default function FamilyManagement() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => handleTransferAdmin(member)}
+                            onClick={() => setTransferTarget(member)}
                             className="h-8 rounded-full border-amber-500/30 bg-amber-500/10 px-3 text-xs text-amber-700 hover:bg-amber-500/20 hover:text-amber-800 dark:text-amber-200 dark:hover:text-amber-100"
                             disabled={transferAdminMutation.isPending}
                             title="Admin maken"
@@ -486,7 +441,6 @@ export default function FamilyManagement() {
           </AlertDescription>
         </Alert>
 
-        {/* Delete Family Section */}
         <Card className="border-red-200">
           <CardHeader>
             <CardTitle className="text-red-700 flex items-center space-x-2">
@@ -500,7 +454,7 @@ export default function FamilyManagement() {
           <CardContent>
             <Button 
               variant="destructive" 
-              onClick={handleDeleteFamily}
+              onClick={() => setShowDeleteDialog(true)}
               disabled={deleteFamilyMutation.isPending}
               className="w-full"
             >
@@ -514,7 +468,6 @@ export default function FamilyManagement() {
         </Card>
       </div>
 
-      {/* Delete Family Confirmation Dialog */}
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -546,7 +499,6 @@ export default function FamilyManagement() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Transfer Admin Confirmation Dialog */}
       <AlertDialog open={!!transferTarget} onOpenChange={(open) => { if (!open) setTransferTarget(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
