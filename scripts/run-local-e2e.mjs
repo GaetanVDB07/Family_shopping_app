@@ -1,8 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -123,50 +121,27 @@ function playwrightCli() {
   return fileURLToPath(import.meta.resolve('@playwright/test/cli'));
 }
 
-// install-deps only needs playwright-core. Install that single, locked package
-// outside the project so npm ci can replace node_modules at the same time.
-async function installSystemDependencies() {
-  const start = performance.now();
-  const { lockfileVersion, packages } = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  const core = packages['node_modules/playwright-core'];
-  if (!core?.integrity || core.version !== packages['node_modules/playwright'].dependencies['playwright-core']) {
-    throw new Error('Expected a locked playwright-core matching the project Playwright version.');
-  }
-  const directory = await mkdtemp(path.join(tmpdir(), 'e2e-deps-'));
-  try {
-    const manifest = { devDependencies: { 'playwright-core': core.version } };
-    const lock = { lockfileVersion, packages: { '': manifest, 'node_modules/playwright-core': core } };
-    await writeFile(path.join(directory, 'package.json'), JSON.stringify(manifest));
-    await writeFile(path.join(directory, 'package-lock.json'), JSON.stringify(lock));
-    await run([npmCli('npm-cli.js'), 'ci', '--prefix', directory, '--ignore-scripts']);
-    await run([path.join(directory, 'node_modules/playwright-core/cli.js'), 'install-deps', 'chromium']);
-    console.log(`Chromium system dependencies finished in ${Math.round(performance.now() - start)}ms.`);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
-
-async function installBrowser() {
+async function installProject() {
   const start = performance.now();
   console.log('Installing project dependencies with npm ci...');
   await run([npmCli('npm-cli.js'), 'ci']);
-  const installed = performance.now();
-  console.log(`npm ci finished in ${Math.round(installed - start)}ms.`);
-  const playwright = playwrightCli();
-  console.log('Installing Chromium headless shell...');
-  await run([playwright, 'install', '--only-shell', 'chromium']);
-  console.log(`Chromium headless shell finished in ${Math.round(performance.now() - installed)}ms.`);
-  return playwright;
+  console.log(`npm ci finished in ${Math.round(performance.now() - start)}ms.`);
+  return playwrightCli();
 }
 
-const installDependencies = freshRunner && process.env.E2E_INSTALL_DEPENDENCIES === '1';
+async function installBrowser(playwright) {
+  const start = performance.now();
+  console.log('Installing Chromium headless shell and system dependencies...');
+  await waitForSetup([
+    run([playwright, 'install-deps', 'chromium']),
+    run([playwright, 'install', '--only-shell', 'chromium']),
+  ]);
+  console.log(`Chromium installation finished in ${Math.round(performance.now() - start)}ms.`);
+}
 
-// The production build needs the project modules and Supabase credentials.
-// Chromium's OS packages can finish independently until the tests start.
-async function prepareRelease() {
-  const [playwright, local] = installDependencies
-    ? await waitForSetup([installBrowser(), startSupabase()])
-    : [playwrightCli(), await startSupabase()];
+// Wait for npm before importing project modules. Only the tests need Chromium.
+async function prepareRelease(project) {
+  const [playwright, local] = await waitForSetup([project, startSupabase()]);
   const { default: pg } = await import('pg');
   const { migrate } = await import('./migrate.mjs');
 
@@ -217,8 +192,9 @@ async function prepareRelease() {
 }
 
 console.log('Starting local Supabase for release E2E tests...');
-const { playwright, env } = installDependencies
-  ? (await waitForSetup([prepareRelease(), installSystemDependencies()]))[0]
-  : await prepareRelease();
+const installDependencies = freshRunner && process.env.E2E_INSTALL_DEPENDENCIES === '1';
+const project = installDependencies ? installProject() : Promise.resolve(playwrightCli());
+const browser = installDependencies ? project.then(installBrowser) : undefined;
+const [{ playwright, env }] = await waitForSetup([prepareRelease(project), browser]);
 console.log('Running Playwright release flows...');
 await run([playwright, 'test', ...process.argv.slice(2)], env);
