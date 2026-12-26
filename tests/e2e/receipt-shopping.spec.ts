@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { admin, assertLocal, createShopper } from './local';
 
+// Each receipt flow creates and removes its own family and shopper.
+test.describe.configure({ mode: 'parallel' });
 test.use({ serviceWorkers: 'block', viewport: { width: 375, height: 667 } });
 
 test('existing family items follow receipt prices after a confirmed rename', async ({ page, request, baseURL }, info) => {
