@@ -1,8 +1,12 @@
 import type { ShoppingData } from "@shared/shopping";
 
-export const defaultShopping: ShoppingData = {
-  color: "teal", icon: "home", budgetCents: null, favoriteStores: [], lists: [], purchases: [], recurring: [],
-};
+export function emptyShopping(lists: ShoppingData["lists"] = []): ShoppingData {
+  return {
+    color: "teal", icon: "home", budgetCents: null, favoriteStores: [], lists, purchases: [], recurring: [],
+  };
+}
+
+export const defaultShopping = emptyShopping();
 
 export function listCacheKey(userId: string, familyId: string) {
   return "shopping-lists:" + encodeURIComponent(userId) + ":" + encodeURIComponent(familyId);
