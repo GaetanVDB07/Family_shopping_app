@@ -269,6 +269,9 @@ test('lists isolate bulk operations and preserve family purchase history', async
     ]));
     const next = await write({ ...receipt, day, totalCents: 702, lines: [weighted, weighted] });
     expect(next.priceHints).toContainEqual(expect.objectContaining({ name: weighted.name, cents: 351 }));
+    // Only spellings from consistent batches return after the newer receipt.
+    expect(next.priceHints).toContainEqual(expect.objectContaining({ name: coffee.name, cents: 535 }));
+    expect(next.priceHints).not.toContainEqual(expect.objectContaining({ name: 'KOFFIE LOS' }));
     expect(next.receipts).toContainEqual(expect.objectContaining({ day, store: 'ALDI', totalCents: 702 }));
     expect((await history({ store: 'ALDI', search: weighted.name })).prices).toHaveLength(1);
 
