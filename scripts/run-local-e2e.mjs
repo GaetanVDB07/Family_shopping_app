@@ -7,13 +7,15 @@ import { migrate } from './migrate.mjs';
 import path from 'node:path';
 
 const playwright = fileURLToPath(import.meta.resolve('@playwright/test/cli'));
-const SUPABASE_CLI_VERSION = '2.109.1';
 // GitHub-hosted runners start with an empty Docker daemon. Local runs still reset their
 // verified test database unless the caller explicitly opts into reuse.
 const freshRunner = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
-// These are the container names accepted by the pinned CLI (not its help aliases).
+// The experimental stack runtime stays confined to disposable runners. Keep the
+// database, Auth, REST and Realtime ready before running application migrations.
+const SUPABASE_CLI_VERSION = freshRunner ? '3.8.0' : '2.109.1';
 const startArgs = freshRunner
-  ? ['start', '--exclude', 'edge-runtime,imgproxy,logflare,mailpit,postgres-meta,storage-api,studio,vector']
+  ? ['stack', 'start', '--runtime', 'docker', '--eager',
+     '--exclude', 'storage,functions,studio,mail,analytics,pooler', '--output-format', 'json']
   : ['start'];
 
 function run(command, args, options = {}) {
@@ -55,9 +57,7 @@ function npx(args, options = {}) {
 
 function supabase(args, options = {}) {
   const workdir = process.env.LOCAL_E2E_WORKDIR;
-  // In CLI 2.109.1, --exclude skips the Storage server but database setup still
-  // pulls its image and runs its migrations unless storage.enabled is false.
-  const env = freshRunner ? { ...process.env, SUPABASE_STORAGE_ENABLED: 'false' } : process.env;
+  const env = freshRunner ? { ...process.env, SUPABASE_EXPERIMENTAL_STACK_ENABLED: '1' } : process.env;
   return npx(
     ['--yes', `supabase@${SUPABASE_CLI_VERSION}`, ...args, ...(workdir ? ['--workdir', workdir] : [])],
     { ...options, env },
@@ -89,21 +89,29 @@ async function waitForLocalAuth(apiUrl) {
 
 async function startSupabase() {
   const start = performance.now();
+  let output;
   try {
-    supabase(startArgs, { capture: true });
+    output = supabase(startArgs, { capture: true });
   } catch (error) {
     // Only retry on the disposable CI machine: clearing a failed start deletes its data.
     if (!freshRunner) throw error;
     console.log(`::warning::Local Supabase did not start; trying once more. See the log for the reason.\n${error.message}`);
     try {
-      supabase(['stop', '--no-backup'], { capture: true });
+      supabase(['stack', 'destroy', '--yes'], { capture: true });
     } catch (stopError) {
       console.log(`Clearing the failed start also failed: ${stopError.message}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 15_000));
-    supabase(startArgs, { capture: true });
+    output = supabase(startArgs, { capture: true });
   }
   console.log(`Supabase CLI startup finished in ${Math.round(performance.now() - start)}ms.`);
+  if (!freshRunner) return parseEnv(supabase(['status', '-o', 'env'], { capture: true }));
+  // Stack start already returns credentials. Never include its output in errors.
+  try {
+    return JSON.parse(output).env ?? {};
+  } catch {
+    throw new Error('Invalid local Supabase stack response.');
+  }
 }
 
 async function installChromium() {
@@ -116,15 +124,16 @@ async function installChromium() {
 }
 
 console.log('Starting local Supabase for release E2E tests...');
+let local;
 if (freshRunner && process.env.E2E_INSTALL_CHROMIUM === '1') {
   // Start the installer before the synchronous CLI. Wait for both, even on failure.
   const results = await Promise.allSettled([installChromium(), startSupabase()]);
   const errors = results.filter(result => result.status === 'rejected').map(result => result.reason);
   if (errors.length) throw new AggregateError(errors, 'Release environment setup failed.');
+  local = results[1].value;
 } else {
-  await startSupabase();
+  local = await startSupabase();
 }
-const local = parseEnv(supabase(['status', '-o', 'env'], { capture: true }));
 
 if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(local.API_URL ?? '')) {
   throw new Error('Refusing E2E setup because Supabase API is not local.');
