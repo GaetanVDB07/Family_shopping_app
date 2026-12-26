@@ -12,7 +12,7 @@ on:
 jobs:
   test:
     name: Typecheck and test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -24,8 +24,6 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        env:
-          npm_config_prefer_offline: 'true'
         run: npm ci
 
       - name: Typecheck
