@@ -47,7 +47,13 @@ function npx(args, options = {}) {
 
 function supabase(args, options = {}) {
   const workdir = process.env.LOCAL_E2E_WORKDIR;
-  return npx(['--yes', `supabase@${SUPABASE_CLI_VERSION}`, ...args, ...(workdir ? ['--workdir', workdir] : [])], options);
+  // In CLI 2.109.1, --exclude skips the Storage server but database setup still
+  // pulls its image and runs its migrations unless storage.enabled is false.
+  const env = freshRunner ? { ...process.env, SUPABASE_STORAGE_ENABLED: 'false' } : process.env;
+  return npx(
+    ['--yes', `supabase@${SUPABASE_CLI_VERSION}`, ...args, ...(workdir ? ['--workdir', workdir] : [])],
+    { ...options, env },
+  );
 }
 
 function parseEnv(output) {
