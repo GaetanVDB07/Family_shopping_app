@@ -14,8 +14,11 @@ const freshRunner = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_
 // database, Auth, REST and Realtime ready before running application migrations.
 const SUPABASE_CLI_VERSION = freshRunner ? '3.8.0' : '2.109.1';
 const startArgs = freshRunner
-  ? ['stack', 'start', '--runtime', 'docker', '--eager',
-     '--exclude', 'storage,functions,studio,mail,analytics,pooler', '--output-format', 'json']
+  ? [
+      'stack', 'start', '--runtime', 'docker', '--eager',
+      '--exclude', 'storage,functions,studio,mail,analytics,pooler',
+      '--output-format', 'json',
+    ]
   : ['start'];
 
 function run(command, args, options = {}) {
@@ -107,11 +110,16 @@ async function startSupabase() {
   console.log(`Supabase CLI startup finished in ${Math.round(performance.now() - start)}ms.`);
   if (!freshRunner) return parseEnv(supabase(['status', '-o', 'env'], { capture: true }));
   // Stack start already returns credentials. Never include its output in errors.
+  let stack;
   try {
-    return JSON.parse(output).env ?? {};
+    stack = JSON.parse(output);
   } catch {
     throw new Error('Invalid local Supabase stack response.');
   }
+  if (stack?.runtime !== 'docker' || stack.lazy_services?.length !== 0) {
+    throw new Error('Expected a Docker stack with all enabled services started.');
+  }
+  return stack.env ?? {};
 }
 
 async function installChromium(...args) {

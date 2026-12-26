@@ -9,6 +9,22 @@ This directory contains utility scripts for database management, testing, and de
 ## Testing Scripts
 
 - `test-family-setup-flow.mjs` - Integration test for family create/join API
+- `run-local-e2e.mjs` - Runs the production build and Playwright release tests against disposable local Supabase
+
+### Release browser tests
+
+Use `npm run test:e2e:local` after installing Chromium. Local runs use one worker
+and the stable Supabase CLI. The launcher resets the verified local database by
+default. Set `LOCAL_E2E_WORKDIR` to a separate disposable project as described
+in the [deployment guide](../docs/DEPLOYMENT.md).
+
+On fresh GitHub-hosted runners the release workflow installs Chromium's headless
+shell and system packages alongside the [experimental Supabase Docker stack](https://github.com/supabase/cli/blob/v3.8.0/apps/cli/docs/stack-commands.md).
+Only Postgres, Auth, REST and Realtime are needed. When adding a test that uses
+another service, update the exclusions in `run-local-e2e.mjs`. The four browser
+workers share this stack, so each test needs isolated accounts and family data.
+Keep the connectivity scenario early in discovery order so its automatic retry
+can run alongside the other flows.
 
 ### Auth email safety (`test-family-setup-flow.mjs`)
 
