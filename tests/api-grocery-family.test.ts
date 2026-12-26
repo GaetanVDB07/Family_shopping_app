@@ -352,14 +352,15 @@ describe('grocery item family scoping', () => {
     fakeDb.execute.mockImplementation(async (statement) => {
       const { sql, params } = new PgDialect().sqlToQuery(statement);
       if (sql.includes('unnest') && sql.includes('sort_order')) {
-        const [orderedIds, familyId] = params as [number[], string];
-        const items = fakeDbConfig.groceryItems[familyId] ?? [];
-        orderedIds.forEach((id, index) => {
-          const target = items.find((item) => item.id === id);
-          if (target) {
-            target.sortOrder = index;
-          }
-        });
+        const [orderedIds, familyId, scope] = params as [number[], string, number | string];
+        const listId = typeof scope === 'string' ? scope : null;
+        const items = fakeDbConfig.groceryItems[familyId].filter(item =>
+          !item.completed && !item.archivedAt && (item.listId ?? null) === listId);
+        const matched = items.filter(item => orderedIds.includes(item.id as number)).length;
+        if (items.length === orderedIds.length && matched === items.length) {
+          for (const item of items) item.sortOrder = orderedIds.indexOf(item.id as number);
+        }
+        return { rows: [{ pending: items.length, matched }] };
       }
       return undefined;
     });
@@ -664,7 +665,7 @@ describe('grocery item family scoping', () => {
     ]);
   });
 
-  it('persists reorder with a single batch SQL update', async () => {
+  it('checks the full order and persists it in one scoped SQL statement', async () => {
     await request('PATCH', '/api/grocery-items/reorder', {
       familyId: 'family-1',
       orderedIds: [3, 1],
@@ -675,20 +676,25 @@ describe('grocery item family scoping', () => {
     const statement = new PgDialect().sqlToQuery(fakeDb.execute.mock.calls[0][0]);
     expect(statement.sql).toContain('unnest');
     expect(statement.sql).toContain('gi.list_id IS NULL');
+    expect(statement.sql).toContain('counts.matched = counts.pending');
     expect(statement.sql).toContain('IS DISTINCT FROM');
-    expect(statement.params).toEqual([[3, 1], 'family-1']);
+    expect(statement.params).toEqual([[3, 1], 'family-1', 2, 'family-1']);
+    // The family lock is the only separate ID read.
+    const idReads = fakeDb.select.mock.calls.filter(([fields]) => fields && Object.keys(fields).join() === 'id');
+    expect(idReads).toHaveLength(1);
     expect(fakeDb.update).not.toHaveBeenCalled();
   });
 
   it('scopes both parts of clear and reorder to the same named list', async () => {
     const listId = 'c0d47a4d-b029-40c5-aeea-92788be1fe03';
+    for (const item of fakeDbConfig.groceryItems['family-1']) item.listId = listId;
     const reorder = await request('PATCH', '/api/grocery-items/reorder', {
       familyId: 'family-1', orderedIds: [3, 1], listId,
     });
     expect(reorder.statusCode).toBe(200);
     const statement = new PgDialect().sqlToQuery(fakeDb.execute.mock.calls[0][0]);
     expect(statement.sql).toContain('gi.list_id =');
-    expect(statement.params).toEqual([[3, 1], 'family-1', listId]);
+    expect(statement.params).toEqual([[3, 1], 'family-1', listId, 2, 'family-1', listId]);
     const cleared = await request('DELETE', '/api/grocery-items/delete-all/family-1?listId=' + listId);
     expect(cleared.statusCode).toBe(200);
     expect(fakeDb.updateWhereParams).toContain(listId);
@@ -751,6 +757,24 @@ describe('grocery item family scoping', () => {
     } finally {
       error.mockRestore();
     }
+  });
+
+  it('rejects duplicate IDs before running the reorder statement', async () => {
+    const res = await request('PATCH', '/api/grocery-items/reorder', {
+      familyId: 'family-1', orderedIds: [3, 3],
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ message: "Dubbele item-ID's zijn niet toegestaan" });
+    expect(fakeDb.execute).not.toHaveBeenCalled();
+  });
+
+  it('rejects an equal-length order with an ID from another family', async () => {
+    const res = await request('PATCH', '/api/grocery-items/reorder', {
+      familyId: 'family-1', orderedIds: [3, 2],
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ message: "Ongeldige item-ID's" });
+    expect(fakeDbConfig.groceryItems['family-1'].map(item => item.sortOrder)).toEqual([0, 1]);
   });
 
   it('rejects reorder requests that omit pending items', async () => {
