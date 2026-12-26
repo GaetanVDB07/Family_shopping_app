@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
@@ -44,6 +44,23 @@ interface FamilyDetails {
   codeExpiresAt?: string;
   members: FamilyMember[];
   userRole: string;
+}
+
+function StatusPage({ title, children }: { title: string; children: ReactNode }) {
+  const [, setLocation] = useLocation();
+  return (
+    <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
+      <div className="bg-primary text-white p-4 sticky top-0 z-50 shadow-md">
+        <div className="flex items-center space-x-3">
+          <Button variant="ghost" size="sm" onClick={() => setLocation("/families")} className="text-white hover:bg-white/20">
+            <ArrowLeft className="w-4 h-4" />
+          </Button>
+          <h1 className="text-lg font-semibold">{title}</h1>
+        </div>
+      </div>
+      {children}
+    </div>
+  );
 }
 
 export default function FamilyManagement() {
@@ -132,7 +149,6 @@ export default function FamilyManagement() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/family/details", familyId] });
-      invalidateFamilyMemberNames(queryClient, familyId);
       queryClient.invalidateQueries({ queryKey: userFamiliesQueryKey(user?.id ?? null) });
       setIsEditingName(false);
       toast({ title: "Naam gewijzigd", description: "De familienaam is succesvol gewijzigd." });
@@ -150,7 +166,6 @@ export default function FamilyManagement() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/family/details", familyId] });
-      invalidateFamilyMemberNames(queryClient, familyId);
       queryClient.invalidateQueries({ queryKey: userFamiliesQueryKey(user?.id ?? null) });
       setTransferTarget(null);
       toast({ title: "Admin overgedragen", description: "De admin-rol is succesvol overgedragen." });
@@ -187,15 +202,7 @@ export default function FamilyManagement() {
   // Return null if not admin (will redirect via useEffect)
   if (!isAdmin) {
     return (
-      <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
-        <div className="bg-primary text-white p-4 sticky top-0 z-50 shadow-md">
-          <div className="flex items-center space-x-3">
-            <Button variant="ghost" size="sm" onClick={() => setLocation("/families")} className="text-white hover:bg-white/20">
-              <ArrowLeft className="w-4 h-4" />
-            </Button>
-            <h1 className="text-lg font-semibold">Geen toegang</h1>
-          </div>
-        </div>
+      <StatusPage title="Geen toegang">
         <div className="p-4">
           <Alert>
             <AlertDescription>
@@ -206,7 +213,7 @@ export default function FamilyManagement() {
             Terug naar families
           </Button>
         </div>
-      </div>
+      </StatusPage>
     );
   }
 
@@ -265,36 +272,20 @@ export default function FamilyManagement() {
 
   if (isLoading) {
     return (
-      <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
-        <div className="bg-primary text-white p-4 sticky top-0 z-50 shadow-md">
-          <div className="flex items-center space-x-3">
-            <Button variant="ghost" size="sm" onClick={() => setLocation("/families")} className="text-white hover:bg-white/20">
-              <ArrowLeft className="w-4 h-4" />
-            </Button>
-            <h1 className="text-lg font-semibold">Familie Beheer</h1>
-          </div>
-        </div>
+      <StatusPage title="Familie Beheer">
         <div className="p-4 space-y-4">
           <div className="animate-pulse space-y-4">
             <div className="h-32 bg-muted rounded"></div>
             <div className="h-24 bg-muted rounded"></div>
           </div>
         </div>
-      </div>
+      </StatusPage>
     );
   }
 
   if (error) {
     return (
-      <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
-        <div className="bg-primary text-white p-4 sticky top-0 z-50 shadow-md">
-          <div className="flex items-center space-x-3">
-            <Button variant="ghost" size="sm" onClick={() => setLocation("/families")} className="text-white hover:bg-white/20">
-              <ArrowLeft className="w-4 h-4" />
-            </Button>
-            <h1 className="text-lg font-semibold">Familie Beheer</h1>
-          </div>
-        </div>
+      <StatusPage title="Familie Beheer">
         <div className="p-4">
           <Alert>
             <AlertDescription>
@@ -305,7 +296,7 @@ export default function FamilyManagement() {
             Terug naar families
           </Button>
         </div>
-      </div>
+      </StatusPage>
     );
   }
 

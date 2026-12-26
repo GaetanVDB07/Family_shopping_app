@@ -116,6 +116,20 @@ describe('FamilySetup', () => {
     );
   });
 
+  it.each([
+    { body: '{"message":"Family not found or invitation expired"}', shown: 'Deze familiecode bestaat niet of is verlopen. Vraag een nieuwe code.' },
+    { body: '<html>Bad gateway</html>', shown: 'Kon niet bij familie voegen.' },
+  ])('shows "$shown" when joining fails', async ({ body, shown }) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(body, { status: 404 }));
+    mockResolveInitialJoinCode.mockReturnValue('482917');
+    render(<FamilySetup />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Bij Familie Voegen' }));
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(invalidateQueries).not.toHaveBeenCalled();
+  });
+
   it('prefills the join tab when an invite code is present', async () => {
     mockResolveInitialJoinCode.mockReturnValue('482917');
 

@@ -1,6 +1,5 @@
 import type { GroceryItem } from "@shared/schema";
-
-type GroceryItemsWithOfflineFlag = GroceryItem[] & { isOfflineData?: boolean };
+import type { GroceryItemsResult } from "@/lib/offline-grocery-pending";
 
 const AUTH_USER_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,9 +71,9 @@ export function buildFamilyMemberNameMap(
 }
 
 export function applyMemberNamesToGroceryItems(
-  items: GroceryItemsWithOfflineFlag,
+  items: GroceryItemsResult,
   nameByUserId: Map<string, string>,
-): GroceryItemsWithOfflineFlag {
+): GroceryItemsResult {
   if (nameByUserId.size === 0) {
     return items;
   }

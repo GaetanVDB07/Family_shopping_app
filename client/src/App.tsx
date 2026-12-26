@@ -2,7 +2,7 @@ import { Switch, Route, Redirect, useRoute } from "wouter";
 import { createQueryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
-import { useFamilyStatus, userFamiliesQueryKey } from "@/hooks/use-family-status";
+import { useFamilyStatus, userFamiliesQueryKey, type FamilyStatus } from "@/hooks/use-family-status";
 import { useEffect, useState, lazy, Suspense, type ReactNode } from "react";
 import { captureInviteCodeFromUrl, resolveInitialJoinCode } from "@/lib/family-invite";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -157,7 +157,7 @@ function AccountQueries({ userId }: { userId: string | null }) {
       // On reconnect, wait for the membership refetch before replaying local edits.
       if (!client.getQueryData(userFamiliesQueryKey(userId))) return;
       void client.cancelQueries({ queryKey: userFamiliesQueryKey(userId), fetchStatus: "fetching" });
-      client.setQueryData(userFamiliesQueryKey(userId), (data: object | undefined) =>
+      client.setQueryData<FamilyStatus>(userFamiliesQueryKey(userId), data =>
         data && { ...data, offline: true });
     };
     window.addEventListener("offline", markOffline);

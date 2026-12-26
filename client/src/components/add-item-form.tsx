@@ -8,16 +8,10 @@ import { GroceryItem } from "@shared/schema";
 import { parsePriceCents } from "@/lib/euro";
 
 import type { ShoppingData } from "@shared/shopping";
+import { productKey as normalizeItemName } from "@shared/receipt-matching";
+import type { AddItemOptions } from "@/hooks/use-offline-grocery-sync";
 import { PriceHints } from "@/lib/price-hints";
 import { isDue } from "@/lib/shopping-insights";
-
-interface AddItemOptions {
-  barcode?: string;
-  priceCents?: number;
-  notes?: string;
-  quantity?: string;
-  unit?: string;
-}
 
 export const ADD_ITEM_INPUT_ID = "new-item-name";
 
@@ -40,10 +34,6 @@ interface MatchingExistingItem {
   barcode?: string | null;
   weekly?: ShoppingData["recurring"][number];
   recency: number;
-}
-
-function normalizeItemName(value: string): string {
-  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-NL");
 }
 
 function historyRecency(item: GroceryItem): number {
