@@ -83,7 +83,7 @@ export function AddItemForm({
   }, []);
 
   const matchingExistingItems = useMemo<MatchingExistingItem[]>(() => {
-    const query = name.trim().toLowerCase();
+    const query = normalizeItemName(name);
     if (!query && !(isFocused && shopping)) return [];
     const pending = new Set(existingItems.filter(i => !i.completed).map(i => normalizeItemName(i.name)));
 
@@ -99,8 +99,8 @@ export function AddItemForm({
         continue;
       }
 
-      const normalized = itemName.toLowerCase();
-      if (pending.has(normalizeItemName(itemName)) || !normalized.includes(query)) {
+      const normalized = normalizeItemName(itemName);
+      if (pending.has(normalized) || !normalized.includes(query)) {
         continue;
       }
 

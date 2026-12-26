@@ -143,8 +143,6 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
     // Only allow swipe if horizontal movement is significantly more than vertical
     // This prevents accidental swipes during scroll or pull-to-refresh
     if (Math.abs(diffX) > diffY * 1.5 && diffX < 0) {
-      // Prevent scrolling when swiping horizontally
-      e.preventDefault();
       setSwipeOffset(Math.max(diffX, -100));
     }
   };

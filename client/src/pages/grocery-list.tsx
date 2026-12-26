@@ -407,16 +407,18 @@ export default function GroceryList() {
 
   // Delete all items mutation
   const deleteAllItemsMutation = useMutation({
-    mutationFn: async () => {
-      const response = await apiRequest("DELETE", `/api/grocery-items/delete-all/${familyId}${listQuery}`);
+    // The shopper can switch lists before the response arrives.
+    mutationFn: async (clearedListId: string | null) => {
+      const query = clearedListId ? "?listId=" + encodeURIComponent(clearedListId) : "";
+      const response = await apiRequest("DELETE", `/api/grocery-items/delete-all/${familyId}${query}`);
       return response.json();
     },
-    onMutate: () => optimisticallyUpdate(rows => rows.filter(row => (row.listId ?? null) !== listId)),
-    onSuccess: (response) => {
+    onMutate: (clearedListId) => optimisticallyUpdate(rows => rows.filter(row => (row.listId ?? null) !== clearedListId)),
+    onSuccess: (response, clearedListId) => {
       setShowDeleteAllDialog(false);
       if (familyId && user && getActiveUserId() === user.id) {
         const cached = getCachedGroceryItems(familyId, user.id) ?? [];
-        setCachedGroceryItems(familyId, cached.filter(row => (row.listId ?? null) !== listId), user.id);
+        setCachedGroceryItems(familyId, cached.filter(row => (row.listId ?? null) !== clearedListId), user.id);
         void refetch();
       }
       void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
@@ -655,8 +657,8 @@ export default function GroceryList() {
   }, []);
 
   const handleConfirmDeleteAll = useCallback(() => {
-    deleteAllItemsMutation.mutate();
-  }, [deleteAllItemsMutation]);
+    deleteAllItemsMutation.mutate(listId);
+  }, [deleteAllItemsMutation, listId]);
 
   const handleMarkAllCompleted = useCallback(() => {
     if (itemsRef.current.some((item) => !item.completed)) {
