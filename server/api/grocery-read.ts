@@ -123,23 +123,6 @@ async function fetchGroceryHistoryForFamily(database: Database, familyId: string
   return resolveGroceryRows(database, familyId, rows);
 }
 
-export async function handleGetGroceryItems(req: ApiRequest, res: ApiResponse) {
-  const user = await authenticateUser(req);
-  const database = await getDatabase();
-  const requestUrl = new URL(req.url, 'http://localhost');
-  const familyId = requestUrl.searchParams.get('familyId');
-
-  const userFamily = await getUserFamilyMembership(database, user.id, familyId);
-
-  if (!userFamily) {
-    return res.status(404).json({ message: 'No family found' });
-  }
-
-  const items = await fetchGroceryItemsForFamily(database, userFamily.familyId);
-
-  return res.status(200).json(items);
-}
-
 export async function handleGetGroceryItemsByFamily(req: ApiRequest, res: ApiResponse, familyId: string) {
   const user = await authenticateUser(req);
   const databaseStartedAt = Date.now();

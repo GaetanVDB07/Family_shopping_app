@@ -89,14 +89,14 @@ describe('API entry point integration', () => {
   it('requires authentication on protected routes', async () => {
     expect((await callHandler('POST', '/api/usage')).statusCode).toBe(401);
     expect((await callHandler('POST', '/api/client-errors')).statusCode).toBe(401);
-    const res = await callHandler('GET', '/api/user/family');
+    const res = await callHandler('GET', '/api/user/families');
 
     expect(res.statusCode).toBe(401);
     expect(res.body).toMatchObject({ message: 'No authorization token provided' });
   });
 
   it('rejects invalid bearer tokens', async () => {
-    const res = await callHandler('GET', '/api/user/family', {
+    const res = await callHandler('GET', '/api/user/families', {
       authorization: 'Bearer invalid-token',
     });
 

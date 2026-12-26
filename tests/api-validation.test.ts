@@ -11,13 +11,13 @@ import {
 
 describe("API request schemas", () => {
   it("accepts nullable shopping fields and validates prices in whole euro cents", () => {
-    const item = { name: "Kaas", barcode: "12345670", priceCents: 0, listId: null };
+    const item = { familyId: "one", name: "Kaas", barcode: "12345670", priceCents: 0, listId: null };
     expect(createGroceryItemRequestSchema.parse(item)).toEqual(item);
     for (const priceCents of [-1, 0.1, 1_000_000, "10"]) {
-      expect(updateGroceryItemRequestSchema.safeParse({ priceCents }).success).toBe(false);
+      expect(updateGroceryItemRequestSchema.safeParse({ familyId: "one", priceCents }).success).toBe(false);
     }
-    expect(updateGroceryItemRequestSchema.parse({ priceCents: null, expected: { priceCents: 199, archivedAt: null } }))
-      .toEqual({ priceCents: null, expected: { priceCents: 199, archivedAt: null } });
+    expect(updateGroceryItemRequestSchema.parse({ familyId: "one", priceCents: null, expected: { priceCents: 199, archivedAt: null } }))
+      .toEqual({ familyId: "one", priceCents: null, expected: { priceCents: 199, archivedAt: null } });
     expect(createGroceryItemRequestSchema.safeParse({ ...item, listId: "unknown" }).success).toBe(false);
     expect(createGroceryItemRequestSchema.safeParse({ ...item, barcode: "0123abcd" }).success).toBe(false);
   });
@@ -46,7 +46,7 @@ describe("API request schemas", () => {
   it("only accepts explicit active-row preconditions with recognized fields", () => {
     for (const expected of [{}, { archivedAt: '2026-01-01' }, { archivedAt: null, addedBy: 'other' }]) {
       expect(deleteGroceryItemRequestSchema.safeParse({ expected }).success).toBe(false);
-      expect(updateGroceryItemRequestSchema.safeParse({ expected, completed: true }).success).toBe(false);
+      expect(updateGroceryItemRequestSchema.safeParse({ familyId: "one", expected, completed: true }).success).toBe(false);
     }
     const expected = { archivedAt: null, name: " Oude naam ", notes: null };
     expect(deleteGroceryItemRequestSchema.parse({ expected }).expected).toEqual(expected);
@@ -77,6 +77,7 @@ describe("API request schemas", () => {
 
   it("trims optional grocery fields and converts blanks to null", () => {
     const result = createGroceryItemRequestSchema.safeParse({
+      familyId: "one",
       name: "Melk",
       quantity: " 2 ",
       unit: "   ",
