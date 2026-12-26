@@ -116,13 +116,15 @@ test('lists isolate bulk operations and preserve family purchase history', async
         })),
       });
     }
-    expect((await read()).storePrices.some((entry: { store: string }) => entry.store === 'ALDI')).toBe(true);
+    const snapshot = (await read()).storePrices;
+    expect(snapshot.some((entry: { store: string }) => entry.store === 'ALDI')).toBe(true);
     const history = (data: object) => member('POST', shopping + '/prices', data);
     const scope = { store: branch.sparStore, search: '' };
     const ids = new Set<string>();
     let before = null;
     do {
       const page = await history({ ...scope, before });
+      if (!before) expect(snapshot.filter((entry: { store: string }) => entry.store === scope.store)).toEqual(page.prices);
       for (const row of page.prices) {
         expect(ids.has(row.id)).toBe(false);
         ids.add(row.id);
@@ -242,7 +244,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     const old = { ...paid, day: '2025-01-02', totalCents: 299,
       lines: [{ name: 'Eieren', cents: 299, discounted: false, barcode: null }] };
     await owner('POST', shopping, { ...old, lines: [{ ...old.lines[0], matchId: fresh.id }] }, 409);
-    await write(old);
+    expect((await write(old)).storePrices).toContainEqual(expect.objectContaining({ name: 'Eieren', day: old.day }));
     expect(await owner('GET', 'grocery-items/' + familyId)).toContainEqual(expect.objectContaining({ id: fresh.id, completed: false }));
     const tomatoes = { name: 'Tomaten', barcode: null, discounted: false, cents: 165 };
     const weighed = await write({ ...receipt, day, lines: [tomatoes, { ...tomatoes, cents: 201 }] });

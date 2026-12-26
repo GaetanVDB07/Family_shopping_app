@@ -106,6 +106,13 @@ async function readShopping(db: Database, familyId: string, userId: string) {
         FROM unnest(${activeStoreKeys}) AS favorite(key)
         CROSS JOIN LATERAL (SELECT * FROM ${priceHistory}
           WHERE family_id = m.family_id AND store = favorite.key
+            -- store_prices is unique on the history grouping keys, even for null barcodes.
+            -- A full page there rules out earlier days. Keep all ties and newer receipt lines.
+            AND observed_on >= coalesce((
+              SELECT observed_on FROM shopping_private.store_prices
+              WHERE family_id = m.family_id AND store = favorite.key
+              ORDER BY observed_on DESC LIMIT 1 OFFSET ${pricePageSize - 1}
+            ), '-infinity'::date)
           ORDER BY observed_on DESC, created_at DESC, id DESC LIMIT ${pricePageSize}) recent), '[]') AS "storePrices",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
         FROM shopping_private.shopping_lists WHERE family_id = m.family_id), '[]') AS lists,
