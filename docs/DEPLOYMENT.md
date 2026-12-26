@@ -1,5 +1,14 @@
 # Deployment Guide
 
+## Upgrade for the receipt barcode index
+
+Back up the database and schedule both `npm run db:migrate -- --dry-run` and
+`npm run db:migrate` for a quiet period. Each pass builds the barcode index in
+`20261226141000_receipt_lines_by_barcode.sql` inside the migration transaction.
+Reads continue, but writes to receipt lines wait until the transaction ends.
+If the runner times out, the transaction rolls back and the API keeps working
+with the previous indexes.
+
 ## Upgrade to 1.29.9
 
 Back up the database, preview the versioned migrations with `--dry-run` and apply
