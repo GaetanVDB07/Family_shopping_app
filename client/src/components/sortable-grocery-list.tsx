@@ -18,14 +18,13 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { GroceryItem } from "@shared/schema";
-import { GroceryItemComponent, type GroceryItemDeleteSource, type GroceryItemEditValues } from "@/components/grocery-item";
+import { GroceryItemComponent, type GroceryItemProps } from "@/components/grocery-item";
 import { getListItemStaggerAnimation } from "@/lib/list-item-animation";
 
-interface SortableGroceryItemRowProps {
+type ItemHandlers = Pick<GroceryItemProps, "onToggle" | "onDelete" | "onUpdate">;
+
+interface SortableGroceryItemRowProps extends ItemHandlers {
   item: GroceryItem;
-  onToggle: (id: number) => void;
-  onDelete: (item: GroceryItem, source: GroceryItemDeleteSource) => void;
-  onUpdate?: (id: number, updates: GroceryItemEditValues, original: GroceryItem) => Promise<void> | void;
   disabled?: boolean;
 }
 
@@ -75,12 +74,9 @@ const SortableGroceryItemRow = memo(function SortableGroceryItemRow({
   );
 });
 
-interface SortableGroceryListProps {
+interface SortableGroceryListProps extends ItemHandlers {
   items: GroceryItem[];
   onReorder: (orderedIds: number[]) => void;
-  onToggle: (id: number) => void;
-  onDelete: (item: GroceryItem, source: GroceryItemDeleteSource) => void;
-  onUpdate?: (id: number, updates: GroceryItemEditValues, original: GroceryItem) => Promise<void> | void;
   disabled?: boolean;
 }
 

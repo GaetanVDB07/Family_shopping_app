@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, useMemo, useCallback, ReactNode } from 'react';
-import { User, Session } from '@supabase/supabase-js';
+import { User, Session, type SignOut } from '@supabase/supabase-js';
 import supabase from '@/lib/supabase';
 import { setAuthTokenGetter } from '@/lib/queryClient';
 import { setUsageAccount } from '@/lib/usage';
@@ -14,7 +14,7 @@ interface AuthContextType {
   isPasswordRecovery: boolean;
   signUp: (email: string, password: string, name?: string) => Promise<any>;
   signIn: (email: string, password: string) => Promise<any>;
-  signOut: () => Promise<any>;
+  signOut: (options?: SignOut) => Promise<any>;
   resetPasswordForEmail: (email: string) => Promise<any>;
   updatePassword: (password: string) => Promise<any>;
 }
@@ -53,7 +53,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!receivedAuthEvent) applySession(null);
     });
 
-    // Listen for auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         receivedAuthEvent = true;
@@ -99,8 +98,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { data, error };
   }, []);
 
-  const signOut = useCallback(async () => {
-    let { error } = await supabase.auth.signOut();
+  const signOut = useCallback(async (options?: SignOut) => {
+    let { error } = await supabase.auth.signOut(options);
     // Offline, the session on this device is removed but the server call fails.
     if (error && !(await supabase.auth.getSession()).data.session) error = null;
     if (!error) {

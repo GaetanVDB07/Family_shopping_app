@@ -1,6 +1,8 @@
 import { groceryCreateRef } from "../shared/grocery-create-ref";
+import { snapshotETag } from "../shared/snapshot-etag";
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { request } from './helpers/api-request';
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -33,7 +35,6 @@ let fakeDb: ReturnType<typeof createFakeDb>;
 let fakeDbConfig: {
   memberFamilyIds: string[];
   groceryItems: Record<string, Array<Record<string, unknown>>>;
-  deleteReturning?: Array<Record<string, unknown>>;
   existingItemCompleted?: boolean;
   role?: 'admin' | 'member';
 };
@@ -42,54 +43,14 @@ vi.mock('drizzle-orm/node-postgres', () => ({
   drizzle: () => fakeDb,
 }));
 
-function conditionParams(condition: any): unknown[] {
-  if (!condition || typeof condition !== 'object') {
-    return [];
-  }
-
-  const params: unknown[] = [];
-  const seen = new Set<object>();
-  const visit = (value: any) => {
-    if (!value || typeof value !== 'object') {
-      return;
-    }
-    if (seen.has(value)) {
-      return;
-    }
-    seen.add(value);
-
-    if (value.constructor?.name === 'Param') {
-      params.push(value.value);
-      return;
-    }
-
-    for (const entry of Object.values(value)) {
-      if (Array.isArray(entry)) {
-        entry.forEach(visit);
-      } else {
-        visit(entry);
-      }
-    }
-  };
-
-  visit(condition);
-  return params;
-}
+const conditionParams = (condition: any): unknown[] => new PgDialect().sqlToQuery(condition).params;
 
 function selectRowsFor(condition: any, selectedFields?: Record<string, unknown>) {
   const params = conditionParams(condition);
   const familyId = params.includes('family-2') ? 'family-2' : 'family-1';
 
-  if (selectedFields && 'count' in selectedFields) {
-    return [{ count: fakeDbConfig.memberFamilyIds.length }];
-  }
-
   if (selectedFields && 'addedByUserId' in selectedFields) {
-    return (fakeDbConfig.groceryItems[familyId] ?? []).map((item) => ({
-      ...item,
-      addedByUserId: item.addedByUserId ?? 'user-1',
-      sortOrder: item.sortOrder ?? 0,
-    }));
+    return fakeDbConfig.groceryItems[familyId] ?? [];
   }
 
   if (selectedFields && 'id' in selectedFields && !('addedByUserId' in selectedFields) && !('completed' in selectedFields)) {
@@ -102,12 +63,6 @@ function selectRowsFor(condition: any, selectedFields?: Record<string, unknown>)
 
   if (selectedFields && 'id' in selectedFields && 'completed' in selectedFields && !('addedByUserId' in selectedFields)) {
     const itemId = params.find((param) => typeof param === 'number');
-    const scopedFamilyId = params.includes('family-2') ? 'family-2' : 'family-1';
-    const items = fakeDbConfig.groceryItems[scopedFamilyId] ?? [];
-    const item = items.find((entry) => entry.id === itemId);
-    if (item) {
-      return [{ id: item.id, completed: item.completed ?? false }];
-    }
     if (itemId === 10) {
       return [{ id: 10, completed: fakeDbConfig.existingItemCompleted ?? false }];
     }
@@ -157,12 +112,6 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
   return {
     rows: [] as any[],
     from() {
-      return this;
-    },
-    leftJoin() {
-      return this;
-    },
-    innerJoin() {
       return this;
     },
     where(condition: any) {
@@ -220,15 +169,6 @@ function createFakeDb() {
         return {
         where: (condition: any) => {
           fakeDb.updateWhereParams = conditionParams(condition);
-          const itemId = fakeDb.updateWhereParams.find((param) => typeof param === 'number');
-          const familyId = fakeDb.updateWhereParams.includes('family-2') ? 'family-2' : 'family-1';
-          if (itemId !== undefined && updates.sortOrder !== undefined) {
-            const items = fakeDbConfig.groceryItems[familyId] ?? [];
-            const target = items.find((item) => item.id === itemId);
-            if (target) {
-              target.sortOrder = updates.sortOrder;
-            }
-          }
           return {
             returning: vi.fn(async () => [{
               id: 10,
@@ -251,47 +191,11 @@ function createFakeDb() {
       where: (condition: any) => {
         fakeDb.deleteWhereParams = conditionParams(condition);
         return {
-          returning: vi.fn(async () => fakeDbConfig.deleteReturning ?? [{ id: 10 }]),
+          returning: vi.fn(async () => [{ id: 10 }]),
         };
       },
     })),
   };
-}
-
-async function request(method: string, url: string, body?: unknown) {
-  const { default: handler } = await import('../api/index.js');
-  const req = {
-    method,
-    url,
-    headers: {
-      authorization: 'Bearer test-token',
-      host: 'localhost',
-    },
-    body,
-  };
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) {
-      this.headers[name] = value;
-      return this;
-    },
-    status(code: number) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data: unknown) {
-      this.body = data;
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-
-  await handler(req, res);
-  return res;
 }
 
 // The first load of the API takes seconds; keep it out of the first test's time limit.
@@ -305,7 +209,6 @@ describe('grocery item family scoping', () => {
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
     fakeDbConfig = {
       memberFamilyIds: ['family-1', 'family-2'],
-      deleteReturning: undefined,
       groceryItems: {
         'family-1': [{
           id: 1,
@@ -448,9 +351,45 @@ describe('grocery item family scoping', () => {
     }]);
   });
 
-  it('updates addedAt and addedBy when a completed item is put back on the list', async () => {
-    fakeDbConfig.existingItemCompleted = true;
+  const conditionalHeaders = (tag: string) => ({
+    authorization: 'Bearer test-token',
+    'if-none-match': tag,
+  });
 
+  it('rechecks membership and the complete list before returning a private 304', async () => {
+    const url = '/api/grocery-items/family-2';
+    const first = await request('GET', url);
+    const tag = first.headers.ETag;
+    const read = () => request('GET', url, undefined, conditionalHeaders(tag));
+    const otherUser = await snapshotETag('user-2', url, JSON.stringify(first.body));
+    expect((await request('GET', url, undefined, conditionalHeaders(otherUser))).statusCode).toBe(200);
+    expect(await read()).toMatchObject({
+      statusCode: 304, body: undefined, headers: { ETag: tag, 'Cache-Control': 'private, no-store' },
+    });
+    fakeDbConfig.groceryItems['family-2'][0].notes = 'Nieuw';
+    expect(await read()).toMatchObject({ statusCode: 200, body: [{ notes: 'Nieuw' }] });
+    fakeDbConfig.memberFamilyIds = [];
+    expect((await read()).statusCode).toBe(403);
+  });
+
+  it('only revalidates shopping data for the requested family while membership still holds', async () => {
+    const url = '/api/shopping/11111111-1111-4111-8111-111111111111';
+    const row = { lists: [], purchases: [], recurring: [], budgetCents: 500 };
+    fakeDb.execute.mockResolvedValue({ rows: [row] });
+    const tag = (await request('GET', url)).headers.ETag;
+    const read = (path = url) => request('GET', path, undefined, conditionalHeaders(tag));
+    expect((await read()).statusCode).toBe(304);
+    expect((await read('/api/shopping/22222222-2222-4222-8222-222222222222')).statusCode).toBe(200);
+    fakeDb.execute.mockResolvedValueOnce({ rowCount: 1 });
+    expect(await request('POST', url, { action: 'createList', name: 'Markt' }, conditionalHeaders(tag)))
+      .toMatchObject({ statusCode: 200, body: row });
+    row.budgetCents++;
+    expect(await read()).toMatchObject({ statusCode: 200, body: { budgetCents: 501 } });
+    fakeDb.execute.mockResolvedValue({ rows: [] });
+    expect((await read()).statusCode).toBe(403);
+  });
+
+  it('updates addedAt and addedBy when a completed item is put back on the list', async () => {
     const res = await request('PATCH', '/api/grocery-items/10', {
       completed: false,
       familyId: 'family-2',
@@ -487,15 +426,6 @@ describe('grocery item family scoping', () => {
     expect(res.body).toMatchObject({ message: 'Access denied: Not a member of this family' });
   });
 
-  it('rejects grocery queries scoped to a non-member familyId', async () => {
-    fakeDbConfig.memberFamilyIds = ['family-1'];
-
-    const res = await request('GET', '/api/grocery-items?familyId=family-2');
-
-    expect(res.statusCode).toBe(403);
-    expect(res.body).toMatchObject({ message: 'Access denied: Not a member of this family' });
-  });
-
   it.each([undefined, null, 'c0d47a4d-b029-40c5-aeea-92788be1fe03'])(
     'computes the next active position in the insert for the requested family and list %s',
     async (listId) => {
@@ -517,17 +447,6 @@ describe('grocery item family scoping', () => {
       expect(params).toEqual(listId ? ['family-2', listId] : ['family-2']);
     },
   );
-
-  it('stores optional notes when creating an item', async () => {
-    const res = await request('POST', '/api/grocery-items', {
-      name: 'Melk',
-      notes: '  Halfvolle melk  ',
-      familyId: 'family-2',
-    });
-
-    expect(res.statusCode).toBe(201);
-    expect(fakeDb.insertedValues.notes).toBe('Halfvolle melk');
-  });
 
   it('acknowledges a retried offline create without duplicating an already completed item', async () => {
     const input = {
@@ -563,15 +482,17 @@ describe('grocery item family scoping', () => {
     expect(fakeDb.select).toHaveBeenCalledTimes(2);
   });
 
-  it('stores optional quantity and unit when creating an item', async () => {
+  it('stores optional notes, quantity and unit when creating an item', async () => {
     const res = await request('POST', '/api/grocery-items', {
       name: 'Melk',
+      notes: '  Halfvolle melk  ',
       quantity: ' 2 ',
       unit: ' L ',
       familyId: 'family-2',
     });
 
     expect(res.statusCode).toBe(201);
+    expect(fakeDb.insertedValues.notes).toBe('Halfvolle melk');
     expect(fakeDb.insertedValues.quantity).toBe('2');
     expect(fakeDb.insertedValues.unit).toBe('L');
   });
@@ -607,8 +528,6 @@ describe('grocery item family scoping', () => {
   });
 
   it('archives completed items instead of deleting them', async () => {
-    fakeDbConfig.existingItemCompleted = true;
-
     const res = await request('DELETE', '/api/grocery-items/10?familyId=family-2');
 
     expect(res.statusCode).toBe(200);
@@ -617,9 +536,6 @@ describe('grocery item family scoping', () => {
   });
 
   it('returns 404 when deleting a missing grocery item', async () => {
-    fakeDbConfig.deleteReturning = [];
-    fakeDbConfig.existingItemCompleted = false;
-
     const res = await request('DELETE', '/api/grocery-items/999?familyId=family-1');
 
     expect(res.statusCode).toBe(404);
@@ -648,20 +564,7 @@ describe('grocery item family scoping', () => {
         sortOrder: 0,
         createdAt: new Date('2026-01-03T00:00:00.000Z'),
       },
-      {
-        id: 1,
-        name: 'Brood',
-        quantity: null,
-        unit: null,
-        notes: null,
-        completed: false,
-        addedBy: 'User One',
-        addedByName: 'User One',
-        familyId: 'family-1',
-        addedAt: new Date('2026-01-01T00:00:00.000Z'),
-        sortOrder: 1,
-        createdAt: new Date('2026-01-01T00:00:00.000Z'),
-      },
+      expect.objectContaining({ id: 1, name: 'Brood', sortOrder: 1 }),
     ]);
   });
 

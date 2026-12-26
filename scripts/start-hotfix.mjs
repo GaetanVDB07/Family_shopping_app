@@ -20,7 +20,7 @@ function run(command) {
 }
 
 run('git fetch origin main');
-run(`git checkout -B ${branch} origin/main`);
+run(`git checkout -b ${branch} origin/main`);
 run('npm version patch --no-git-tag-version');
 
 console.log('');

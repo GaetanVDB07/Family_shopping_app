@@ -2,9 +2,7 @@ import { useState } from "react";
 import { formatEuro } from "@/lib/euro";
 import type { GroceryItem } from "@shared/schema";
 import { Button } from "@/components/ui/button";
-import { describeConflict, type GroceryConflict, type GroceryValues } from "@/lib/offline-grocery-queue";
-
-type Choice = "discard" | "retry" | "copy";
+import { describeConflict, type ConflictAction, type GroceryConflict, type GroceryValues } from "@/lib/offline-grocery-queue";
 
 function summary(values: Partial<GroceryValues>) {
   const amount = [values.quantity, values.unit].filter(Boolean).join(" ");
@@ -17,12 +15,12 @@ export function GroceryConflictReview({ conflict, server, disabled, resolve }: {
   conflict: GroceryConflict;
   server?: GroceryItem;
   disabled: boolean;
-  resolve: (conflict: GroceryConflict, action: Choice, server?: GroceryItem) => Promise<boolean>;
+  resolve: (conflict: GroceryConflict, action: ConflictAction, server?: GroceryItem) => Promise<boolean>;
 }) {
   const { local, changes, deleting, reason } = describeConflict(conflict);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const choose = async (choice: Choice) => {
+  const choose = async (choice: ConflictAction) => {
     setBusy(true);
     setError("");
     try {

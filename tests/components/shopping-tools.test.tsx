@@ -47,6 +47,8 @@ const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("butto
 const change = (label: string | RegExp, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const originalMedia = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+const stubCamera = (getUserMedia: unknown) =>
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
 
 afterEach(() => {
   cleanup();
@@ -237,9 +239,7 @@ describe("shopping tools", () => {
 
   it("accepts manual entry after camera permission denial", async () => {
     const { onAdd } = setup();
-    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
-      getUserMedia: vi.fn().mockRejectedValue(new Error()),
-    } });
+    stubCamera(vi.fn().mockRejectedValue(new Error()));
     click("Scan");
     click("Camera starten");
     await screen.findByText(/camera is niet beschikbaar/);
@@ -255,9 +255,7 @@ describe("shopping tools", () => {
 
   it("closes a live camera stream immediately when a barcode is found", async () => {
     const stop = vi.fn();
-    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
-      getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] }),
-    } });
+    stubCamera(vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] }));
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.stubGlobal("BarcodeDetector", class {
       static async getSupportedFormats() { return ["ean_13", "ean_8"]; }
@@ -274,9 +272,7 @@ describe("shopping tools", () => {
     const stop = vi.fn();
     let approve!: (stream: unknown) => void;
     const pending = new Promise(resolve => { approve = resolve; });
-    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
-      getUserMedia: vi.fn(() => pending),
-    } });
+    stubCamera(vi.fn(() => pending));
     const { unmount } = setup();
     click("Scan");
     click("Camera starten");
@@ -294,9 +290,7 @@ describe("shopping tools", () => {
       return controls;
     });
     vi.stubGlobal("BarcodeDetector", undefined);
-    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
-      getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] }),
-    } });
+    stubCamera(vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] }));
     setup();
     click("Scan");
     click("Camera starten");

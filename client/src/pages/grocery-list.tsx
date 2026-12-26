@@ -52,10 +52,11 @@ import { toastApiError } from "@/lib/api-error";
 import { ConnectionError, sendListChange } from "@/lib/list-change";
 import { playCheckoffFeedback } from "@/lib/checkoff-feedback";
 import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
+import { useCoalescedRefresh } from "@/hooks/use-coalesced-refresh";
 import { useRefetchOnVisibility } from "@/hooks/use-refetch-on-visibility";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useOfflineGrocerySync } from "@/hooks/use-offline-grocery-sync";
-import { Search, ShoppingCart, Trash2, RefreshCw, Users, CheckCircle, Circle, GripVertical, MoreVertical, Plus, X, ChevronDown, Undo2 } from "lucide-react";
+import { Search, ShoppingCart, Trash2, RefreshCw, CheckCircle, Circle, GripVertical, MoreVertical, Plus, X, ChevronDown, Undo2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 
 type GroceryChange = GroceryItem | number;
@@ -211,11 +212,13 @@ export default function GroceryList() {
 
   const { isRefreshing, pullDistance, shouldShowIndicator } = usePullToRefresh({
     onRefresh: async () => { await resume(); },
-    threshold: 80,
   });
 
+  const readableFamilyId = isAccessDenied || lists.revoked ? undefined : familyId;
+  const refresh = useCoalescedRefresh(readableFamilyId, user?.id);
+
   // Reorders and bulk edits can deliver many row events together. Reconcile
-  // them in arrival order with a single storage write and at most one history refresh.
+  // them in arrival order with a single storage write.
   const realtimeBatch = useRef(newBatch());
   const flushTimer = useRef<number>();
   useEffect(() => () => {
@@ -251,13 +254,14 @@ export default function GroceryList() {
       changes.every(change => typeof change !== "number" && change.completed === false && change.archivedAt == null)) {
       return;
     }
-    void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
+    // The shopper's own confirmed changes can refresh immediately.
+    refresh("history", !!incoming);
     // Unpriced edits do not change the spending ledger. A price removal
     // still needs to refresh it, even when the new price is null.
     const priced = new Set(cached?.filter(row => row.priceCents != null).map(row => row.id));
     if (changes.some(change => typeof change === "number" ? priced.has(change)
       : change.priceCents != null || priced.has(change.id))) {
-      void queryClient.invalidateQueries({ queryKey: ["/api/shopping", familyId] });
+      refresh("shopping", !!incoming);
     }
   };
 
@@ -269,7 +273,7 @@ export default function GroceryList() {
   };
   const confirmItem = (item: GroceryItem) => saveConfirmed([item]);
   useWebSocket({
-    familyId: isAccessDenied || lists.revoked || isOfflineMembership ? null : familyId,
+    familyId: isOfflineMembership ? null : readableFamilyId,
     onResync: resume,
     onItemAdded: item => bufferChange(item, true),
     onItemUpdated: bufferChange,
@@ -332,7 +336,6 @@ export default function GroceryList() {
     }
   };
 
-  // Add item mutation
   const addItemMutation = useMutation({
     mutationFn: async (data: InsertGroceryItem) => {
       const clientMutationId = newMutationId();
@@ -355,7 +358,6 @@ export default function GroceryList() {
     },
   });
 
-  // Toggle item mutation
   const toggleItemMutation = useMutation({
     // Without `item` this reopens an archived purchase, which can't wait in the queue.
     mutationFn: ({ id, completed, item }: { id: number; completed: boolean; item?: GroceryItem }) => sendOrQueue(
@@ -378,7 +380,6 @@ export default function GroceryList() {
     },
   });
 
-  // Edit item mutation
   const editItemMutation = useMutation({
     mutationFn: ({ id, updates, before }: { id: number; updates: Partial<GroceryValues>; before: GroceryValues }) => sendOrQueue(
       () => sendListChange<GroceryItem>("PATCH", `/api/grocery-items/${id}`, {
@@ -396,7 +397,6 @@ export default function GroceryList() {
     },
   });
 
-  // Delete item mutation
   const deleteItemMutation = useMutation({
     mutationFn: (item: GroceryItem) => sendOrQueue(
       () => sendListChange("DELETE", deleteUrl(item), deleteBody(item)).then(() => item.id),
@@ -412,19 +412,21 @@ export default function GroceryList() {
 
   // Delete all items mutation
   const deleteAllItemsMutation = useMutation({
-    mutationFn: async () => {
-      const response = await apiRequest("DELETE", `/api/grocery-items/delete-all/${familyId}${listQuery}`);
+    // The shopper can switch lists before the response arrives.
+    mutationFn: async (clearedListId: string | null) => {
+      const query = clearedListId ? "?listId=" + encodeURIComponent(clearedListId) : "";
+      const response = await apiRequest("DELETE", `/api/grocery-items/delete-all/${familyId}${query}`);
       return response.json();
     },
-    onMutate: () => optimisticallyUpdate(rows => rows.filter(row => (row.listId ?? null) !== listId)),
-    onSuccess: (response) => {
+    onMutate: (clearedListId) => optimisticallyUpdate(rows => rows.filter(row => (row.listId ?? null) !== clearedListId)),
+    onSuccess: (response, clearedListId) => {
       setShowDeleteAllDialog(false);
       if (familyId && user && getActiveUserId() === user.id) {
         const cached = getCachedGroceryItems(familyId, user.id) ?? [];
-        setCachedGroceryItems(familyId, cached.filter(row => (row.listId ?? null) !== listId), user.id);
+        setCachedGroceryItems(familyId, cached.filter(row => (row.listId ?? null) !== clearedListId), user.id);
         void refetch();
       }
-      void queryClient.invalidateQueries({ queryKey: ["/api/grocery-items", familyId, "history"] });
+      refresh("history", true);
       const archivedCount = response.archivedCount ?? 0;
       const deletedCount = response.deletedCount ?? 0;
       const description = archivedCount > 0
@@ -442,7 +444,6 @@ export default function GroceryList() {
     },
   });
 
-  // Mark all items as completed mutation
   const markAllCompletedMutation = useMutation({
     mutationFn: async () => {
       const response = await apiRequest("PATCH", `/api/grocery-items/mark-all-completed/${familyId}${listQuery}`);
@@ -456,7 +457,6 @@ export default function GroceryList() {
     },
   });
 
-  // Mark all items as pending mutation
   const markAllPendingMutation = useMutation({
     mutationFn: async () => {
       const response = await apiRequest("PATCH", `/api/grocery-items/mark-all-pending/${familyId}${listQuery}`);
@@ -500,7 +500,6 @@ export default function GroceryList() {
     return { pending, completed };
   }, [items, searchQuery]);
 
-  // Stats
   const stats = useMemo(() => {
     const total = items.length;
     const completed = items.filter((item) => item.completed).length;
@@ -520,7 +519,6 @@ export default function GroceryList() {
 
   const handleAddItem = useCallback(async (
     name: string,
-    addedBy: string,
     options?: { notes?: string; quantity?: string; unit?: string; priceCents?: number | null; barcode?: string | null },
   ) => {
     try {
@@ -538,10 +536,8 @@ export default function GroceryList() {
       quantity: options?.quantity ?? null,
       unit: options?.unit ?? null,
       notes: options?.notes ?? null,
-      completed: false,
-      addedBy: user?.id || "" // Use current user's ID
     });
-  }, [addItemMutation, queueAddItem, user?.id, listId]);
+  }, [addItemMutation, queueAddItem, listId]);
 
   const handleReactivateItem = useCallback(async (id: number) => {
     const activeItem = itemsRef.current.find((entry) => entry.id === id);
@@ -556,7 +552,7 @@ export default function GroceryList() {
       if (activeItem && !activeItem.completed) return;
       // Selecting a previous purchase creates a fresh line. Unchecking the
       // original instead would also remove its entry from monthly spending.
-      return handleAddItem(previous.name, "Familie", {
+      return handleAddItem(previous.name, {
         quantity: previous.quantity ?? undefined, unit: previous.unit ?? undefined,
         notes: previous.notes ?? undefined, barcode: previous.barcode,
       });
@@ -666,8 +662,8 @@ export default function GroceryList() {
   }, []);
 
   const handleConfirmDeleteAll = useCallback(() => {
-    deleteAllItemsMutation.mutate();
-  }, [deleteAllItemsMutation]);
+    deleteAllItemsMutation.mutate(listId);
+  }, [deleteAllItemsMutation, listId]);
 
   const handleMarkAllCompleted = useCallback(() => {
     if (itemsRef.current.some((item) => !item.completed)) {
@@ -675,10 +671,6 @@ export default function GroceryList() {
     }
     markAllCompletedMutation.mutate();
   }, [markAllCompletedMutation]);
-
-  const handleMarkAllPending = useCallback(() => {
-    markAllPendingMutation.mutate();
-  }, [markAllPendingMutation]);
 
   const handleSwitchFamily = useCallback((newFamilyId: string) => {
     if (newFamilyId === familyId) {
@@ -747,23 +739,7 @@ export default function GroceryList() {
     );
   }
 
-  // Show families page if no family selected
-  if (!familyId) {
-    return (
-      <div className="max-w-md mx-auto bg-background min-h-screen shadow-lg">
-        <div className="bg-primary text-white p-6 sticky top-0 z-50 shadow-md">
-          <h1 className="text-xl font-semibold">Geen familie geselecteerd</h1>
-        </div>
-        <div className="p-6 text-center">
-          <Users className="w-12 h-12 mx-auto text-muted-foreground mb-4" />
-          <p className="text-muted-foreground mb-4">Selecteer een familie om de boodschappenlijst te bekijken.</p>
-          <Button onClick={() => setLocation("/families")}>
-            Ga naar Families
-          </Button>
-        </div>
-      </div>
-    );
-  }
+  if (!familyId) return null;
 
   if (readFailed) {
     return (
@@ -791,7 +767,6 @@ export default function GroceryList() {
   return (
     <PriceHints.Provider value={hints}>
     <div data-family-color={shopping.color} className="max-w-md mx-auto bg-background min-h-screen min-h-[100dvh] shadow-lg relative">
-      {/* Pull to refresh indicator */}
       {shouldShowIndicator && (
         <div 
           className="absolute top-0 left-0 right-0 z-40 flex items-center justify-center pt-4 transition-all duration-300"
@@ -806,7 +781,6 @@ export default function GroceryList() {
         </div>
       )}
 
-      {/* Header with better mobile spacing */}
       <header 
         className="bg-primary text-white px-4 pb-2 sticky top-0 z-30 shadow-md sm:px-6"
         style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}
@@ -913,9 +887,9 @@ export default function GroceryList() {
           <Suspense fallback={<Skeleton className="h-12 w-full rounded-xl" />}>
             <ShoppingTools active={activeTool} setActive={openTool} shoppingMode={mode.shoppingMode}
               key={user?.id + "/" + familyId + "/" + (listId ?? "default")} userId={user?.id}
-              familyId={familyId ?? undefined} items={items} history={historyItems} listId={listId} shopping={shopping}
+              familyId={familyId} items={items} history={historyItems} listId={listId} shopping={shopping}
               admin={currentFamily?.role === "admin" && !lists.loading}
-              onAdd={input => handleAddItem(input.name, "Familie", {
+              onAdd={input => handleAddItem(input.name, {
                 quantity: input.quantity ?? undefined, unit: input.unit ?? undefined, notes: input.notes ?? undefined,
                 priceCents: input.priceCents, barcode: input.barcode,
               })} onAction={lists.act} online={online && !lists.error} />
@@ -1001,7 +975,7 @@ export default function GroceryList() {
                 Alles afvinken
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={handleMarkAllPending}
+                onSelect={() => markAllPendingMutation.mutate()}
                 disabled={markAllPendingMutation.isPending || !canBulkEdit}
               >
                 <Circle className="w-4 h-4 mr-2 text-orange-600" />
@@ -1038,7 +1012,6 @@ export default function GroceryList() {
           </div>
         ) : (
           <>
-            {/* Pending Items */}
             {filteredItems.pending.length > 0 && (
               <div className="px-4 py-2 sm:px-6">
                 <div className="mb-2 flex items-center justify-between gap-3">
@@ -1069,8 +1042,15 @@ export default function GroceryList() {
                 )) : isReorderMode && canReorderItems ? (
                   <Suspense
                     fallback={
-                      <div className="space-y-2" aria-busy="true" aria-label="Lijst laden">
-                        {filteredItems.pending.map((item) => (
+                      // Reserve the full height (4rem rows with 0.5rem gaps), but only
+                      // animate a screenful while the drag controls load.
+                      <div
+                        className="space-y-2"
+                        aria-busy="true"
+                        aria-label="Lijst laden"
+                        style={{ minHeight: `${filteredItems.pending.length * 4.5 - 0.5}rem` }}
+                      >
+                        {filteredItems.pending.slice(0, 12).map((item) => (
                           <Skeleton key={item.id} className="h-16 w-full rounded-xl" />
                         ))}
                       </div>
@@ -1101,7 +1081,6 @@ export default function GroceryList() {
               </div>
             )}
 
-            {/* Completed Items */}
             {filteredItems.completed.length > 0 && (
               <div className="border-t border-border px-4 py-2 sm:px-6">
                 <h2>
@@ -1146,7 +1125,6 @@ export default function GroceryList() {
         )}
       </main>
 
-      {/* Add Item Form */}
       {!mode.shoppingMode && <AddItemForm key={listId ?? "default"}
         onScan={() => openTool("Scan")}
         onWeekly={id => lists.act({ action: "added", id })}
@@ -1159,7 +1137,6 @@ export default function GroceryList() {
         onSuggestionsActiveChange={setHistorySuggestionsActive}
       />}
 
-      {/* Swipe Delete Confirmation Dialog */}
       <DeleteConfirmationDialog
         item={swipeDeleteCandidate}
         isOpen={swipeDeleteCandidate !== null}
@@ -1168,7 +1145,6 @@ export default function GroceryList() {
         isLoading={deleteItemMutation.isPending}
       />
 
-      {/* Delete All Confirmation Dialog */}
       <DeleteAllConfirmationDialog
         isOpen={showDeleteAllDialog}
         onClose={() => setShowDeleteAllDialog(false)}
