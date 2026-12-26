@@ -24,13 +24,12 @@ export async function setupVite(app: Express, server: Server) {
     middlewareMode: true,
     hmr: { server },
     allowedHosts: ['localhost'],
+    // Vite would otherwise serve any file in the repository.
+    fs: {
+      allow: ["client", "node_modules"].map((dir) => path.resolve(import.meta.dirname, "..", dir)),
+    },
   };
-  const configExport = viteConfigModule.default;
-  const viteConfig = await (
-    typeof configExport === "function"
-      ? configExport({ command: "serve", mode: "development", isSsrBuild: false, isPreview: false })
-      : configExport
-  );
+  const viteConfig = viteConfigModule.default;
 
   const vite = await createViteServer({
     ...viteConfig,

@@ -5,7 +5,6 @@
     "server/api/**/*.ts"
   ],
   "compilerOptions": {
-    "target": "ES2022",
     "noUnusedLocals": true,
     "tsBuildInfoFile": "./node_modules/typescript/tsbuildinfo-api"
   }

@@ -1,15 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-
-function parseEvent(line) {
-  try {
-    const outer = JSON.parse(line);
-    if (typeof outer.message !== 'string') return outer;
-    try { return JSON.parse(outer.message); } catch { return outer; }
-  } catch {
-    return null;
-  }
-}
+import { parseLogPayload } from './analyze-api-timings.mjs';
+import { percentile } from './check-production-health.mjs';
 
 export function analyzeRuntimeHealth(lines, {
   maxP95Ms = 1_500,
@@ -18,7 +10,7 @@ export function analyzeRuntimeHealth(lines, {
   minimumRateSamples = 20,
 } = {}) {
   const requests = lines
-    .map((line) => parseEvent(line.trim()))
+    .map((line) => parseLogPayload(line.trim()))
     .filter((event) => event?.message === 'api_request_completed')
     .filter((event) => typeof event.status === 'number' && typeof event.duration_ms === 'number');
 
@@ -26,8 +18,7 @@ export function analyzeRuntimeHealth(lines, {
     return { ok: true, samples: 0, alerts: [], note: 'No completed API requests in the window.' };
   }
 
-  const durations = requests.map((event) => event.duration_ms).sort((a, b) => a - b);
-  const p95Ms = durations[Math.min(durations.length - 1, Math.ceil(durations.length * 0.95) - 1)];
+  const p95Ms = percentile(requests.map((event) => event.duration_ms), 0.95);
   const serverErrors = requests.filter((event) => event.status >= 500).length;
   const unauthorized = requests.filter((event) => event.status === 401).length;
   const alerts = [];
