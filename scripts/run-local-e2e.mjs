@@ -159,57 +159,66 @@ async function installBrowser() {
   return playwright;
 }
 
-// On fresh runners the CLI is independent of the project's node_modules.
-// Only resolve project imports once npm ci has finished replacing that directory.
+const installDependencies = freshRunner && process.env.E2E_INSTALL_DEPENDENCIES === '1';
+
+// The production build needs the project modules and Supabase credentials.
+// Chromium's OS packages can finish independently until the tests start.
+async function prepareRelease() {
+  const [playwright, local] = installDependencies
+    ? await waitForSetup([installBrowser(), startSupabase()])
+    : [playwrightCli(), await startSupabase()];
+  const { default: pg } = await import('pg');
+  const { migrate } = await import('./migrate.mjs');
+
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(local.API_URL ?? '')) {
+    throw new Error('Refusing E2E setup because Supabase API is not local.');
+  }
+  if (!/^postgresql:\/\/postgres:postgres@(127\.0\.0\.1|localhost):\d+\/postgres$/.test(local.DB_URL ?? '')) {
+    throw new Error('Refusing E2E schema push because DATABASE_URL is not local Supabase.');
+  }
+  if (!local.ANON_KEY || !local.SERVICE_ROLE_KEY) {
+    throw new Error('Missing local Supabase test keys.');
+  }
+
+  const reuseLocalDatabase = !process.env.CI && process.env.LOCAL_E2E_REUSE_DATABASE === '1';
+  if (!freshRunner && !reuseLocalDatabase) {
+    console.log('Resetting only the verified local Supabase database...');
+    await supabase(['db', 'reset', '--local', '--no-seed', '--yes'], { inherit: true });
+  }
+
+  const env = {
+    ...process.env,
+    NODE_ENV: 'production',
+    DATABASE_URL: local.DB_URL,
+    SUPABASE_URL: local.API_URL,
+    SUPABASE_ANON_KEY: local.ANON_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: local.SERVICE_ROLE_KEY,
+    VITE_SUPABASE_URL: local.API_URL,
+    VITE_SUPABASE_ANON_KEY: local.ANON_KEY,
+    TEST_BASE_URL: 'http://127.0.0.1:5000',
+    E2E_PRODUCTION_BUILD: '1',
+  };
+
+  const database = new pg.Client({ connectionString: local.DB_URL });
+  await database.connect();
+  try {
+    console.log('Applied local migrations', await migrate(database));
+    if ((await migrate(database)).length) throw new Error('Second migration pass was not a no-op.');
+  } finally {
+    await database.end();
+  }
+
+  console.log('Waiting for local Supabase Auth to become healthy...');
+  await waitForLocalAuth(local.API_URL);
+
+  console.log('Building the app against the local Supabase test project...');
+  await run([npmCli('npm-cli.js'), 'run', 'build'], env);
+  return { playwright, env };
+}
+
 console.log('Starting local Supabase for release E2E tests...');
-const [playwright, local] = freshRunner && process.env.E2E_INSTALL_DEPENDENCIES === '1'
-  ? await waitForSetup([installBrowser(), startSupabase(), installSystemDependencies()])
-  : [playwrightCli(), await startSupabase()];
-const { default: pg } = await import('pg');
-const { migrate } = await import('./migrate.mjs');
-
-if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(local.API_URL ?? '')) {
-  throw new Error('Refusing E2E setup because Supabase API is not local.');
-}
-if (!/^postgresql:\/\/postgres:postgres@(127\.0\.0\.1|localhost):\d+\/postgres$/.test(local.DB_URL ?? '')) {
-  throw new Error('Refusing E2E schema push because DATABASE_URL is not local Supabase.');
-}
-if (!local.ANON_KEY || !local.SERVICE_ROLE_KEY) {
-  throw new Error('Missing local Supabase test keys.');
-}
-
-const reuseLocalDatabase = !process.env.CI && process.env.LOCAL_E2E_REUSE_DATABASE === '1';
-if (!freshRunner && !reuseLocalDatabase) {
-  console.log('Resetting only the verified local Supabase database...');
-  await supabase(['db', 'reset', '--local', '--no-seed', '--yes'], { inherit: true });
-}
-
-const env = {
-  ...process.env,
-  NODE_ENV: 'production',
-  DATABASE_URL: local.DB_URL,
-  SUPABASE_URL: local.API_URL,
-  SUPABASE_ANON_KEY: local.ANON_KEY,
-  SUPABASE_SERVICE_ROLE_KEY: local.SERVICE_ROLE_KEY,
-  VITE_SUPABASE_URL: local.API_URL,
-  VITE_SUPABASE_ANON_KEY: local.ANON_KEY,
-  TEST_BASE_URL: 'http://127.0.0.1:5000',
-  E2E_PRODUCTION_BUILD: '1',
-};
-
-const database = new pg.Client({ connectionString: local.DB_URL });
-await database.connect();
-try {
-  console.log('Applied local migrations', await migrate(database));
-  if ((await migrate(database)).length) throw new Error('Second migration pass was not a no-op.');
-} finally {
-  await database.end();
-}
-
-console.log('Waiting for local Supabase Auth to become healthy...');
-await waitForLocalAuth(local.API_URL);
-
-console.log('Building the app against the local Supabase test project...');
-await run([npmCli('npm-cli.js'), 'run', 'build'], env);
+const { playwright, env } = installDependencies
+  ? (await waitForSetup([prepareRelease(), installSystemDependencies()]))[0]
+  : await prepareRelease();
 console.log('Running Playwright release flows...');
 await run([playwright, 'test', ...process.argv.slice(2)], env);
