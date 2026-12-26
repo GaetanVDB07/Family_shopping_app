@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { brusselsDate, sameBarcode } from "../../shared/product.js";
 import { productKey, uniqueProduct, packageCount, sameReceiptItem } from "../../shared/receipt-matching.js";
@@ -48,9 +48,8 @@ export async function recordSpending(tx: Transaction, familyId: string, input: R
     ) candidates WHERE total_cents = ${input.totalCents} OR previous
   `);
   if (prior.count && prior.count !== input.confirmedReceiptCount) return prior;
-  const fingerprint = prior.exact
-    ? createHash("sha256").update(canonical + "/" + prior.count).digest("hex")
-    : canonical;
+  // The count can shrink after a correction, so it cannot make a repeat unique.
+  const fingerprint = prior.exact ? canonical + "/" + randomUUID() : canonical;
   const { rows: [receipt] } = await tx.execute<{ id: string }>(sql`
     INSERT INTO shopping_private.receipts (family_id, store, day, total_cents, fingerprint)
     VALUES (${familyId}, ${input.store}, ${input.day}, ${input.totalCents}, ${fingerprint})

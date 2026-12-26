@@ -179,7 +179,6 @@ export async function handleGetFamilyDetailsByID(req: ApiRequest, res: ApiRespon
   const user = await authenticateUser(req);
   const database = await getDatabase();
 
-  // Check if user is a member of the requested family
   const [userFamily] = await database
     .select({
       family: families,

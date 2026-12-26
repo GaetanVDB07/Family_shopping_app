@@ -17,16 +17,11 @@ export function FamilyInviteShare({ familyCode }: FamilyInviteShareProps) {
   const [copiedLink, setCopiedLink] = useState(false);
   const inviteUrl = buildFamilyInviteUrl(familyCode);
 
-  const copyText = async (text: string, kind: 'code' | 'link') => {
+  const copyText = async (text: string, setCopied: (copied: boolean) => void) => {
     try {
       await navigator.clipboard.writeText(text);
-      if (kind === 'code') {
-        setCopiedCode(true);
-        setTimeout(() => setCopiedCode(false), 2000);
-      } else {
-        setCopiedLink(true);
-        setTimeout(() => setCopiedLink(false), 2000);
-      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     } catch {
       toast({
         title: 'Fout',
@@ -49,7 +44,7 @@ export function FamilyInviteShare({ familyCode }: FamilyInviteShareProps) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => copyText(familyCode, 'code')}
+            onClick={() => copyText(familyCode, setCopiedCode)}
             className="flex-shrink-0"
             aria-label="Kopieer familiecode"
           >
@@ -65,7 +60,7 @@ export function FamilyInviteShare({ familyCode }: FamilyInviteShareProps) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => copyText(inviteUrl, 'link')}
+            onClick={() => copyText(inviteUrl, setCopiedLink)}
             className="flex-shrink-0"
             aria-label="Kopieer uitnodigingslink"
           >

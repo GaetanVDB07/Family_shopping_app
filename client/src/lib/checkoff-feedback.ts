@@ -12,18 +12,16 @@ const DEFAULT_PREFERENCES: CheckoffFeedbackPreferences = {
 
 let audioContext: AudioContext | null = null;
 
-function getStorage(): Storage | null {
-  return "localStorage" in globalThis ? globalThis.localStorage : null;
-}
+// Holds the choice for this session when it cannot be stored.
+let unsavedPreferences: CheckoffFeedbackPreferences | null = null;
 
 export function getCheckoffFeedbackPreferences(): CheckoffFeedbackPreferences {
-  const storage = getStorage();
-  if (!storage) {
-    return { ...DEFAULT_PREFERENCES };
+  if (unsavedPreferences) {
+    return { ...unsavedPreferences };
   }
 
   try {
-    const raw = storage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       return { ...DEFAULT_PREFERENCES };
     }
@@ -41,12 +39,12 @@ export function getCheckoffFeedbackPreferences(): CheckoffFeedbackPreferences {
 export function setCheckoffFeedbackPreferences(
   preferences: CheckoffFeedbackPreferences,
 ): void {
-  const storage = getStorage();
-  if (!storage) {
-    return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+    unsavedPreferences = null;
+  } catch {
+    unsavedPreferences = preferences;
   }
-
-  storage.setItem(STORAGE_KEY, JSON.stringify(preferences));
 }
 
 export function playCheckoffHaptic(): void {

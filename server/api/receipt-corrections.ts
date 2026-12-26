@@ -51,10 +51,11 @@ export async function correctReceipt(tx: Transaction, familyId: string, input: C
   if (lines.some(line => line.variableWeight && line.quantity !== 1)) {
     throw new HttpError(400, "Vul voor een gewogen product het volledige regelbedrag in.");
   }
-  const changed = rows.some((r, i) => r.quantity !== lines[i].quantity || r.cents !== lines[i].cents ||
-    r.discounted !== lines[i].discounted);
-  if (!changed && input.totalCents === receipt.total) return;
-  const fingerprint = lines.length ? receiptFingerprint({
+  const repriced = input.totalCents !== receipt.total ||
+    rows.some((r, i) => r.quantity !== lines[i].quantity || r.cents !== lines[i].cents);
+  if (!repriced && rows.every((r, i) => r.discounted === lines[i].discounted)) return;
+  // A confirmed repeat has its own fingerprint. Keep it unless an amount changed.
+  const fingerprint = repriced && lines.length ? receiptFingerprint({
     action: "recordReceipt", store: receipt.store, day: receipt.day, totalCents: input.totalCents, lines,
   }) : receipt.fingerprint;
   // Don't combine two purchases or silently turn an edit into a duplicate.

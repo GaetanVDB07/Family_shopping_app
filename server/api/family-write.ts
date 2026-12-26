@@ -1,8 +1,8 @@
 import { eq, and } from 'drizzle-orm';
 import { familyMembers, families } from '../../shared/schema.js';
-import { checkJoinRateLimit, normalizeFamilyCode } from '../../shared/join-security.js';
+import { checkJoinRateLimit } from '../../shared/join-security.js';
 import {
-  createFamilyRequestSchema, joinFamilyRequestSchema, familyIdRequestSchema,
+  createFamilyRequestSchema, joinFamilyRequestSchema,
   renameFamilyRequestSchema, transferAdminRequestSchema,
 } from '../../shared/api-validation.js';
 import { lockActiveAccount } from './account.js';
@@ -49,8 +49,6 @@ export async function handleCreateFamily(req: ApiRequest, res: ApiResponse) {
 export async function handleJoinFamily(req: ApiRequest, res: ApiResponse) {
   const user = await authenticateUser(req);
   const { code } = parseRequestBody(joinFamilyRequestSchema, req.body);
-  const normalizedCode = normalizeFamilyCode(code);
-  if (!normalizedCode) throw new HttpError(400, 'Ongeldige familiecode');
 
   const database = await getDatabase();
   const rateLimit = await checkJoinRateLimit(database, user.id);
@@ -65,7 +63,7 @@ export async function handleJoinFamily(req: ApiRequest, res: ApiResponse) {
     await lockActiveAccount(tx, user.id);
     // PostgreSQL rechecks the code after waiting for any concurrent rotation.
     const [current] = await tx.select().from(families)
-      .where(eq(families.code, normalizedCode)).for('update');
+      .where(eq(families.code, code)).for('update');
 
     if (!current || !(current.codeExpiresAt > new Date())) {
       throw new HttpError(404, 'Family not found or invitation expired');
@@ -89,8 +87,7 @@ export async function handleJoinFamily(req: ApiRequest, res: ApiResponse) {
 
 export async function handleRenewInvite(req: ApiRequest, res: ApiResponse) {
   const user = await authenticateUser(req);
-  const { familyId } = parseRequestBody(familyIdRequestSchema, req.body);
-  const invite = await withFamilyLock(familyId, user.id, rotateInvitation);
+  const invite = await withFamilyLock(bodyFamilyId(req.body), user.id, rotateInvitation);
   return res.status(200).json(invite);
 }
 
@@ -104,8 +101,7 @@ export async function handleDeleteFamily(req: ApiRequest, res: ApiResponse, fami
 
 export async function handleLeaveFamily(req: ApiRequest, res: ApiResponse) {
   const user = await authenticateUser(req);
-  const { familyId } = parseRequestBody(familyIdRequestSchema, req.body);
-  await withFamilyLock(familyId, user.id, async (tx, id, membership) => {
+  await withFamilyLock(bodyFamilyId(req.body), user.id, async (tx, id, membership) => {
     if (membership.role === 'admin' && !await countFamilyAdmins(tx, id, { excludeUserId: user.id })) {
       throw new HttpError(403, 'Cannot leave family as the only admin. Transfer admin role or delete the family first.');
     }

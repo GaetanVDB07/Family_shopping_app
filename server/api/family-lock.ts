@@ -22,7 +22,6 @@ export function countFamilyAdmins(database: Database, familyId: string, options:
   return countFamilyMembers(database, familyId, { ...options, role: 'admin' });
 }
 
-// Helper function to generate unique family codes
 export async function generateUniqueFamilyCode(database: Database) {
   let attempts = 0;
   const maxAttempts = 10;
@@ -30,7 +29,6 @@ export async function generateUniqueFamilyCode(database: Database) {
   while (attempts < maxAttempts) {
     const code = generateFamilyCode();
 
-    // Check if code already exists
     const [existingFamily] = await database
       .select()
       .from(families)
@@ -38,13 +36,12 @@ export async function generateUniqueFamilyCode(database: Database) {
       .limit(1);
 
     if (!existingFamily) {
-      return code; // Found unique code
+      return code;
     }
 
     attempts++;
   }
 
-  // If we couldn't generate a unique code after max attempts
   throw new Error('Unable to generate unique family code');
 }
 
@@ -83,6 +80,5 @@ export async function rotateInvitation(tx: Transaction, familyId: string) {
     .set({ code, codeExpiresAt: sql`now() + interval '30 days'` })
     .where(eq(families.id, familyId))
     .returning({ code: families.code, codeExpiresAt: families.codeExpiresAt });
-  if (!invite) throw new HttpError(409, 'Family changed during invitation renewal');
   return invite;
 }

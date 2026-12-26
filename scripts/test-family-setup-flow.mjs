@@ -36,6 +36,7 @@ if (!isLocalSupabase && !supabaseAdmin) {
 
 const testEmail = `cursor-test-${Date.now()}@example.invalid`;
 const testPassword = `Test-${randomBytes(8).toString('hex')}!`;
+const createdUserIds = [];
 
 function assert(condition, message) {
   if (!condition) {
@@ -69,12 +70,13 @@ async function getAccessToken() {
       email_confirm: true,
     });
     if (error) throw error;
+    createdUserIds.push(data.user.id);
     const { data: signIn, error: signInError } = await supabase.auth.signInWithPassword({
       email: testEmail,
       password: testPassword,
     });
     if (signInError) throw signInError;
-    return { token: signIn.session.access_token, userId: data.user.id };
+    return signIn.session.access_token;
   }
 
   if (!isLocalSupabase) {
@@ -91,15 +93,19 @@ async function getAccessToken() {
   if (!data.session?.access_token) {
     throw new Error('Sign-up did not return a session (email confirmation may be required)');
   }
-  return { token: data.session.access_token, userId: data.user.id };
+  return data.session.access_token;
 }
 
-async function cleanup(userId, familyId, token) {
-  if (familyId && token) {
-    await api(`/api/family/details/${familyId}`, { method: 'DELETE', token });
-  }
-  if (userId && supabaseAdmin) {
-    await supabaseAdmin.auth.admin.deleteUser(userId);
+async function cleanup(familyId, token) {
+  try {
+    if (familyId && token) {
+      await api(`/api/family/details/${familyId}`, { method: 'DELETE', token });
+    }
+  } finally {
+    for (const userId of createdUserIds) {
+      const { error } = await supabaseAdmin.auth.admin.deleteUser(userId);
+      if (error) console.error(`Could not delete test user ${userId}: ${error.message}`);
+    }
   }
 }
 
@@ -113,12 +119,11 @@ async function main() {
   const unauthCleanup = await api('/api/cleanup-duplicates', { method: 'POST' });
   assert(unauthCleanup.status === 401, `Expected 401 for unauthenticated cleanup, got ${unauthCleanup.status}`);
 
-  let userId;
   let familyId;
   let token;
 
   try {
-    ({ token, userId } = await getAccessToken());
+    token = await getAccessToken();
 
     const fakeClientCode = 'ABC123';
     const create = await api('/api/families', {
@@ -150,7 +155,6 @@ async function main() {
 
     const secondUserEmail = `cursor-test-2-${Date.now()}@example.invalid`;
     let secondToken;
-    let secondUserId;
 
     if (supabaseAdmin) {
       const { data, error } = await supabaseAdmin.auth.admin.createUser({
@@ -159,7 +163,7 @@ async function main() {
         email_confirm: true,
       });
       if (error) throw error;
-      secondUserId = data.user.id;
+      createdUserIds.push(data.user.id);
       const { data: signIn, error: signInError } = await supabase.auth.signInWithPassword({
         email: secondUserEmail,
         password: testPassword,
@@ -183,8 +187,6 @@ async function main() {
         'Join response should include family.name',
       );
       console.log(`Second user joined family "${joinAsMember.json.family.name}"`);
-
-      await cleanup(secondUserId, null, null);
     }
 
     const authCleanup = await api('/api/cleanup-duplicates', {
@@ -196,7 +198,7 @@ async function main() {
 
     console.log('All integration checks passed.');
   } finally {
-    await cleanup(userId, familyId, token);
+    await cleanup(familyId, token);
   }
 }
 

@@ -106,7 +106,7 @@ export async function fetchGroceryItemsForFamily(database: Database, familyId: s
   return resolveGroceryRows(database, familyId, rows);
 }
 
-async function fetchGroceryHistoryForFamily(database: Database, familyId: string, limit = 100) {
+async function fetchGroceryHistoryForFamily(database: Database, familyId: string) {
   const rows = await database
     .select(groceryColumns)
     .from(groceryItems)
@@ -118,7 +118,7 @@ async function fetchGroceryHistoryForFamily(database: Database, familyId: string
       ),
     ))
     .orderBy(desc(groceryItems.completedAt), desc(groceryItems.archivedAt), desc(groceryItems.addedAt))
-    .limit(limit);
+    .limit(100);
 
   return resolveGroceryRows(database, familyId, rows);
 }
@@ -146,7 +146,6 @@ export async function handleGetGroceryItemsByFamily(req: ApiRequest, res: ApiRes
   const database = await getDatabase();
   logApiStage(req, 'database_ready', databaseStartedAt);
 
-  // Verify user is a member of the requested family
   const membershipStartedAt = Date.now();
   await getUserFamilyMembership(database, user.id, familyId);
   logApiStage(req, 'membership_query', membershipStartedAt);
