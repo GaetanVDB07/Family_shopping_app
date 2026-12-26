@@ -12,7 +12,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
-    ? [['line'], ['html', { open: 'never', outputFolder: 'output/playwright/report' }]]
+    ? [['list'], ['html', { open: 'never', outputFolder: 'output/playwright/report' }]]
     : 'line',
   outputDir: 'output/playwright/results',
   use: {
