@@ -96,7 +96,8 @@ async function readShopping(db: Database, familyId: string, userId: string) {
                 AND store = ANY(${activeStoreKeys})
                 AND (source = 'receipt' OR observed_on >= current_date - 31)
             ) prices
-            WINDOW batch AS (PARTITION BY store, product_key, observed_on, source, created_at)
+            -- Sort each store's batches by date and timestamp before comparing product text.
+            WINDOW batch AS (PARTITION BY store, observed_on, created_at, product_key, source)
             ORDER BY store, lower(name), product_key, (source = 'receipt') DESC, observed_on DESC, created_at DESC, id DESC
           ) latest
         ) hints WHERE consistent AND reliable), '[]') AS "priceHints",
