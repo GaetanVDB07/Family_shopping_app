@@ -18,8 +18,14 @@ and the stable Supabase CLI. The launcher resets the verified local database by
 default. Set `LOCAL_E2E_WORKDIR` to a separate disposable project as described
 in the [deployment guide](../docs/DEPLOYMENT.md).
 
-On a fresh GitHub-hosted Ubuntu 26.04 Arm runner the release workflow starts
-three tasks at the same time.
+The [release workflow](../.github/workflows/e2e.yml) starts downloading the four
+Supabase images during checkout on GitHub's Ubuntu 26.04 Arm runner. A missed
+download logs a warning. The CLI still has to start every service. When
+upgrading the CLI, update the image digests from its
+[service manifest](https://github.com/supabase/cli/blob/v3.8.0/packages/stack/src/Artifacts.ts)
+and verify the database major version.
+
+After Node setup the launcher starts three tasks together.
 
 - Install the project with `npm ci`, then use its Playwright CLI to download
   Chromium's headless shell and FFmpeg.
@@ -38,8 +44,11 @@ system packages are slow.
 Only Postgres, Auth, REST and Realtime are needed. When adding a test that uses
 another service, update the exclusions in `run-local-e2e.mjs`. The six browser
 workers share this stack, so each test needs isolated accounts and family data.
-Keep the connectivity scenario early in discovery order so its automatic retry
-can run alongside the other flows.
+The connectivity scenario starts early so its automatic retry can run alongside
+the other flows. The two screen checks run next, leaving short tests to fill
+free slots. Check the per-test durations in the job log when adding new files.
+The Node compilation cache lives in the job's temporary directory and is
+discarded with the runner.
 
 ### Auth email safety (`test-family-setup-flow.mjs`)
 
