@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { familyMembers, families } from '../../shared/schema.js';
 import { authenticateUser, getSupabaseServiceClient } from './auth.js';
-import { getDatabase, pingDatabase, type Database, type Transaction } from './database.js';
+import { getDatabase, type Database, type Transaction } from './database.js';
 import { countFamilyAdmins, countFamilyMembers, rotateInvitation } from './family-lock.js';
 import { assertCronAuthorized, HttpError, isProduction, type ApiRequest, type ApiResponse } from './http.js';
 
@@ -10,8 +10,8 @@ import { assertCronAuthorized, HttpError, isProduction, type ApiRequest, type Ap
 export async function handleKeepalive(req: ApiRequest, res: ApiResponse) {
   assertCronAuthorized(req);
 
-  // Ensure DB client is initialized and touch Postgres
-  const database = await pingDatabase();
+  const database = await getDatabase();
+  await database.execute(sql`select 1`);
 
   // Only an authenticated cron call may retry deletion, even in development.
   if (process.env.CRON_SECRET) {
@@ -80,7 +80,7 @@ export async function handleDeleteAccount(req: ApiRequest, res: ApiResponse) {
   }
 
   const database = await getDatabase();
-  const result = await database.transaction(async (tx) => {
+  await database.transaction(async (tx) => {
     await lockAccount(tx, user.id);
     // Acquire family locks in deterministic order, then re-read membership
     // roles in a new statement after concurrent departures/transfers commit.
@@ -94,12 +94,10 @@ export async function handleDeleteAccount(req: ApiRequest, res: ApiResponse) {
       role: familyMembers.role,
     }).from(familyMembers).where(eq(familyMembers.userId, user.id));
 
-    let familiesDeleted = 0;
     for (const { familyId, role } of memberships) {
       if (role !== 'admin') continue;
       if (!await countFamilyMembers(tx, familyId, { excludeUserId: user.id })) {
         await tx.delete(families).where(eq(families.id, familyId));
-        familiesDeleted += 1;
       } else if (!await countFamilyAdmins(tx, familyId, { excludeUserId: user.id })) {
         throw new HttpError(409, 'Cannot delete account while you are the only admin of a family with other members. Transfer admin role or remove other members first.');
       } else {
@@ -107,9 +105,7 @@ export async function handleDeleteAccount(req: ApiRequest, res: ApiResponse) {
       }
     }
 
-    const removed = await tx.delete(familyMembers)
-      .where(eq(familyMembers.userId, user.id))
-      .returning({ familyId: familyMembers.familyId });
+    await tx.delete(familyMembers).where(eq(familyMembers.userId, user.id));
 
     if (service) {
       // Preserve shared shopping history without continuing to display the
@@ -124,7 +120,6 @@ export async function handleDeleteAccount(req: ApiRequest, res: ApiResponse) {
         VALUES (${user.id}, now()) ON CONFLICT DO NOTHING
       `);
     }
-    return { familiesDeleted, membershipsRemoved: removed.length };
   });
 
   if (service) {
@@ -134,16 +129,10 @@ export async function handleDeleteAccount(req: ApiRequest, res: ApiResponse) {
       console.error('Supabase account deletion incomplete, queued for retry');
       return res.status(202).json({
         message: 'Your account data was removed. Sign-in deletion is pending and will be retried automatically.',
-        ...result,
-        supabaseUserDeleted: false,
         deletionPending: true,
       });
     }
   }
 
-  return res.status(200).json({
-    message: 'Account deleted successfully',
-    ...result,
-    supabaseUserDeleted: Boolean(service),
-  });
+  return res.status(200).json({ message: 'Account deleted successfully' });
 }

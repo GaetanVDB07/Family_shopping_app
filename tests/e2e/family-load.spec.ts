@@ -1,34 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { createClient } from '@supabase/supabase-js';
-
-const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
-const local = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/;
-if (!SUPABASE_URL || !local.test(SUPABASE_URL) || !SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_ANON_KEY) {
-  throw new Error('The shopping load test requires local Supabase.');
-}
-const auth = { persistSession: false, autoRefreshToken: false };
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth });
+import { admin, assertLocal, createShopper } from './local';
 
 test('simultaneous shoppers see every write and resolve conflicting edits', async ({ request, baseURL }, info) => {
   test.setTimeout(120_000);
-  if (!baseURL || !local.test(baseURL)) throw new Error('A local test server is required.');
-  const shoppers: { id: string; headers: { Authorization: string } }[] = [];
+  assertLocal(baseURL);
+  const shoppers: Awaited<ReturnType<typeof createShopper>>[] = [];
   const users: string[] = [];
   const times: number[] = [];
   const count = Number(process.env.E2E_SHOPPERS ?? 6);
   if (!Number.isInteger(count) || count < 2 || count > 20) throw new Error('Use 2 to 20 local shoppers');
   try {
     for (let i = 0; i < count; i++) {
-      const email = 'load-' + randomUUID() + '@example.invalid';
-      const password = randomUUID();
-      const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-      if (error) throw error;
-      users.push(data.user.id);
-      const client = createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!, { auth });
-      const login = await client.auth.signInWithPassword({ email, password });
-      if (login.error) throw login.error;
-      shoppers.push({ id: data.user.id, headers: { Authorization: 'Bearer ' + login.data.session.access_token } });
+      const shopper = await createShopper();
+      users.push(shopper.id);
+      shoppers.push(shopper);
     }
     const creation = await request.post('/api/families', { headers: shoppers[0].headers, data: { name: 'Samen' } });
     expect(creation.status()).toBe(201);
