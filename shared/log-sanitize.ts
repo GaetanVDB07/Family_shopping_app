@@ -1,10 +1,3 @@
-const SENSITIVE_HEADER_KEYS = new Set([
-  'authorization',
-  'cookie',
-  'x-api-key',
-  'x-cron-secret',
-]);
-
 const SENSITIVE_BODY_KEYS = new Set([
   'password',
   'token',
@@ -17,21 +10,6 @@ const SENSITIVE_BODY_KEYS = new Set([
   'useremail',
   'email',
 ]);
-
-export function sanitizeHeadersForLog(headers: Record<string, unknown> = {}) {
-  const sanitized: Record<string, unknown> = {};
-
-  for (const [key, value] of Object.entries(headers)) {
-    if (SENSITIVE_HEADER_KEYS.has(key.toLowerCase())) {
-      sanitized[key] = '[REDACTED]';
-      continue;
-    }
-
-    sanitized[key] = value;
-  }
-
-  return sanitized;
-}
 
 export const DEV_API_SLOW_REQUEST_MS = 500;
 

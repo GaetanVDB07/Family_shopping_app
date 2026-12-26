@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { brusselsDate } from "../../shared/product.js";
+import { purchaseDay } from "../../shared/api-validation.js";
 import { adjustmentTotal, maxReceiptBase64, type Ticket } from "../../shared/receipt.js";
 import { matchReceiptBranch } from "../../shared/receipt-branch.js";
 import { priceKey, productKey } from "../../shared/receipt-matching.js";
@@ -136,7 +136,6 @@ function review(data: z.infer<typeof extraction>): Ticket {
   const unsure = new Set(data.uncertainFields);
   const chain = unsure.has("chain") ? undefined : data.chain ?? undefined;
   const branch = chain && data.branch ? matchReceiptBranch(chain, data.branch, directoryStores) : {};
-  const day = z.iso.date().safeParse(unsure.has("day") ? null : data.day);
   const total = !unsure.has("total") && data.total && data.total > 0 && data.total <= 99_999_999 ? data.total : undefined;
   const repeated = repeatedPortions(data.items);
   const lines = data.items.map(item => {
@@ -165,7 +164,7 @@ function review(data: z.infer<typeof extraction>): Ticket {
       ...(variableWeight && { variableWeight: true }) };
   });
   return {
-    day: day.success && day.data >= "1900-01-01" && day.data <= brusselsDate() ? day.data : "",
+    day: purchaseDay.safeParse(unsure.has("day") ? null : data.day).data ?? "",
     chain, total, lines,
     ...(data.adjustments.length && { adjustments: data.adjustments }),
     ...(unsure.has("branch") || (!chain && data.branch)
@@ -262,8 +261,7 @@ function reconcile(data: z.infer<typeof extraction>, first: Ticket, second: z.in
   });
   if (candidate.lines[index].warning || sum(candidate) !== first.total) return first;
   candidate.lines[index].rechecked = true;
-  const date = z.iso.date().safeParse(second.day);
-  if (!first.day && date.success && date.data >= "1900-01-01" && date.data <= brusselsDate()) candidate.day = date.data;
+  if (!first.day) candidate.day = purchaseDay.safeParse(second.day).data ?? "";
   return candidate;
 }
 
@@ -298,14 +296,14 @@ export async function handleReceiptScan(req: ApiRequest, res: ApiResponse, id: s
   }
   // Repeated rows are real purchases. Keep every occurrence, but don't
   // automatically trust two different ordinary prices for the same pack.
+  const ordinary = ticket.lines.filter(line => !line.variableWeight && !line.discounted && !line.warning);
   const amounts = new Map<string, Set<number>>();
-  for (const line of ticket.lines) {
-    if (line.variableWeight || line.discounted || line.warning) continue;
+  for (const line of ordinary) {
     const key = priceKey(line.name);
     amounts.set(key, (amounts.get(key) ?? new Set()).add(line.cents));
   }
-  for (const line of ticket.lines) {
-    if (!line.variableWeight && !line.discounted && !line.warning && (amounts.get(priceKey(line.name))?.size ?? 0) > 1) {
+  for (const line of ordinary) {
+    if ((amounts.get(priceKey(line.name))?.size ?? 0) > 1) {
       line.warning = "Verschillende prijzen voor hetzelfde product";
     }
   }

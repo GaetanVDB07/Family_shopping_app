@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { request } from './helpers/api-request';
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -57,9 +58,6 @@ function rowsFor(selectedFields?: Record<string, unknown>) {
       createdAt: new Date('2026-01-02T00:00:00.000Z'),
     }];
   }
-  if ('userName' in selectedFields) {
-    return [{ userId: 'user-1', userName: 'User One', userEmail: 'user1@test.dev' }];
-  }
   return [];
 }
 
@@ -70,7 +68,6 @@ function selectBuilder(selectedFields?: Record<string, unknown>) {
     innerJoin() { return this; },
     where() { return this; },
     orderBy() { return this; },
-    limit() { return this; },
     then(resolve: (value: unknown[]) => unknown, reject: (reason?: unknown) => unknown) {
       dbState.queries++;
       return Promise.resolve(rows).then(resolve, reject);
@@ -81,27 +78,6 @@ function selectBuilder(selectedFields?: Record<string, unknown>) {
 vi.mock('drizzle-orm/node-postgres', () => ({
   drizzle: () => ({ select: selectBuilder, $count: () => 3 }),
 }));
-
-async function request(url = '/api/bootstrap') {
-  const { default: handler } = await import('../api/index.js');
-  const req = {
-    method: 'GET',
-    url,
-    headers: { authorization: 'Bearer test-token', host: 'localhost' },
-  };
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) { this.headers[name] = value; return this; },
-    status(code: number) { this.statusCode = code; return this; },
-    json(data: unknown) { this.body = data; return this; },
-    end() { return this; },
-  };
-
-  await handler(req, res);
-  return res;
-}
 
 // The first load of the API takes seconds; keep it out of the first test's time limit.
 beforeAll(() => import('../api/index.js'), 60_000);
@@ -118,7 +94,7 @@ describe('authenticated app bootstrap', () => {
   });
 
   it('returns a complete empty bootstrap payload for users without a family', async () => {
-    const res = await request();
+    const res = await request('GET', '/api/bootstrap');
 
     expect(res.statusCode).toBe(200);
     expect(dbState.queries).toBe(1);
@@ -136,7 +112,7 @@ describe('authenticated app bootstrap', () => {
   it('returns family membership and its grocery list in the same response', async () => {
     dbState.hasFamily = true;
 
-    const res = await request();
+    const res = await request('GET', '/api/bootstrap');
 
     expect(res.statusCode).toBe(200);
     expect(dbState.queries).toBe(2);
@@ -152,7 +128,7 @@ describe('authenticated app bootstrap', () => {
   it('reads the family list and member counts in one query', async () => {
     dbState.hasFamily = true;
 
-    const res = await request('/api/user/families');
+    const res = await request('GET', '/api/user/families');
 
     expect(res.statusCode).toBe(200);
     expect(dbState.queries).toBe(1);
@@ -163,7 +139,7 @@ describe('authenticated app bootstrap', () => {
   it('does not disclose invitation fields to ordinary members', async () => {
     dbState.hasFamily = true;
     dbState.role = 'member';
-    const res = await request();
+    const res = await request('GET', '/api/bootstrap');
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ families: [{ code: '', familyCode: '' }] });
     expect(JSON.stringify(res.body)).not.toContain('123456');

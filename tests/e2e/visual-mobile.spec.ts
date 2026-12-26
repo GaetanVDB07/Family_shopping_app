@@ -1,16 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { createClient } from '@supabase/supabase-js';
+import { admin, assertLocal, createShopper } from './local';
 
-const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
-const loopback = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/;
-if (!SUPABASE_URL || !loopback.test(SUPABASE_URL) || !SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_ANON_KEY) {
-  throw new Error('Mobile regression tests require local Supabase.');
-}
-const auth = { persistSession: false, autoRefreshToken: false };
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth });
 const fontStyles = [400, 500, 600, 700].map(weight => {
   const data = readFileSync(`node_modules/@fontsource/inter/files/inter-latin-${weight}-normal.woff2`, 'base64');
   return `@font-face { font-family: Fixture; font-weight: ${weight}; src: url(data:font/woff2;base64,${data}); }`;
@@ -32,7 +24,7 @@ test.use({ timezoneId: 'Europe/Brussels', locale: 'nl-BE', deviceScaleFactor: 1 
 for (const [theme, width] of [['light', 320], ['dark', 390]] as const) {
   test(`accessible mobile shopping at ${width}px in ${theme} mode`, async ({ page, request, baseURL }, info) => {
     test.setTimeout(75_000);
-    if (!baseURL || !loopback.test(baseURL)) throw new Error('A local test server is required.');
+    assertLocal(baseURL);
     await page.setViewportSize({ width, height: 740 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.addInitScript(value => localStorage.setItem('theme', value), theme);
@@ -70,21 +62,9 @@ for (const [theme, width] of [['light', 320], ['dark', 390]] as const) {
       expect(icons).toEqual([[192, 192], [512, 512], [512, 512], [180, 180]]);
     }
 
-    const email = `visual-${randomUUID()}@example.invalid`;
-    const password = randomUUID();
-    const { data: created, error } = await admin.auth.admin.createUser({
-      email, password, email_confirm: true, user_metadata: { name: 'Sam' },
-    });
-    if (error) throw error;
-    const userId = created.user.id;
+    const { id: userId, email, password, headers } = await createShopper('Sam');
     try {
-      const client = createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!, { auth });
-      const login = await client.auth.signInWithPassword({ email, password });
-      if (login.error) throw login.error;
-      const family = await request.post('/api/families', {
-        headers: { Authorization: `Bearer ${login.data.session.access_token}` },
-        data: { name: 'Familie De Smet' },
-      });
+      const family = await request.post('/api/families', { headers, data: { name: 'Familie De Smet' } });
       expect(family.status()).toBe(201);
       const row = {
         family_id: (await family.json()).family.id, completed: false,

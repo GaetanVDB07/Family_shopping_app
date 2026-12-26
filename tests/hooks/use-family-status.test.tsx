@@ -144,26 +144,17 @@ describe("useFamilyStatus readiness", () => {
   });
 
   it("rejects an unauthorized family response instead of returning an empty list", async () => {
-    let queryOptions: { queryFn: (context: { signal: AbortSignal }) => Promise<unknown> } | undefined;
-    mocks.useQuery.mockImplementation((options) => {
-      queryOptions = options;
-      return queryResult();
-    });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 401 }));
 
     renderHook(() => useFamilyStatus());
 
-    await expect(queryOptions?.queryFn({ signal: new AbortController().signal })).rejects.toThrow(
+    const { queryFn } = mocks.useQuery.mock.calls[0][0];
+    await expect(queryFn({ signal: new AbortController().signal })).rejects.toThrow(
       "Je sessie kon niet worden gecontroleerd",
     );
   });
 
   it("loads bootstrap data and seeds the primary grocery-list query", async () => {
-    let queryOptions: { queryFn: (context: { signal: AbortSignal }) => Promise<unknown> } | undefined;
-    mocks.useQuery.mockImplementation((options) => {
-      queryOptions = options;
-      return queryResult();
-    });
     const bootstrapData = {
       families: [{ familyId: "family-1" }],
       primaryFamilyId: "family-1",
@@ -175,7 +166,8 @@ describe("useFamilyStatus readiness", () => {
     }));
 
     renderHook(() => useFamilyStatus());
-    await expect(queryOptions?.queryFn({ signal: new AbortController().signal })).resolves.toMatchObject(bootstrapData);
+    const { queryFn } = mocks.useQuery.mock.calls[0][0];
+    await expect(queryFn({ signal: new AbortController().signal })).resolves.toMatchObject(bootstrapData);
 
     expect(fetch).toHaveBeenCalledWith(
       "/api/bootstrap",

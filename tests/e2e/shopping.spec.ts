@@ -1,30 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { expect, test } from '@playwright/test';
-import { createClient } from '@supabase/supabase-js';
-
-const url = process.env.SUPABASE_URL ?? '';
-const anon = process.env.SUPABASE_ANON_KEY ?? '';
-const service = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
-const local = /^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/;
-if (!local.test(url) || !anon || !service) throw new Error('Shopping tests require local Supabase.');
-const options = { auth: { persistSession: false, autoRefreshToken: false } };
-const admin = createClient(url, service, options);
+import { admin, assertLocal, createShopper } from './local';
 
 test('lists isolate bulk operations and preserve family purchase history', async ({ request, baseURL }) => {
-  if (!baseURL || !local.test(baseURL)) throw new Error('Use a local app server.');
+  assertLocal(baseURL);
   test.setTimeout(90_000);
   const users: string[] = [];
   async function shopper() {
-    const email = 'shopping-' + randomUUID() + '@example.invalid';
-    const password = randomUUID();
-    const account = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-    if (account.error) throw account.error;
-    users.push(account.data.user.id);
-    const client = createClient(url, anon, options);
-    const session = await client.auth.signInWithPassword({ email, password });
-    if (session.error) throw session.error;
-    const headers = { Authorization: 'Bearer ' + session.data.session.access_token };
+    const { id, headers } = await createShopper();
+    users.push(id);
     return async (method: string, path: string, data?: object, status = 200) => {
       const result = await request.fetch('/api/' + path, { method, headers, data });
       expect(result.status(), method + ' ' + path).toBe(status);
@@ -116,13 +101,15 @@ test('lists isolate bulk operations and preserve family purchase history', async
         })),
       });
     }
-    expect((await read()).storePrices.some((entry: { store: string }) => entry.store === 'ALDI')).toBe(true);
+    const snapshot = (await read()).storePrices;
+    expect(snapshot.some((entry: { store: string }) => entry.store === 'ALDI')).toBe(true);
     const history = (data: object) => member('POST', shopping + '/prices', data);
     const scope = { store: branch.sparStore, search: '' };
     const ids = new Set<string>();
     let before = null;
     do {
       const page = await history({ ...scope, before });
+      if (!before) expect(snapshot.filter((entry: { store: string }) => entry.store === scope.store)).toEqual(page.prices);
       for (const row of page.prices) {
         expect(ids.has(row.id)).toBe(false);
         ids.add(row.id);
@@ -242,7 +229,7 @@ test('lists isolate bulk operations and preserve family purchase history', async
     const old = { ...paid, day: '2025-01-02', totalCents: 299,
       lines: [{ name: 'Eieren', cents: 299, discounted: false, barcode: null }] };
     await owner('POST', shopping, { ...old, lines: [{ ...old.lines[0], matchId: fresh.id }] }, 409);
-    await write(old);
+    expect((await write(old)).storePrices).toContainEqual(expect.objectContaining({ name: 'Eieren', day: old.day }));
     expect(await owner('GET', 'grocery-items/' + familyId)).toContainEqual(expect.objectContaining({ id: fresh.id, completed: false }));
     const tomatoes = { name: 'Tomaten', barcode: null, discounted: false, cents: 165 };
     const weighed = await write({ ...receipt, day, lines: [tomatoes, { ...tomatoes, cents: 201 }] });
@@ -282,6 +269,9 @@ test('lists isolate bulk operations and preserve family purchase history', async
     ]));
     const next = await write({ ...receipt, day, totalCents: 702, lines: [weighted, weighted] });
     expect(next.priceHints).toContainEqual(expect.objectContaining({ name: weighted.name, cents: 351 }));
+    // Only spellings from consistent batches return after the newer receipt.
+    expect(next.priceHints).toContainEqual(expect.objectContaining({ name: coffee.name, cents: 535 }));
+    expect(next.priceHints).not.toContainEqual(expect.objectContaining({ name: 'KOFFIE LOS' }));
     expect(next.receipts).toContainEqual(expect.objectContaining({ day, store: 'ALDI', totalCents: 702 }));
     expect((await history({ store: 'ALDI', search: weighted.name })).prices).toHaveLength(1);
 
@@ -342,6 +332,24 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect(revised.receipts).toHaveLength(saved.receipts.length + 1);
     expect(revised.receipts).toContainEqual({ id: legacy, day, store: 'ALDI', totalCents: 405, revision: 1 });
     expect(revised.storePrices).toEqual(saved.storePrices);
+
+    // A paid ticket repeats a full day of imported prices. Paging past it
+    // must skip the older copies and still see the day beyond the next page.
+    const storePage = { store: 'SPAR', search: '' };
+    const imported = { ...receipt, store: storePage.store, day: '2025-01-03',
+      lines: Array.from({ length: 30 }, (_, i) => ({ name: 'Pasta ' + i, barcode: null, cents: 100, discounted: false })),
+    };
+    await write({ ...price, store: storePage.store, day: '2025-01-01', name: 'Oude kaas' });
+    await write({ ...imported, day: '2025-01-02' });
+    await write(imported);
+    await write({ ...imported, totalCents: 3000 });
+    const firstPage = await history(storePage);
+    expect(firstPage.next?.day).toBe(imported.day);
+    const secondPage = await history({ ...storePage, before: firstPage.next });
+    expect(secondPage.prices.map((row: { day: string }) => row.day)).toEqual(Array(30).fill('2025-01-02'));
+    expect(secondPage.next?.day).toBe('2025-01-02');
+    const lastPage = await history({ ...storePage, before: secondPage.next });
+    expect(lastPage).toMatchObject({ prices: [{ name: 'Oude kaas' }], next: null });
 
     // A portion belongs to the receipt but must never become a fixed package price.
     const portion = { name: 'Biefstuk', barcode: '12345678', discounted: false, cents: 460, variableWeight: true };

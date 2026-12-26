@@ -26,33 +26,18 @@ describe('useCurrentFamily', () => {
     ...overrides,
   });
 
+  const mockFamilies = (...allFamilies: UserFamilyMembership[]) =>
+    mockedUseFamilyStatus.mockReturnValue({ allFamilies, familiesLoading: false } as any);
+
   beforeEach(() => {
     vi.resetAllMocks();
     localStorage.clear();
-    mockedUseAuth.mockReturnValue({
-      user: { id: 'user-1', email: 'user1@test.dev' } as any,
-      session: null,
-      loading: false,
-      isPasswordRecovery: false,
-      signUp: vi.fn(),
-      signIn: vi.fn(),
-      signOut: vi.fn(),
-      resetPasswordForEmail: vi.fn(),
-      updatePassword: vi.fn(),
-    });
+    mockedUseAuth.mockReturnValue({ user: { id: 'user-1' } } as any);
   });
 
   it('loads the stored family for the active user', () => {
     localStorage.setItem('currentFamilyId:user-1', 'family-42');
-    mockedUseFamilyStatus.mockReturnValue({
-      allFamilies: [buildFamily(), buildFamily({ familyId: 'family-42' })],
-      familiesLoading: false,
-      hasFamilies: true,
-      familyMembership: null,
-      loading: false,
-      error: null,
-      hasFamily: true,
-    });
+    mockFamilies(buildFamily(), buildFamily({ familyId: 'family-42' }));
 
     const { result } = renderHook(() => useCurrentFamily());
 
@@ -61,15 +46,7 @@ describe('useCurrentFamily', () => {
   });
 
   it('automatically selects the first family when none stored', () => {
-    mockedUseFamilyStatus.mockReturnValue({
-      allFamilies: [buildFamily({ familyId: 'family-99' })],
-      familiesLoading: false,
-      hasFamilies: true,
-      familyMembership: null,
-      loading: false,
-      error: null,
-      hasFamily: true,
-    });
+    mockFamilies(buildFamily({ familyId: 'family-99' }));
 
     const { result } = renderHook(() => useCurrentFamily());
 
@@ -80,15 +57,7 @@ describe('useCurrentFamily', () => {
   it('clears the stored family when none are available', () => {
     localStorage.setItem('currentFamilyId:user-1', 'family-100');
 
-    mockedUseFamilyStatus.mockReturnValue({
-      allFamilies: [],
-      familiesLoading: false,
-      hasFamilies: false,
-      familyMembership: null,
-      loading: false,
-      error: null,
-      hasFamily: false,
-    });
+    mockFamilies();
 
     const { result } = renderHook(() => useCurrentFamily());
 
@@ -97,15 +66,7 @@ describe('useCurrentFamily', () => {
   });
 
   it('updates storage when updating the current family manually', () => {
-    mockedUseFamilyStatus.mockReturnValue({
-      allFamilies: [buildFamily({ familyId: 'family-1' }), buildFamily({ familyId: 'family-2' })],
-      familiesLoading: false,
-      hasFamilies: true,
-      familyMembership: null,
-      loading: false,
-      error: null,
-      hasFamily: true,
-    });
+    mockFamilies(buildFamily({ familyId: 'family-1' }), buildFamily({ familyId: 'family-2' }));
 
     const { result } = renderHook(() => useCurrentFamily());
 

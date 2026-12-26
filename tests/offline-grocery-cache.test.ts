@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GroceryItem } from "@shared/schema";
 import {
   getCachedGroceryItems,
   purgeAllOfflineData,
@@ -8,22 +7,7 @@ import {
   setCachedGroceryItems,
 } from "@/lib/offline-grocery-cache";
 import { enqueueGroceryMutation, getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
-
-function groceryItem(overrides: Partial<GroceryItem> = {}): GroceryItem {
-  return {
-    id: 1,
-    name: "Melk",
-    quantity: null,
-    unit: null,
-    notes: null,
-    completed: false,
-    addedBy: "user-1",
-    familyId: "family-1",
-    addedAt: new Date("2026-06-18T10:00:00.000Z"),
-    createdAt: new Date("2026-06-18T10:00:00.000Z"),
-    ...overrides,
-  };
-}
+import { groceryItem } from "./helpers/grocery-item";
 
 describe("offline grocery cache", () => {
   beforeEach(() => {
@@ -32,8 +16,9 @@ describe("offline grocery cache", () => {
 
   it("stores and reads grocery items per family", () => {
     setCachedGroceryItems("family-1", [groceryItem({ id: 1 })], "user-1");
+    // Snapshots from older app versions have no position yet.
     setCachedGroceryItems("family-2", [
-      groceryItem({ id: 2, familyId: "family-2", name: "Brood" }),
+      groceryItem({ id: 2, familyId: "family-2", name: "Brood", sortOrder: undefined }),
     ], "user-1");
 
     expect(getCachedGroceryItems("family-1", "user-1")).toEqual([
@@ -44,7 +29,7 @@ describe("offline grocery cache", () => {
       }),
     ]);
     expect(getCachedGroceryItems("family-2", "user-1")).toEqual([
-      expect.objectContaining({ id: 2, name: "Brood" }),
+      expect.objectContaining({ id: 2, name: "Brood", sortOrder: 0 }),
     ]);
   });
 

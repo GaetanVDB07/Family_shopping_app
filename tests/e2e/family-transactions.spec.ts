@@ -1,30 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { createClient } from '@supabase/supabase-js';
-
-const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
-const loopback = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/;
-if (!SUPABASE_URL || !loopback.test(SUPABASE_URL) || !SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_ANON_KEY) {
-  throw new Error('The family transaction tests require a local Supabase instance.');
-}
-const auth = { persistSession: false, autoRefreshToken: false };
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth });
+import { admin, assertLocal, createShopper } from './local';
 
 test('serializes offline creates, invite revocation, transfers and departures', async ({ request, baseURL }) => {
-  if (!baseURL || !loopback.test(baseURL)) throw new Error('A local test server is required.');
+  assertLocal(baseURL);
   const users: string[] = [];
   async function shopper() {
-    const email = `family-test-${randomUUID()}@example.invalid`;
-    const password = `Local-9!${randomUUID()}`;
-    const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-    if (error) throw error;
-    users.push(created.user.id);
-    const client = createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!, { auth });
-    const session = await client.auth.signInWithPassword({ email, password });
-    if (session.error) throw session.error;
-    const headers = { Authorization: `Bearer ${session.data.session.access_token}` };
+    const { id: userId, headers } = await createShopper();
+    users.push(userId);
     return {
-      userId: created.user.id,
+      userId,
       get: (path: string) => request.get(`/api/${path}`, { headers }),
       post: (path: string, data: object) => request.post(`/api/${path}`, { headers, data }),
       remove: (path: string) => request.delete(`/api/${path}`, { headers }),
