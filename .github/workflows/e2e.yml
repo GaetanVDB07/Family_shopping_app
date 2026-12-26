@@ -12,7 +12,7 @@ on:
 jobs:
   release-flow:
     name: Local Supabase release flow
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     steps:
       - name: Checkout repository
@@ -27,7 +27,6 @@ jobs:
       - name: Install project and browser dependencies alongside Supabase and run the release flow
         env:
           E2E_INSTALL_DEPENDENCIES: '1'
-          npm_config_prefer_offline: 'true'
         run: npm run test:e2e:local
 
       - name: Upload Playwright artifacts

@@ -4,15 +4,15 @@ const githubHosted = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER
 
 export default defineConfig({
   testDir: './tests/e2e',
-  // Start the real retry and long shopping flows first. Session tests can
-  // then use the remaining slots while the retry timer runs.
+  // Discovery order starts the real retry, both receipt flows, release, shared
+  // shopping and mobile shopping first. Short session tests fill freed slots.
   fullyParallel: false,
   workers: githubHosted ? 6 : 1,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
-    ? [[githubHosted ? 'list' : 'line'], ['html', { open: 'never', outputFolder: 'output/playwright/report' }]]
+    ? [['line'], ['html', { open: 'never', outputFolder: 'output/playwright/report' }]]
     : 'line',
   outputDir: 'output/playwright/results',
   use: {
