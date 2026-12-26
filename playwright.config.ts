@@ -4,8 +4,8 @@ const githubHosted = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER
 
 export default defineConfig({
   testDir: './tests/e2e',
-  // Keep each file in order. Schedule connectivity.spec.ts early so its
-  // 15-second retry overlaps the other files on the four-core hosted runner.
+  // Playwright discovers files by name. Start connectivity, receipt, release and
+  // shared shopping first so the real retry overlaps the three longest UI flows.
   fullyParallel: false,
   workers: githubHosted ? 4 : 1,
   timeout: 45_000,

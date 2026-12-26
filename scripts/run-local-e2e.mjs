@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import pg from 'pg';
 import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { migrate } from './migrate.mjs';
 import path from 'node:path';
 
@@ -141,4 +142,5 @@ await waitForLocalAuth(local.API_URL);
 console.log('Building the app against the local Supabase test project...');
 run(process.execPath, [process.env.npm_execpath, 'run', 'build'], { env });
 console.log('Running Playwright release flows...');
-npx(['--no-install', 'playwright', 'test', ...process.argv.slice(2)], { env });
+const playwright = fileURLToPath(import.meta.resolve('@playwright/test/cli'));
+run(process.execPath, [playwright, 'test', ...process.argv.slice(2)], { env });
