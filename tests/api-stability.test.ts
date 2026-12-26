@@ -30,7 +30,6 @@ vi.mock('pg', () => ({
 }));
 
 type FakeDbConfig = {
-  membershipCount?: number;
   membershipFamilyId?: string | null;
   role?: string;
   groceryItems?: Array<Record<string, unknown>>;
@@ -101,11 +100,6 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
           expect(query.params).toContain(false);
           this.rows = familyItems.filter((item) => !item.archivedAt && !item.completed);
         }
-        return this;
-      }
-
-      if (selectedFields && 'count' in selectedFields) {
-        this.rows = [{ count: fakeDbConfig.membershipCount ?? 1 }];
         return this;
       }
 
@@ -244,7 +238,6 @@ describe('API stability hardening', () => {
     process.env.SUPABASE_URL = 'http://supabase.test';
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
     fakeDbConfig = {
-      membershipCount: 1,
       membershipFamilyId: 'family-1',
       groceryItems: [
         { id: 1, name: 'Melk', familyId: 'family-1' },
@@ -292,15 +285,15 @@ describe('API stability hardening', () => {
     expect(fakeDb.transaction).toHaveBeenCalledOnce();
   });
 
-  it('requires familyId when creating grocery items for multi-family users (#74)', async () => {
-    fakeDbConfig.membershipCount = 2;
-
-    const res = await request('POST', '/api/grocery-items', { name: 'Melk' });
+  it.each([
+    ['POST', '/api/grocery-items', { name: 'Melk' }],
+    ['PATCH', '/api/grocery-items/10', { completed: true }],
+    ['DELETE', '/api/grocery-items/10', {}],
+  ])('requires familyId for %s %s (#74)', async (method, url, body) => {
+    const res = await request(method, url, body);
 
     expect(res.statusCode).toBe(400);
-    expect(res.body).toMatchObject({
-      message: 'familyId is required when you belong to multiple families',
-    });
+    expect(res.body).toEqual({ message: 'Familie-ID is verplicht' });
   });
 
   it('rejects invalid join code format (#75)', async () => {

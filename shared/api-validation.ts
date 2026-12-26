@@ -4,7 +4,7 @@ import { barcodePattern, brusselsDate } from "./product.js";
 import { branchChain, maxBranches, storePattern } from "./store-prices.js";
 import { retailers } from "./retailers.js";
 
-const FAMILY_ID = z.string().trim().min(1, "Familie-ID is verplicht").max(64);
+const FAMILY_ID = z.string("Familie-ID is verplicht").trim().min(1, "Familie-ID is verplicht").max(64);
 export const listIdSchema = z.uuid("Ongeldige lijst");
 const listId = listIdSchema.nullable().optional();
 const priceCents = z.int().min(0).max(999999).nullable().optional();
@@ -126,9 +126,7 @@ export const createGroceryItemRequestSchema = z.object({
   quantity: optionalTrimmedString(20).optional(),
   unit: optionalTrimmedString(20).optional(),
   notes: optionalTrimmedString(200).optional(),
-  familyId: FAMILY_ID.optional(),
-}).refine((data) => !data.clientMutationId || data.familyId, {
-  message: "Familie-ID is verplicht bij synchronisatie",
+  familyId: FAMILY_ID,
 });
 
 export const reorderGroceryItemsRequestSchema = z.object({
@@ -165,7 +163,7 @@ export const updateGroceryItemRequestSchema = z
     quantity: optionalTrimmedString(20).optional(),
     unit: optionalTrimmedString(20).optional(),
     notes: optionalTrimmedString(200).optional(),
-    familyId: FAMILY_ID.optional(),
+    familyId: FAMILY_ID,
   })
   .refine(
     (data) =>

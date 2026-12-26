@@ -2,7 +2,6 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 import { familyMembers, groceryItems, type GroceryItem, type FamilyMember } from '../../shared/schema.js';
 import { authenticateUser, type Shopper } from './auth.js';
 import { getDatabase, type Database } from './database.js';
-import { getUserFamilyMembership } from './grocery-lock.js';
 import { logApiStage, type ApiRequest, type ApiResponse } from './http.js';
 
 type GroceryRow = Omit<GroceryItem, 'addedBy'> & { addedByUserId: string };
@@ -159,23 +158,6 @@ async function fetchGroceryHistoryForFamily(database: Database, familyId: string
     .limit(limit);
 
   return resolveGroceryRows(database, familyId, rows);
-}
-
-export async function handleGetGroceryItems(req: ApiRequest, res: ApiResponse) {
-  const user = await authenticateUser(req);
-  const database = await getDatabase();
-  const requestUrl = new URL(req.url, 'http://localhost');
-  const familyId = requestUrl.searchParams.get('familyId');
-
-  const userFamily = await getUserFamilyMembership(database, user.id, familyId);
-
-  if (!userFamily) {
-    return res.status(404).json({ message: 'No family found' });
-  }
-
-  const items = await fetchGroceryItemsForFamily(database, userFamily.familyId);
-
-  return res.status(200).json(items);
 }
 
 export async function handleGetGroceryItemsByFamily(req: ApiRequest, res: ApiResponse, familyId: string) {
