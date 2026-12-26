@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
-  SWIPE_DELETE_WARNING_INTERVAL_MS,
   shouldShowSwipeDeleteWarning,
   recordSwipeDeleteWarningShown,
 } from '../client/src/lib/swipe-delete-warning'
@@ -18,18 +17,13 @@ describe('swipe-delete-warning', () => {
     expect(shouldShowSwipeDeleteWarning('user-1')).toBe(true)
   })
 
-  it('suppresses the warning within 60 minutes of recording', () => {
+  it('suppresses a warning only for the same shopper and for one hour', () => {
     const now = Date.now()
     recordSwipeDeleteWarningShown('user-1', now)
 
-    expect(shouldShowSwipeDeleteWarning('user-1', now + SWIPE_DELETE_WARNING_INTERVAL_MS - 1)).toBe(false)
-  })
-
-  it('shows the warning again once 60 minutes have passed', () => {
-    const now = Date.now()
-    recordSwipeDeleteWarningShown('user-1', now)
-
-    expect(shouldShowSwipeDeleteWarning('user-1', now + SWIPE_DELETE_WARNING_INTERVAL_MS)).toBe(true)
+    expect(shouldShowSwipeDeleteWarning('user-2', now)).toBe(true)
+    expect(shouldShowSwipeDeleteWarning('user-1', now + 3_599_999)).toBe(false)
+    expect(shouldShowSwipeDeleteWarning('user-1', now + 3_600_000)).toBe(true)
   })
 
   it('shows the warning when the stored value is corrupted', () => {
@@ -52,13 +46,5 @@ describe('swipe-delete-warning', () => {
     })
 
     expect(() => recordSwipeDeleteWarningShown('user-1')).not.toThrow()
-  })
-
-  it('tracks suppression per user', () => {
-    const now = Date.now()
-    recordSwipeDeleteWarningShown('user-1', now)
-
-    expect(shouldShowSwipeDeleteWarning('user-2', now)).toBe(true)
-    expect(shouldShowSwipeDeleteWarning('user-1', now)).toBe(false)
   })
 })

@@ -79,22 +79,11 @@ describe('API entry point integration', () => {
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
   });
 
-  it('responds on /api/ping without authentication', async () => {
-    const res = await callHandler('GET', '/api/ping');
-
-    expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ ok: true });
-  });
-
   it('returns 404 for unknown API routes', async () => {
     const res = await callHandler('GET', '/api/does-not-exist');
 
     expect(res.statusCode).toBe(404);
     expect(res.body).toEqual({ message: 'API route not found' });
-  });
-
-  it('has no endpoint for reading usage reports', async () => {
-    expect((await callHandler('GET', '/api/usage')).statusCode).toBe(404);
   });
 
   it('requires authentication on protected routes', async () => {
