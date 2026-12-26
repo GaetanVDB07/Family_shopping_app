@@ -1,12 +1,10 @@
 import type { GroceryItem } from "@shared/schema";
 import type { ShoppingData } from "@shared/shopping";
 import { brusselsDate, sameBarcode } from "@shared/product";
-import { recentPrice, recentPriceDays } from "@shared/store-prices";
 import { productKey } from "@shared/receipt-matching";
+import { recentPrice, recentPriceDays } from "@shared/store-prices";
 
 type Purchases = ShoppingData["purchases"];
-
-export const itemKey = productKey;
 
 const departments: [string, RegExp][] = [
   ["Huishouden", /\b(?:wasmiddel|waspoeder|afwas\w*|vaatwas\w*|schoonmaak\w*|vuilniszak\w*|wc[- ]?papier|toiletpapier|keukenrol\w*|batterij\w*|vuilzak\w*|poets\w*)\b/],
@@ -22,7 +20,7 @@ const departments: [string, RegExp][] = [
 ];
 
 export function categoryFor(name: string) {
-  const clean = itemKey(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const clean = productKey(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   return departments.find(([, match]) => match.test(clean))?.[0] ?? "Overig";
 }
 
@@ -35,17 +33,17 @@ export function isDue(lastAddedAt: string | null, now = new Date()) {
 }
 
 export function suggestions(items: GroceryItem[], history: GroceryItem[], purchases: Purchases, listId: string | null) {
-  const pending = new Set(items.filter(item => !item.completed).map(item => itemKey(item.name)));
+  const pending = new Set(items.filter(item => !item.completed).map(item => productKey(item.name)));
   const byName = new Map<string, { item: GroceryItem; frequency: number; time: number }>();
   const purchaseCounts = new Map<string, number>();
   for (const purchase of purchases) {
     if (purchase.listId !== listId) continue;
-    const key = itemKey(purchase.name);
+    const key = productKey(purchase.name);
     purchaseCounts.set(key, (purchaseCounts.get(key) ?? 0) + 1);
   }
   for (const item of history) {
     if ((item.listId ?? null) !== listId) continue;
-    const key = itemKey(item.name);
+    const key = productKey(item.name);
     if (pending.has(key)) continue;
     const time = new Date(item.completedAt ?? item.archivedAt ?? item.addedAt).getTime();
     const previous = byName.get(key);
@@ -65,15 +63,15 @@ export function suggestions(items: GroceryItem[], history: GroceryItem[], purcha
 
 // No amount, "1" and "1 stuk" are one piece. Packs stay separate from pieces.
 function amountKey({ quantity, unit }: { quantity?: string | null; unit?: string | null }) {
-  const measure = itemKey(unit ?? "").replace(/^(?:stuks?|st\.?)$/, "");
-  return [itemKey(quantity ?? "").replace(",", ".") || (measure ? "" : "1"), measure];
+  const measure = productKey(unit ?? "").replace(/^(?:stuks?|st\.?)$/, "");
+  return [productKey(quantity ?? "").replace(",", ".") || (measure ? "" : "1"), measure];
 }
 
 // Prices describe the whole line. A different amount, list or barcode is a
 // different comparison even when two products share the same display name.
 function priceKey(item: Pick<Purchases[number], "name" | "barcode" | "quantity" | "unit"> & { listId?: string | null }) {
   return JSON.stringify([item.listId ?? null,
-    item.barcode ? "code/" + item.barcode.padStart(14, "0") : "name/" + itemKey(item.name),
+    item.barcode ? "code/" + item.barcode.padStart(14, "0") : "name/" + productKey(item.name),
     ...amountKey(item)]);
 }
 

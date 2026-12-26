@@ -52,6 +52,8 @@ export interface GroceryConflict {
   entries: OfflineGroceryMutation[];
 }
 
+export type ConflictAction = "discard" | "retry" | "copy";
+
 export interface ReplayResult {
   replayed: number;
   remaining: number;
@@ -313,7 +315,7 @@ export function newTemporaryId() {
 // onto the displayed row and protect that new baseline on the next replay.
 // A missing/archived item is never reactivated; a copy needs an explicit choice.
 export async function resolveGroceryConflict(
-  conflict: GroceryConflict, action: "discard" | "retry" | "copy", server?: GroceryItem,
+  conflict: GroceryConflict, action: ConflictAction, server?: GroceryItem,
 ) {
   const { familyId, userId } = conflict.entries[0];
   return withQueueLock(queuePrefix(familyId, userId), async () => {

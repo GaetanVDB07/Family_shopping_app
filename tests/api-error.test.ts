@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   getApiErrorMessage,
-  maxLengthMessage,
   notifyMaxLengthLimit,
   parseApiErrorBody,
   toastApiError,
-  VALIDATION_ERROR_TOAST_DURATION,
 } from "../client/src/lib/api-error";
 
 describe("parseApiErrorBody", () => {
@@ -49,12 +47,6 @@ describe("getApiErrorMessage", () => {
   });
 });
 
-describe("maxLengthMessage", () => {
-  it("uses Dutch copy matching server validation", () => {
-    expect(maxLengthMessage(200)).toBe("Maximaal 200 tekens toegestaan");
-  });
-});
-
 describe("toastApiError", () => {
   it("shows parsed API messages for a short duration", () => {
     const toast = vi.fn();
@@ -64,7 +56,7 @@ describe("toastApiError", () => {
       title: "Fout",
       description: "Maximaal 200 tekens toegestaan",
       variant: "destructive",
-      duration: VALIDATION_ERROR_TOAST_DURATION,
+      duration: 2500,
     });
   });
 });
@@ -79,6 +71,7 @@ describe("notifyMaxLengthLimit", () => {
     notifyMaxLengthLimit(toast, 100);
 
     expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "Maximaal 100 tekens toegestaan" }));
     vi.advanceTimersByTime(1);
     notifyMaxLengthLimit(toast, 100);
     expect(toast).toHaveBeenCalledTimes(2);

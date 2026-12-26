@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import dotenv from 'dotenv';
 
 const IMAGE = 'postgres:17-alpine';
@@ -95,14 +96,14 @@ async function restoreAndVerify(dumpPath) {
     }
     if (!ready) throw new Error('Temporary restore database did not become ready.');
 
-    run('docker', [
-      'exec', containerName,
-      'psql', '--username=postgres', '--dbname=restore_drill', '--set=ON_ERROR_STOP=1',
-      '--command', `create role authenticated nologin;
+    const psql = (query) => run('docker', [
+      'exec', containerName, 'psql', '--username=postgres', '--dbname=restore_drill',
+      '--no-psqlrc', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1', '--command', query,
+    ], { capture: true }).stdout.trim();
+    psql(`create role authenticated nologin;
         create schema shopping_private;
         create schema auth;
-        create function auth.uid() returns uuid language sql stable as 'select null::uuid';`,
-    ], { capture: true });
+        create function auth.uid() returns uuid language sql stable as 'select null::uuid';`);
 
     run('docker', ['cp', dumpPath, `${containerName}:/tmp/application.dump`]);
     run('docker', [
@@ -111,10 +112,7 @@ async function restoreAndVerify(dumpPath) {
       '--no-owner', '--no-privileges', '/tmp/application.dump',
     ], { capture: true });
 
-    const result = run('docker', [
-      'exec', containerName,
-      'psql', '--username=postgres', '--dbname=restore_drill', '--tuples-only', '--no-align',
-      '--command', `select json_build_object(
+    const report = JSON.parse(psql(`select json_build_object(
         'families', (select count(*) from public.families),
         'family_members', (select count(*) from public.family_members),
         'grocery_items', (select count(*) from public.grocery_items),
@@ -133,10 +131,7 @@ async function restoreAndVerify(dumpPath) {
         'has_receipt_links', exists (select 1 from information_schema.columns where table_schema = 'shopping_private'
           and table_name = 'purchases' and column_name = 'receipt_id'),
         'foreign_keys', (select count(*) from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace)
-      );`,
-    ], { capture: true });
-
-    const report = JSON.parse(result.stdout.trim());
+      );`));
     if (report.foreign_keys < 2) throw new Error('Restore drill did not preserve expected foreign keys.');
     if (report.requires_receipts && report.operational_tables !== 2) {
       throw new Error('Restore drill did not preserve offline receipts and account deletion jobs.');
@@ -147,30 +142,26 @@ async function restoreAndVerify(dumpPath) {
     if (report.requires_spar && !report.store_prices) throw new Error('Restore drill lost store price history.');
     // Older backups may predate either migration. For newer dumps actually read
     // each table, so a missing table fails even when the source had zero rows.
-    const scalar = (query) => run('docker', [
-      'exec', containerName, 'psql', '--username=postgres', '--dbname=restore_drill',
-      '--no-psqlrc', '--tuples-only', '--no-align', '--set=ON_ERROR_STOP=1', '--command', query,
-    ], { capture: true }).stdout.trim();
     const migrations = report.has_ledger
-      ? scalar('SELECT name FROM shopping_private.schema_migrations').split(/\r?\n/) : [];
+      ? psql('SELECT name FROM shopping_private.schema_migrations').split(/\r?\n/) : [];
     if (migrations.includes('20261216150000_usage_totals.sql')) {
-      report.usage_totals = Number(scalar('SELECT count(*) FROM shopping_private.usage_totals'));
+      report.usage_totals = Number(psql('SELECT count(*) FROM shopping_private.usage_totals'));
     }
     if (migrations.includes('20261215110000_receipt_reliability.sql') || report.has_receipt_links) {
-      report.scan_budget_months = Number(scalar('SELECT count(*) FROM shopping_private.receipt_ai_budget'));
+      report.scan_budget_months = Number(psql('SELECT count(*) FROM shopping_private.receipt_ai_budget'));
     }
     if (report.has_receipt_links || migrations.includes('20261215143556_receipt_spending.sql')) {
-      report.receipts = Number(scalar('SELECT count(*) FROM shopping_private.receipts'));
-      report.receipt_aliases = Number(scalar('SELECT count(*) FROM shopping_private.receipt_aliases'));
-      if (scalar(`SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND convalidated
+      report.receipts = Number(psql('SELECT count(*) FROM shopping_private.receipts'));
+      report.receipt_aliases = Number(psql('SELECT count(*) FROM shopping_private.receipt_aliases'));
+      if (psql(`SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND convalidated
           AND conrelid = 'shopping_private.purchases'::regclass
           AND confrelid = 'shopping_private.receipts'::regclass`) !== '1') {
         throw new Error('Restore drill lost the link between purchases and receipts.');
       }
     }
     if (migrations.includes('20261219163000_receipt_corrections.sql')) {
-      report.receipt_lines = Number(scalar('SELECT count(*) FROM shopping_private.receipt_lines'));
-      report.receipt_revisions = Number(scalar('SELECT count(*) FROM shopping_private.receipt_revisions'));
+      report.receipt_lines = Number(psql('SELECT count(*) FROM shopping_private.receipt_lines'));
+      report.receipt_revisions = Number(psql('SELECT count(*) FROM shopping_private.receipt_revisions'));
     }
     return report;
   } finally {
@@ -185,10 +176,11 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
   const envPath = path.join(tempDirectory, 'source.env');
   const source = new URL(sourceDatabaseUrl);
   const databaseName = decodeURIComponent(source.pathname.replace(/^\//, ''));
+  const isLocal = /^(127\.0\.0\.1|localhost)$/.test(source.hostname);
   const sslMode = source.searchParams.get('sslmode')
-    || (/^(127\.0\.0\.1|localhost)$/.test(source.hostname) ? 'disable' : 'require');
+    || (isLocal ? 'disable' : 'require');
   const libpqEnvironment = [
-    `PGHOST=${/^(127\.0\.0\.1|localhost)$/.test(source.hostname) ? 'host.docker.internal' : source.hostname}`,
+    `PGHOST=${isLocal ? 'host.docker.internal' : source.hostname}`,
     `PGPORT=${source.port || '5432'}`,
     `PGUSER=${decodeURIComponent(source.username)}`,
     `PGPASSWORD=${decodeURIComponent(source.password)}`,
@@ -198,6 +190,7 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
   await writeFile(envPath, `${libpqEnvironment}\n`, { mode: 0o600 });
   run('docker', [
     'run', '--rm', '--env-file', envPath,
+    ...(isLocal ? ['--add-host=host.docker.internal:host-gateway'] : []),
     '--volume', `${dockerMountPath(tempDirectory)}:/backup`,
     IMAGE,
     'pg_dump', '--format=custom', '--no-owner', '--no-privileges',
@@ -217,16 +210,13 @@ async function createDump(sourceDatabaseUrl, tempDirectory) {
   return dumpPath;
 }
 
-function parseArgs() {
-  const inputIndex = process.argv.indexOf('--encrypted-input');
-  return {
-    encryptedInput: inputIndex >= 0 ? process.argv[inputIndex + 1] : null,
-  };
-}
-
 async function main() {
+  // Never fall back to dumping production when the path is missing.
+  const { values: { 'encrypted-input': encryptedInput } } = parseArgs({
+    options: { 'encrypted-input': { type: 'string' } },
+  });
+  if (encryptedInput === '') throw new Error('--encrypted-input requires a file path.');
   dotenv.config({ path: '.env.production', quiet: true });
-  const { encryptedInput } = parseArgs();
   const outputPath = process.env.BACKUP_OUTPUT ? path.resolve(process.env.BACKUP_OUTPUT) : null;
   const passphrase = process.env.BACKUP_ENCRYPTION_KEY;
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'shopping-restore-drill-'));

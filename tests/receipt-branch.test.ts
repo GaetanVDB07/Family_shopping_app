@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { matchReceiptBranch, receiptBranchId } from "../shared/receipt-branch";
+import { matchReceiptBranch } from "../shared/receipt-branch";
 import type { DirectoryStore } from "../shared/store-directory";
 
 const proxy: DirectoryStore = {
@@ -19,25 +19,25 @@ it("does not use a generic brand to break a tie or override conflicting address 
     .toEqual({ branchUnclear: true, branchHint: null });
   expect(matchReceiptBranch("Delhaize", { ...printed, format: "AD" }, [proxy]))
     .toEqual({ branchUnclear: true, branchHint: null });
-  expect(receiptBranchId("Delhaize", { ...printed, format: "Proxy", street: "Rue de l'Eglise 11 B" }, [proxy]))
+  expect(matchReceiptBranch("Delhaize", { ...printed, format: "Proxy", street: "Rue de l'Eglise 11 B" }, [proxy]).branchId)
     .toBeUndefined();
 });
 
 it("recognises exact printed addresses despite Belgian typography and preserves number suffixes", () => {
-  expect(receiptBranchId("Delhaize", printed, [other, proxy])).toBe(proxy.id);
-  expect(receiptBranchId("Delhaize", { ...printed, city: null, format: null }, [other, proxy])).toBe(proxy.id);
-  expect(receiptBranchId("Delhaize", { ...printed, street: other.street }, [other, proxy])).toBe(other.id);
+  expect(matchReceiptBranch("Delhaize", printed, [other, proxy]).branchId).toBe(proxy.id);
+  expect(matchReceiptBranch("Delhaize", { ...printed, city: null, format: null }, [other, proxy]).branchId).toBe(proxy.id);
+  expect(matchReceiptBranch("Delhaize", { ...printed, street: other.street }, [other, proxy]).branchId).toBe(other.id);
 });
 
 it.each([
   { postcode: null }, { postcode: "4100" }, { street: null }, { street: "Rue de l'Eglise" },
   { street: "Rue de l'Eglise 11B" }, { city: "Namur" }, { format: "AD Delhaize" },
 ])("never guesses from an incomplete or conflicting shop address %o", patch => {
-  expect(receiptBranchId("Delhaize", { ...printed, ...patch }, [proxy])).toBeUndefined();
+  expect(matchReceiptBranch("Delhaize", { ...printed, ...patch }, [proxy]).branchId).toBeUndefined();
 });
 
 it("rejects cross-chain matches and duplicate addresses across the directory", () => {
-  expect(receiptBranchId("SPAR", printed, [proxy])).toBeUndefined();
-  expect(receiptBranchId("Delhaize", printed, [proxy, { ...proxy, id: "proxy-b" }])).toBeUndefined();
-  expect(receiptBranchId("Delhaize", { ...printed, street: "Rue de l'Eglise 1 1" }, [other])).toBeUndefined();
+  expect(matchReceiptBranch("SPAR", printed, [proxy]).branchId).toBeUndefined();
+  expect(matchReceiptBranch("Delhaize", printed, [proxy, { ...proxy, id: "proxy-b" }]).branchId).toBeUndefined();
+  expect(matchReceiptBranch("Delhaize", { ...printed, street: "Rue de l'Eglise 1 1" }, [other]).branchId).toBeUndefined();
 });

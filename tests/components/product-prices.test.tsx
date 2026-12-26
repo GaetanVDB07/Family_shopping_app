@@ -1,9 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { PublicPrices } from "@/components/product-prices";
 import { chainName, favoriteStores } from "@shared/retailers";
-
-afterEach(cleanup);
 
 it("uses the active family's favorites without changing public results for other families", () => {
   const stores = ["Lidl", "ALDI", "SPAR"];

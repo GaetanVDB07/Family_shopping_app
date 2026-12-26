@@ -3,9 +3,6 @@ import { favoriteStores, retailers, type Retailer } from "./retailers.js";
 import { directoryLabel } from "./store-directory.js";
 
 export const storePattern = /^spar-[a-z0-9-]{1,90}$/;
-export function sparName(store: string) {
-  return "SPAR " + store.slice(5).split("-").map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" ");
-}
 
 export const maxBranches = 24;
 
@@ -21,8 +18,7 @@ export function branchChain(key: string) {
 export function storeName(key: string) {
   const name = directoryLabel(key);
   if (name) return name;
-  if (storePattern.test(key)) return sparName(key);
-  const [chain, slug] = key.split(":");
+  const [chain, slug] = storePattern.test(key) ? ["SPAR", key.slice(5)] : key.split(":");
   return slug ? chain + " " + slug.split("-").map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" ") : chain;
 }
 
