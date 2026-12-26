@@ -51,6 +51,8 @@ describe('useGroceryHistory', () => {
       expect(apiRequestMock).toHaveBeenCalledWith(
         'GET',
         '/api/grocery-items/family-1/history',
+        undefined,
+        expect.any(AbortSignal),
       );
     });
   });

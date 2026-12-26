@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import pkg from '../package.json' with { type: 'json' };
 
 // An installed shell can outlive a deployment. Save every hashed chunk,
 // including the lazy controls that have not been opened yet.
@@ -12,11 +13,22 @@ writeFileSync('dist/public/sw.js', worker.replace(
   `const OFFLINE_ASSETS = ${JSON.stringify(offlineAssets)};`,
 ));
 
-await build({
+// Load Drizzle as one module instead of resolving
+// the ORM's full ESM graph on every cold start. Keep pg and other packages external.
+const bundled = new Set(['drizzle-orm']);
+const { metafile } = await build({
   entryPoints: ['./server/index.ts'],
   bundle: true,
   platform: 'node',
-  packages: 'external',
+  external: Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter(name => !bundled.has(name)),
+  metafile: true,
   format: 'esm',
   outfile: 'dist/index.js',
 });
+
+for (const { path, kind } of metafile.outputs['dist/index.js'].imports) {
+  const name = path.split('/')[0];
+  if (bundled.has(name) || (kind === 'import-statement' && Object.hasOwn(pkg.devDependencies, path))) {
+    throw new Error(`Unexpected production server import: ${path}`);
+  }
+}

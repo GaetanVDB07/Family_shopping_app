@@ -15,33 +15,19 @@ export function log(message: string, source = "express") {
 }
 
 export async function setupVite(app: Express, server: Server) {
-  const [{ createServer: createViteServer, createLogger }, viteConfigModule] = await Promise.all([
-    import("vite"),
-    import("../vite.config"),
-  ]);
-  const viteLogger = createLogger();
+  const { createServer: createViteServer } = await import("vite");
   const serverOptions = {
     middlewareMode: true,
     hmr: { server },
     allowedHosts: ['localhost'],
-  };
-  const configExport = viteConfigModule.default;
-  const viteConfig = await (
-    typeof configExport === "function"
-      ? configExport({ command: "serve", mode: "development", isSsrBuild: false, isPreview: false })
-      : configExport
-  );
-
-  const vite = await createViteServer({
-    ...viteConfig,
-    configFile: false,
-    customLogger: {
-      ...viteLogger,
-      error: (msg, options) => {
-        viteLogger.error(msg, options);
-        process.exit(1);
-      },
+    // Vite would otherwise serve any file in the repository.
+    fs: {
+      allow: ["client", "node_modules"].map((dir) => path.resolve(import.meta.dirname, "..", dir)),
     },
+  };
+  const vite = await createViteServer({
+    // Let Vite load its config in development. Bundling it hoists its plugin imports into production.
+    configFile: path.resolve(import.meta.dirname, "..", "vite.config.ts"),
     server: serverOptions,
     appType: "custom",
   });

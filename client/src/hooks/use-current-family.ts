@@ -16,7 +16,6 @@ export function useCurrentFamily() {
     return storage.getItem(storageKey);
   });
 
-  // Load stored family whenever the authenticated user changes
   useEffect(() => {
     if (!storageKey || !storage) {
       setCurrentFamilyId(null);
@@ -50,7 +49,6 @@ export function useCurrentFamily() {
     }
   }, [allFamilies, familiesLoading, currentFamilyId, storageKey, storage]);
 
-  // Clear current family if the user has none available
   useEffect(() => {
     if (!familiesLoading && allFamilies.length === 0 && currentFamilyId) {
       setCurrentFamilyId(null);
@@ -67,12 +65,8 @@ export function useCurrentFamily() {
     }
   };
 
-  const currentFamily = allFamilies.find(f => f.familyId === currentFamilyId);
-
   return {
     currentFamilyId,
-    currentFamily,
     updateCurrentFamily,
-    isLoading: familiesLoading
   };
 }

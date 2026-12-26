@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getTableName } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { request } from './helpers/api-request';
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -30,7 +31,6 @@ vi.mock('pg', () => ({
 }));
 
 type FakeDbConfig = {
-  membershipCount?: number;
   membershipFamilyId?: string | null;
   role?: string;
   groceryItems?: Array<Record<string, unknown>>;
@@ -39,40 +39,7 @@ type FakeDbConfig = {
 let fakeDbConfig: FakeDbConfig;
 let fakeDb: ReturnType<typeof createFakeDb>;
 
-function conditionParams(condition: unknown): unknown[] {
-  if (!condition || typeof condition !== 'object') {
-    return [];
-  }
-
-  const params: unknown[] = [];
-  const seen = new Set<object>();
-  const visit = (value: unknown) => {
-    if (!value || typeof value !== 'object') {
-      return;
-    }
-    if (seen.has(value)) {
-      return;
-    }
-    seen.add(value);
-
-    const record = value as { constructor?: { name?: string }; value?: unknown };
-    if (record.constructor?.name === 'Param') {
-      params.push(record.value);
-      return;
-    }
-
-    for (const entry of Object.values(value)) {
-      if (Array.isArray(entry)) {
-        entry.forEach(visit);
-      } else {
-        visit(entry);
-      }
-    }
-  };
-
-  visit(condition);
-  return params;
-}
+const conditionParams = (condition: any): unknown[] => new PgDialect().sqlToQuery(condition).params;
 
 function createSelectBuilder(selectedFields?: Record<string, unknown>) {
   return {
@@ -80,12 +47,6 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
     table: '',
     from(table: Parameters<typeof getTableName>[0]) {
       this.table = getTableName(table);
-      return this;
-    },
-    innerJoin() {
-      return this;
-    },
-    leftJoin() {
       return this;
     },
     where(condition: unknown) {
@@ -104,37 +65,8 @@ function createSelectBuilder(selectedFields?: Record<string, unknown>) {
         return this;
       }
 
-      if (selectedFields && 'count' in selectedFields) {
-        this.rows = [{ count: fakeDbConfig.membershipCount ?? 1 }];
-        return this;
-      }
-
       if (params.includes('family-2') && fakeDbConfig.membershipFamilyId === null) {
         this.rows = [];
-        return this;
-      }
-
-      if (params.includes('family-2')) {
-        this.rows = [{
-          familyId: 'family-2',
-          userId: 'user-1',
-          userEmail: 'user1@test.dev',
-          userName: 'User One',
-          role: 'member',
-        }];
-        return this;
-      }
-
-      if (params.includes(10)) {
-        this.rows = [{
-          id: 10,
-          name: 'Milk',
-          familyId: 'family-1',
-          completed: false,
-          addedBy: 'user-1',
-          addedAt: new Date('2026-01-01T00:00:00.000Z'),
-          createdAt: new Date('2026-01-01T00:00:00.000Z'),
-        }];
         return this;
       }
 
@@ -170,18 +102,6 @@ function createFakeDb() {
     },
     deletedItemIds: [] as number[],
     select: vi.fn((fields?: Record<string, unknown>) => createSelectBuilder(fields)),
-    insert: vi.fn(() => ({
-      values: () => ({
-        returning: vi.fn(async () => [{ id: 1 }]),
-      }),
-    })),
-    update: vi.fn(() => ({
-      set: () => ({
-        where: () => ({
-          returning: vi.fn(async () => []),
-        }),
-      }),
-    })),
     delete: vi.fn(() => ({
       where: (condition: unknown) => {
         const params = conditionParams(condition);
@@ -197,42 +117,6 @@ vi.mock('drizzle-orm/node-postgres', () => ({
   drizzle: () => fakeDb,
 }));
 
-async function request(method: string, url: string, body?: unknown) {
-  const { default: handler } = await import('../api/index.js');
-  const req = {
-    method,
-    url,
-    headers: {
-      authorization: 'Bearer test-token',
-      host: 'localhost',
-    },
-    body,
-  };
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) {
-      this.headers[name] = value;
-      return this;
-    },
-    status(code: number) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data: unknown) {
-      this.body = data;
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-
-  await handler(req, res);
-  return res;
-}
-
 // The first load of the API takes seconds; keep it out of the first test's time limit.
 beforeAll(() => import('../api/index.js'), 60_000);
 
@@ -244,7 +128,6 @@ describe('API stability hardening', () => {
     process.env.SUPABASE_URL = 'http://supabase.test';
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
     fakeDbConfig = {
-      membershipCount: 1,
       membershipFamilyId: 'family-1',
       groceryItems: [
         { id: 1, name: 'Melk', familyId: 'family-1' },
@@ -292,15 +175,15 @@ describe('API stability hardening', () => {
     expect(fakeDb.transaction).toHaveBeenCalledOnce();
   });
 
-  it('requires familyId when creating grocery items for multi-family users (#74)', async () => {
-    fakeDbConfig.membershipCount = 2;
-
-    const res = await request('POST', '/api/grocery-items', { name: 'Melk' });
+  it.each([
+    ['POST', '/api/grocery-items', { name: 'Melk' }],
+    ['PATCH', '/api/grocery-items/10', { completed: true }],
+    ['DELETE', '/api/grocery-items/10', {}],
+  ])('requires familyId for %s %s (#74)', async (method, url, body) => {
+    const res = await request(method, url, body);
 
     expect(res.statusCode).toBe(400);
-    expect(res.body).toMatchObject({
-      message: 'familyId is required when you belong to multiple families',
-    });
+    expect(res.body).toEqual({ message: 'Familie-ID is verplicht' });
   });
 
   it('rejects invalid join code format (#75)', async () => {

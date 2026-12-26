@@ -1,5 +1,4 @@
 import dotenv from 'dotenv';
-// Load environment variables based on NODE_ENV
 const envFile = process.env.NODE_ENV === 'production' ? '.env.production' : '.env.development';
 if (process.env.E2E_PRODUCTION_BUILD !== '1') {
   console.log(`Loading environment from: ${envFile}`);
@@ -10,14 +9,12 @@ import express, { type Request, type Response, type NextFunction } from "express
 import { setupVite, serveStatic, log } from "./vite";
 import { formatDevApiResponseLogSuffix } from "../shared/log-sanitize.js";
 import { createServer } from "http";
-import { createListenOptions } from "./listen-options";
 // Use the same API logic as production
 import { expressMiddleware } from "../api/index.js";
 
 const app = express();
 app.post('/api/shopping/:familyId/receipt-scan', express.json({ limit: '4mb', inflate: false }));
 app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
 
 app.use((req, res, next) => {
   const start = Date.now();
@@ -51,7 +48,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// Use the same API handler as production
 app.use('/api', expressMiddleware);
 
 (async () => {
@@ -74,11 +70,8 @@ app.use('/api', expressMiddleware);
     serveStatic(app);
   }
 
-  // ALWAYS serve the app on port 5000
-  // this serves both the API and the client.
-  // It is the only port that is not firewalled.
   const port = process.env.PORT || 5000;
-  server.listen(createListenOptions(port), () => {
+  server.listen({ port, host: "0.0.0.0" }, () => {
     log(`serving on port ${port}`);
   });
 })();

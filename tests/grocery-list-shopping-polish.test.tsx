@@ -1,22 +1,22 @@
-import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import GroceryList from "@/pages/grocery-list";
 import type { GroceryItem } from "@shared/schema";
 import { getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
+import { groceryItem } from "./helpers/grocery-item";
 
 let mockItems: GroceryItem[] = [];
 vi.mock("@/lib/realtime", () => ({ default: {} }));
 vi.mock("@/hooks/use-shopping", () => ({
-  useShopping: () => ({ listId: null, shopping: { color: "teal", icon: "home", lists: [], purchases: [], recurring: [] } }),
+  useShopping: () => ({ listId: null, shopping: { color: "teal", icon: "home", favoriteStores: [], lists: [], purchases: [], recurring: [] } }),
 }));
 let mockIsOfflineData = false;
 let mockIsOnline = true;
 const mockFamilies = [{ familyId: "family-1", familyName: "Test Family" }];
 const refetchGroceryItems = vi.fn();
 const setLocation = vi.fn();
-const updateCurrentFamily = vi.fn();
+const deleteMutate = vi.fn();
 const toast = vi.fn();
 const memberNames = new Map([["22222222-2222-2222-2222-222222222222", "Lisa"]]);
 const setQueryData = vi.fn((queryKey, updater) => {
@@ -27,11 +27,7 @@ const setQueryData = vi.fn((queryKey, updater) => {
 
   mockItems = [...(next ?? [])];
 });
-const queryClient = {
-  setQueryData,
-  cancelQueries: vi.fn(),
-  getQueryData: vi.fn(),
-};
+const queryClient = { setQueryData };
 
 vi.mock("wouter", () => ({
   useLocation: () => ["/grocery-list/family-1", setLocation],
@@ -44,11 +40,7 @@ vi.mock("@tanstack/react-query", async () => {
   );
   return {
     ...actual,
-    useMutation: (options: any) => ({
-      isPending: false,
-      mutate: vi.fn(),
-      mutateAsync: vi.fn(async (variables) => options?.mutationFn?.(variables)),
-    }),
+    useMutation: () => ({ isPending: false, mutate: deleteMutate }),
     useQueryClient: () => queryClient,
   };
 });
@@ -76,15 +68,6 @@ vi.mock("@/hooks/use-family-member-names", () => ({
   }),
 }));
 
-vi.mock("@/hooks/use-pull-to-refresh", () => ({
-  usePullToRefresh: () => ({
-    isPulling: false,
-    isRefreshing: false,
-    pullDistance: 0,
-    shouldShowIndicator: false,
-  }),
-}));
-
 vi.mock("@/hooks/use-online-status", () => ({
   useOnlineStatus: () => mockIsOnline,
 }));
@@ -104,51 +87,20 @@ vi.mock("@/hooks/use-family-status", () => ({
   }),
 }));
 
-vi.mock("@/hooks/use-current-family", () => ({
-  useCurrentFamily: () => ({
-    currentFamilyId: "family-1",
-    currentFamily:
-      mockFamilies.find((family) => family.familyId === "family-1") ?? null,
-    updateCurrentFamily,
-  }),
-}));
-
 vi.mock("@/hooks/use-toast", () => ({
   useToast: () => ({ toast }),
 }));
 
-vi.mock("@/components/user-menu", () => ({
-  UserMenu: () => <div data-testid="user-menu" />,
-}));
-
-function groceryItem(overrides: Partial<GroceryItem>): GroceryItem {
-  return {
-    id: 1,
-    name: "Melk",
-    quantity: null,
-    unit: null,
-    notes: null,
-    completed: false,
-    addedBy: "tester",
-    addedByName: null,
-    familyId: "family-1",
-    addedAt: new Date("2026-06-11T12:00:00.000Z"),
-    sortOrder: 0,
-    completedAt: null,
-    archivedAt: null,
-    createdAt: new Date("2026-06-11T12:00:00.000Z"),
-    ...overrides,
-  };
+function resetPage() {
+  localStorage.clear();
+  mockItems = [];
+  mockIsOfflineData = false;
+  mockIsOnline = true;
+  vi.clearAllMocks();
 }
 
 describe("GroceryList shopping-friendly polish", () => {
-  beforeEach(() => {
-    localStorage.clear();
-    mockItems = [];
-    mockIsOfflineData = false;
-    mockIsOnline = true;
-    vi.clearAllMocks();
-  });
+  beforeEach(resetPage);
 
   it("shows grocery progress without switching to a separate mode", () => {
     mockItems.push(
@@ -169,23 +121,28 @@ describe("GroceryList shopping-friendly polish", () => {
     expect(progressBar).toHaveAttribute("aria-valuemax", "3");
   });
 
-  it("loads drag-and-drop controls only after reorder mode is requested", async () => {
-    mockItems.push(
-      groceryItem({ id: 1, name: "Melk", sortOrder: 0 }),
-      groceryItem({ id: 2, name: "Brood", sortOrder: 1 }),
+  it("limits loading placeholders but makes every pending item draggable on request", async () => {
+    mockItems = Array.from({ length: 30 }, (_, index) =>
+      groceryItem({ id: index + 1, name: `Melk ${index + 1}`, sortOrder: index }),
     );
 
     render(<GroceryList />);
 
-    expect(screen.queryByRole("button", { name: "Melk verslepen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /verslepen/ })).not.toBeInTheDocument();
 
     const reorderButton = screen.getByRole("button", { name: "Volgorde" });
     expect(reorderButton).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(reorderButton);
 
+    const loading = screen.getByLabelText("Lijst laden");
+    expect(loading).toHaveAttribute("aria-busy", "true");
+    expect(loading.children).toHaveLength(12);
+    expect(loading.style.minHeight).toBe("134.5rem");
+
     expect(
-      await screen.findByRole("button", { name: "Melk verslepen" }, { timeout: 5_000 }),
+      await screen.findByRole("button", { name: "Melk 30 verslepen" }, { timeout: 5_000 }),
     ).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /verslepen/ })).toHaveLength(30);
     expect(screen.getByRole("button", { name: "Klaar" })).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -312,7 +269,6 @@ describe("GroceryList shopping-friendly polish", () => {
 
   it("shows when the visible list comes from offline cache while the server is unreachable", async () => {
     const user = userEvent.setup();
-    mockIsOnline = true;
     mockIsOfflineData = true;
     mockItems.push(groceryItem({ id: 1, name: "Melk" }));
 
@@ -397,5 +353,147 @@ describe("GroceryList shopping-friendly polish", () => {
         payload: expect.objectContaining({ name: "Offline melk" }),
       }),
     ]);
+  });
+});
+
+function swipeLeftOn(element: HTMLElement) {
+  fireEvent.touchStart(element, { touches: [{ clientX: 200, clientY: 20 }] });
+  fireEvent.touchMove(element, { touches: [{ clientX: 60, clientY: 20 }] });
+  fireEvent.touchEnd(element);
+}
+
+describe("GroceryList swipe-delete warning", () => {
+  beforeEach(() => {
+    resetPage();
+    mockItems = [groceryItem({ id: 1, name: "Melk" })];
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("warns on the first swipe instead of deleting immediately", () => {
+    render(<GroceryList />);
+
+    swipeLeftOn(screen.getByText("Melk"));
+
+    expect(screen.getByText("Item verwijderen?")).toBeInTheDocument();
+    expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("deletes after confirming and records the suppression timestamp", () => {
+    render(<GroceryList />);
+
+    swipeLeftOn(screen.getByText("Melk"));
+    fireEvent.click(screen.getByRole("button", { name: "Verwijderen" }));
+
+    expect(deleteMutate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Melk verwijderen" })).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(6000); });
+    expect(deleteMutate).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
+    expect(localStorage.getItem("swipe-delete-warning-shown-at:user-1")).not.toBeNull();
+  });
+
+  it("restores the row without sending a delete when Undo is pressed", () => {
+    render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ongedaan maken" }));
+    act(() => { vi.advanceTimersByTime(7000); });
+    expect(screen.getByText("Melk")).toBeInTheDocument();
+    expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("cancels a staged deletion on account unmount", () => {
+    const { unmount } = render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    unmount();
+    vi.advanceTimersByTime(7000);
+    expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("commits once on browser history navigation during Undo", () => {
+    render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    fireEvent(window, new PopStateEvent("popstate"));
+    act(() => { vi.advanceTimersByTime(7000); });
+    expect(deleteMutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 1 }));
+  });
+
+  it.each(["pagehide", "visibilitychange"])("saves and sends a pending delete on %s", (event) => {
+    const fetch = vi.fn().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      render(<GroceryList />);
+      fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+      fireEvent(event === "pagehide" ? window : document, new Event(event));
+      expect(fetch).toHaveBeenCalledWith("/api/grocery-items/1?familyId=family-1",
+        expect.objectContaining({ method: "DELETE", keepalive: true }));
+      expect(getQueuedGroceryMutations("family-1", "user-1")).toMatchObject([
+        { type: "delete", payload: { id: 1 } },
+      ]);
+      expect(deleteMutate).not.toHaveBeenCalled();
+    } finally {
+      visibility.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("queues a delete when connectivity drops during Undo", () => {
+    const { rerender } = render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    mockIsOnline = false;
+    rerender(<GroceryList />);
+    act(() => { vi.advanceTimersByTime(6000); });
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toMatchObject([
+      { type: "delete", payload: { id: 1 } },
+    ]);
+    expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it("restores the row if offline storage rejects a delete", () => {
+    mockIsOnline = false;
+    render(<GroceryList />);
+    fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }));
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    try {
+      act(() => { vi.advanceTimersByTime(6000); });
+      expect(screen.getByText("Melk")).toBeVisible();
+      expect(getQueuedGroceryMutations("family-1", "user-1")).toHaveLength(0);
+      expect(deleteMutate).not.toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  it("does not delete when the warning is cancelled", () => {
+    render(<GroceryList />);
+
+    swipeLeftOn(screen.getByText("Melk"));
+    fireEvent.click(screen.getByRole("button", { name: "Annuleren" }));
+
+    act(() => { vi.advanceTimersByTime(7000); });
+    expect(screen.getByText("Melk")).toBeVisible();
+    expect(deleteMutate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a swipe while the warning is suppressed", () => {
+      localStorage.setItem("swipe-delete-warning-shown-at:user-1", String(Date.now()));
+      return () => swipeLeftOn(screen.getByText("Melk"));
+    }],
+    ["the trash button", () => () => fireEvent.click(screen.getByRole("button", { name: "Melk verwijderen" }))],
+  ])("stages deletion without a warning via %s", (_trigger, prepare) => {
+    const remove = prepare();
+    render(<GroceryList />);
+
+    remove();
+
+    expect(deleteMutate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Melk verwijderen" })).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(6000); });
+    expect(deleteMutate).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
+    expect(screen.queryByText("Item verwijderen?")).not.toBeInTheDocument();
   });
 });
