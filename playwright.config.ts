@@ -1,9 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const githubHosted = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+
 export default defineConfig({
   testDir: './tests/e2e',
+  // Keep each file in order. Schedule connectivity.spec.ts early so its
+  // 15-second retry overlaps the other files on the four-core hosted runner.
   fullyParallel: false,
-  workers: 1,
+  workers: githubHosted ? 4 : 1,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,
