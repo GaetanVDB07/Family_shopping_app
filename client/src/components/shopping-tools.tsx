@@ -217,7 +217,7 @@ export function ShoppingTools(props: ShoppingToolsProps & {
       window.removeEventListener("focus", refresh);
     };
   }, [draftKey]);
-  const canImport = props.online && (props.shopping.favoriteStores?.length || (props.admin && props.shopping.aiReceipts));
+  const canImport = props.online && (props.shopping.favoriteStores.length || (props.admin && props.shopping.aiReceipts));
   async function addBranch(id: string) {
     const chain = branchChain(id);
     const current = familyStores(props.shopping);

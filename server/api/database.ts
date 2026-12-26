@@ -7,7 +7,6 @@ export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 // Database setup for serverless environment
 let db: Database | undefined;
-let pool: Pool | undefined;
 
 export async function getDatabase() {
   if (!process.env.DATABASE_URL) {
@@ -15,7 +14,7 @@ export async function getDatabase() {
   }
 
   if (!db) {
-    pool = new Pool({
+    const pool = new Pool({
       connectionString: process.env.DATABASE_URL,
       max: 3,
       idleTimeoutMillis: 10_000,
@@ -34,10 +33,4 @@ export async function getDatabase() {
   }
 
   return db;
-}
-
-export async function pingDatabase() {
-  const database = await getDatabase();
-  await pool!.query('select 1');
-  return database;
 }

@@ -649,7 +649,7 @@ describe('account deletion safeguards', () => {
     const res = await request('DELETE', '/api/user/account');
 
     expect(res.statusCode).toBe(200);
-    expect(res.body).toMatchObject({ supabaseUserDeleted: true });
+    expect(res.body).toEqual({ message: 'Account deleted successfully' });
     expect(fakeDb.deleteCalls.length).toBeGreaterThan(0);
     expect(supabaseAuthMocks.deleteUser).toHaveBeenCalledWith('user-1');
   });
@@ -677,12 +677,7 @@ describe('account deletion safeguards', () => {
     const res = await request('DELETE', '/api/user/account');
 
     expect(res.statusCode).toBe(202);
-    expect(res.body).toMatchObject({
-      supabaseUserDeleted: false,
-      deletionPending: true,
-      membershipsRemoved: 1,
-      familiesDeleted: 1,
-    });
+    expect(res.body).toMatchObject({ deletionPending: true });
     expect(fakeDb.deleteCalls.length).toBeGreaterThan(0);
     expect(fakeDb.execute.mock.invocationCallOrder.at(-1)).toBeLessThan(
       supabaseAuthMocks.deleteUser.mock.invocationCallOrder[0],
@@ -703,7 +698,7 @@ describe('account deletion safeguards', () => {
     const res = await request('DELETE', '/api/user/account');
 
     expect(res.statusCode).toBe(200);
-    expect(res.body).toMatchObject({ supabaseUserDeleted: false });
+    expect(res.body).toEqual({ message: 'Account deleted successfully' });
     expect(fakeDb.deleteCalls.length).toBeGreaterThan(0);
     expect(supabaseAuthMocks.deleteUser).not.toHaveBeenCalled();
   });

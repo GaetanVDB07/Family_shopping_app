@@ -49,7 +49,3 @@ export function matchReceiptBranch(chain: Retailer, printed: PrintedBranch, stor
   }
   return { branchUnclear: true, branchHint: only?.id ?? null };
 }
-
-export function receiptBranchId(chain: Retailer, printed: PrintedBranch, stores: readonly DirectoryStore[]) {
-  return matchReceiptBranch(chain, printed, stores).branchId;
-}

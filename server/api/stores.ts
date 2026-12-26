@@ -77,7 +77,8 @@ export async function handleStores(req: ApiRequest, res: ApiResponse, resource: 
   try {
     if (resource === "spar/stores") return res.status(200).json(await stores());
     return res.status(200).json(resource === "aldi/promotions" ? await aldiOffers() : await sparOffers());
-  } catch {
+  } catch (error) {
+    console.error("Store data request failed", error instanceof Error ? `${error.name}: ${error.message}` : error);
     throw new HttpError(503, "De winkelgegevens zijn tijdelijk niet beschikbaar.");
   }
 }
