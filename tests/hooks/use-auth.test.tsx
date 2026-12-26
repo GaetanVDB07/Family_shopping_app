@@ -6,7 +6,6 @@ import { getActiveUserId } from '@/lib/queryClient';
 import { enqueueGroceryMutation, getQueuedGroceryMutations } from '@/lib/offline-grocery-queue';
 
 const mockGetSession = vi.fn();
-const mockUnsubscribe = vi.fn();
 let changeSession: (event: string, session: object | null) => void;
 
 vi.mock('@/lib/supabase', () => ({
@@ -15,13 +14,10 @@ vi.mock('@/lib/supabase', () => ({
       getSession: () => mockGetSession(),
       onAuthStateChange: (listener: typeof changeSession) => {
         changeSession = listener;
-        return { data: { subscription: { unsubscribe: mockUnsubscribe } } };
+        return { data: { subscription: { unsubscribe: vi.fn() } } };
       },
       signUp: vi.fn(),
-      signInWithPassword: vi.fn(),
       signOut: vi.fn(),
-      resetPasswordForEmail: vi.fn(),
-      updateUser: vi.fn(),
     },
   },
 }));
@@ -91,33 +87,25 @@ describe('AuthProvider', () => {
   it('keeps a stable context value when auth state is unchanged', async () => {
     const values: ReturnType<typeof useAuth>[] = [];
 
-    function Wrapper({ tick }: { tick: number }) {
-      return (
-        <AuthProvider>
-          <ContextTracker onValue={(value) => values.push(value)} />
-          <span data-testid="tick">{tick}</span>
-        </AuthProvider>
-      );
-    }
-
-    const { rerender } = render(<Wrapper tick={0} />);
+    // A new element each time, otherwise React would skip the re-render.
+    const ui = () => <AuthProvider><ContextTracker onValue={(value) => values.push(value)} /></AuthProvider>;
+    const { rerender } = render(ui());
 
     await act(async () => {
       await Promise.resolve();
     });
 
     const before = values.at(-1);
+    const renders = values.length;
     expect(before).toBeDefined();
 
-    rerender(<Wrapper tick={1} />);
+    rerender(ui());
 
     await act(async () => {
       await Promise.resolve();
     });
 
-    const after = values.at(-1);
-    expect(after).toBe(before);
-    expect(after?.signIn).toBe(before?.signIn);
-    expect(after?.signOut).toBe(before?.signOut);
+    expect(values.length).toBeGreaterThan(renders);
+    expect(values.at(-1)).toBe(before);
   });
 });

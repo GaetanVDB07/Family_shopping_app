@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { request } from './helpers/api-request';
 
 const pgQuery = vi.fn(async () => undefined);
 const execute = vi.fn();
@@ -7,11 +8,6 @@ const deleteUser = vi.fn();
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
     auth: { admin: { deleteUser } },
-    from: () => ({
-      select: () => ({
-        limit: vi.fn(async () => ({ count: 0, data: null, error: null })),
-      }),
-    }),
   }),
 }));
 
@@ -28,44 +24,9 @@ vi.mock('drizzle-orm/node-postgres', () => ({
   drizzle: () => ({ execute }),
 }));
 
-async function requestKeepalive(options: {
-  authorization?: string;
-} = {}) {
-  const { default: handler } = await import('../api/index.js');
-  const req = {
-    method: 'GET',
-    url: '/api/cron/keepalive',
-    headers: {
-      host: 'localhost',
-      ...(options.authorization !== undefined
-        ? { authorization: options.authorization }
-        : {}),
-    },
-  };
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) {
-      this.headers[name] = value;
-      return this;
-    },
-    status(code: number) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data: unknown) {
-      this.body = data;
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-
-  await handler(req, res);
-  return res;
-}
+// Never fall back to the helper's default token: a missing header must stay missing.
+const requestKeepalive = (headers: { authorization?: string } = {}) =>
+  request('GET', '/api/cron/keepalive', undefined, headers);
 
 // The first load of the API takes seconds; keep it out of the first test's time limit.
 beforeAll(() => import('../api/index.js'), 60_000);

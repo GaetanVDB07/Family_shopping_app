@@ -5,21 +5,12 @@ import type { GroceryItem } from "@shared/schema";
 import { useOfflineGrocerySync } from "@/hooks/use-offline-grocery-sync";
 import { getQueuedGroceryMutations, enqueueGroceryMutation } from "@/lib/offline-grocery-queue";
 import { setCachedGroceryItems } from "@/lib/offline-grocery-cache";
+import { groceryItem } from "../helpers/grocery-item";
 
 const setQueryData = vi.fn();
 const mockCacheItems: GroceryItem[] = [];
 
-vi.mock("@tanstack/react-query", async () => {
-  const actual = await vi.importActual<typeof import("@tanstack/react-query")>(
-    "@tanstack/react-query",
-  );
-  return {
-    ...actual,
-    useQueryClient: () => ({
-      setQueryData,
-    }),
-  };
-});
+vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ setQueryData }) }));
 
 const apiRequest = vi.fn();
 let activeUserId = "user-1";
@@ -29,20 +20,15 @@ vi.mock("@/lib/queryClient", () => ({
   apiRequest: (...args: unknown[]) => apiRequest(...args),
 }));
 
-function groceryItem(overrides: Partial<GroceryItem> = {}): GroceryItem {
-  return {
-    id: 1,
-    name: "Melk",
-    quantity: null,
-    unit: null,
-    notes: null,
-    completed: false,
-    addedBy: "user-1",
-    familyId: "family-1",
-    addedAt: new Date("2026-06-18T10:00:00.000Z"),
-    createdAt: new Date("2026-06-18T10:00:00.000Z"),
-    ...overrides,
-  };
+type SyncOptions = Parameters<typeof useOfflineGrocerySync>[0];
+
+function renderSync(overrides: Partial<SyncOptions> = {}) {
+  const refetch = vi.fn();
+  const view = renderHook(() => useOfflineGrocerySync({
+    familyId: "family-1", isOnline: true, isOfflineData: false,
+    refetch, userId: "user-1", userLabel: "Tester", ...overrides,
+  }));
+  return { ...view, refetch };
 }
 
 describe("useOfflineGrocerySync", () => {
@@ -59,16 +45,7 @@ describe("useOfflineGrocerySync", () => {
   });
 
   it("queues an offline add and updates the grocery cache", () => {
-    const { result } = renderHook(() =>
-      useOfflineGrocerySync({
-        familyId: "family-1",
-        isOnline: false,
-        isOfflineData: false,
-        refetch: vi.fn(),
-        userId: "user-1",
-        userLabel: "Tester",
-      }),
-    );
+    const { result } = renderSync({ isOnline: false });
 
     act(() => {
       expect(result.current.queueAddItem("Offline melk", { quantity: "2" })).toBe(true);
@@ -85,10 +62,7 @@ describe("useOfflineGrocerySync", () => {
   it("keeps one row when Realtime beats a lost add response", () => {
     const confirmed = groceryItem({ createRef: groceryCreateRef("user-1", "family-1", "sent") });
     mockCacheItems.push(confirmed);
-    const { result } = renderHook(() => useOfflineGrocerySync({
-      familyId: "family-1", isOnline: true, isOfflineData: false, canReplay: false,
-      refetch: vi.fn(), userId: "user-1", userLabel: "Tester",
-    }));
+    const { result } = renderSync({ canReplay: false });
 
     act(() => { result.current.queueAddItem("Melk", {}, "sent"); });
 
@@ -98,16 +72,7 @@ describe("useOfflineGrocerySync", () => {
   });
 
   it("appends an independent operation for a temporary item toggled offline", () => {
-    const { result } = renderHook(() =>
-      useOfflineGrocerySync({
-        familyId: "family-1",
-        isOnline: false,
-        isOfflineData: false,
-        refetch: vi.fn(),
-        userId: "user-1",
-        userLabel: "Tester",
-      }),
-    );
+    const { result } = renderSync({ isOnline: false });
 
     act(() => {
       result.current.queueAddItem("Offline melk");
@@ -132,10 +97,7 @@ describe("useOfflineGrocerySync", () => {
     const item = groceryItem();
     mockCacheItems.push(item);
     setCachedGroceryItems("family-1", [item], "user-1");
-    renderHook(() => useOfflineGrocerySync({
-      familyId: "family-1", isOnline: false, isOfflineData: true,
-      refetch: vi.fn(), userId: "user-1", userLabel: "Tester",
-    }));
+    renderSync({ isOnline: false, isOfflineData: true });
     enqueueGroceryMutation("family-1", { type: "toggle", payload: { id: 1, completed: true } }, "user-1");
     const key = localStorage.key(1)!;
     expect(key).toContain("grocery-mutation-queue:");
@@ -171,16 +133,7 @@ describe("useOfflineGrocerySync", () => {
 
   it("queues when cached data is visible even if navigator reports online", () => {
     Object.assign(mockCacheItems, { isOfflineData: true });
-    const { result } = renderHook(() =>
-      useOfflineGrocerySync({
-        familyId: "family-1",
-        isOnline: true,
-        isOfflineData: true,
-        refetch: vi.fn(),
-        userId: "user-1",
-        userLabel: "Tester",
-      }),
-    );
+    const { result } = renderSync({ isOfflineData: true });
 
     act(() => {
       expect(result.current.queueAddItem("Cached mode melk")).toBe(true);
@@ -197,19 +150,9 @@ describe("useOfflineGrocerySync", () => {
 
   it("clears syncing state and refetches after replay completes", async () => {
     apiRequest.mockResolvedValue({ json: vi.fn().mockResolvedValue({ id: 12 }) });
-    const refetch = vi.fn();
     enqueueGroceryMutation("family-1", { type: "toggle", payload: { id: 7, completed: true } }, "user-1");
 
-    const { result } = renderHook(() =>
-      useOfflineGrocerySync({
-        familyId: "family-1",
-        isOnline: true,
-        isOfflineData: false,
-        refetch,
-        userId: "user-1",
-        userLabel: "Tester",
-      }),
-    );
+    const { result, refetch } = renderSync();
 
     await waitFor(() => {
       expect(result.current.isSyncingQueuedChanges).toBe(false);
@@ -243,17 +186,9 @@ describe("useOfflineGrocerySync", () => {
   });
 
   it("retries a transient failure only when explicitly requested", async () => {
-    const refetch = vi.fn();
     enqueueGroceryMutation("family-1", { type: "toggle", payload: { id: 7, completed: true } }, "user-1");
     apiRequest.mockRejectedValueOnce(new Error("network unavailable")).mockResolvedValueOnce({});
-    const { result } = renderHook(() => useOfflineGrocerySync({
-      familyId: "family-1",
-      isOnline: true,
-      isOfflineData: false,
-      refetch,
-      userId: "user-1",
-      userLabel: "Tester",
-    }));
+    const { result } = renderSync();
 
     await waitFor(() => expect(result.current.syncFailed).toBe(true));
     expect(apiRequest).toHaveBeenCalledTimes(1);

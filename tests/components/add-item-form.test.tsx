@@ -1,8 +1,8 @@
-import React from 'react';
+import type { ComponentProps } from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AddItemForm } from '@/components/add-item-form';
-import type { GroceryItem } from '@shared/schema';
+import { groceryItem } from '../helpers/grocery-item';
 
 const toastSpy = vi.fn();
 
@@ -11,23 +11,29 @@ vi.mock('@/hooks/use-toast', () => ({
 }));
 
 describe('AddItemForm', () => {
-  const baseItem = (overrides: Partial<GroceryItem> = {}): GroceryItem => ({
-    id: 1,
-    name: 'Sample',
-    quantity: null,
-    unit: null,
-    notes: null,
-    completed: false,
-    addedBy: 'user-1',
-    addedByName: null,
-    familyId: 'family-1',
-    addedAt: new Date(),
-    sortOrder: 0,
-    completedAt: null,
-    archivedAt: null,
-    createdAt: new Date(),
-    ...overrides,
-  });
+  function renderForm(props: Partial<ComponentProps<typeof AddItemForm>> = {}) {
+    const onAddItem = vi.fn().mockResolvedValue(undefined);
+    const onReactivateItem = vi.fn();
+    render(
+      <AddItemForm
+        onAddItem={onAddItem}
+        onReactivateItem={onReactivateItem}
+        isLoading={false}
+        existingItems={[]}
+        {...props}
+      />,
+    );
+    return { onAddItem, onReactivateItem, input: screen.getByPlaceholderText('Voeg een item toe...') };
+  }
+
+  const typeName = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
+
+  async function submitForm(input: HTMLElement) {
+    await act(async () => {
+      fireEvent.submit(input.closest('form')!);
+      await Promise.resolve();
+    });
+  }
 
   beforeEach(() => {
     toastSpy.mockReset();
@@ -40,7 +46,7 @@ describe('AddItemForm', () => {
   it('ignores bounce, toolbars and zoom but stays above the keyboard while editing', () => {
     const viewport = Object.assign(new EventTarget(), { height: innerHeight - 60, offsetTop: -130, scale: 1 });
     vi.stubGlobal('visualViewport', viewport);
-    render(<AddItemForm onAddItem={vi.fn()} onReactivateItem={vi.fn()} isLoading={false} existingItems={[]} />);
+    renderForm();
     const field = screen.getByLabelText('Voeg een item toe');
     const panel = field.closest('[data-add-item-panel]');
     const scroll = (covered: number, offsetTop: number, scale = 1) => act(() => {
@@ -63,17 +69,9 @@ describe('AddItemForm', () => {
   });
 
   it('preserves collapsed detail values until a history selection resets the draft', () => {
-    render(
-      <AddItemForm
-        onAddItem={vi.fn()}
-        onReactivateItem={vi.fn()}
-        isLoading={false}
-        existingItems={[baseItem({ name: 'Melk', completed: true })]}
-      />,
-    );
-    const name = screen.getByPlaceholderText('Voeg een item toe...');
+    const { input: name } = renderForm({ existingItems: [groceryItem({ name: 'Melk', completed: true })] });
     expect(screen.queryByLabelText('Notitie (optioneel)')).toBeNull();
-    fireEvent.change(name, { target: { value: 'mel' } });
+    typeName(name, 'mel');
     expect(screen.queryByLabelText('Aantal (optioneel)')).toBeNull();
     fireEvent.click(screen.getByText('Meer details'));
     fireEvent.change(screen.getByLabelText('Aantal (optioneel)'), { target: { value: '2' } });
@@ -82,30 +80,20 @@ describe('AddItemForm', () => {
     fireEvent.click(screen.getByText('Meer details'));
     expect(screen.getByLabelText('Aantal (optioneel)')).toHaveValue('2');
     fireEvent.click(screen.getByRole('button', { name: 'Melk' }));
-    fireEvent.change(name, { target: { value: 'Brood' } });
+    typeName(name, 'Brood');
     fireEvent.click(screen.getByText('Meer details'));
     expect(screen.getByLabelText('Aantal (optioneel)')).toHaveValue('');
   });
 
   it('reactivates a completed item when selecting a suggestion', async () => {
-    const onAddItem = vi.fn().mockResolvedValue(undefined);
-    const onReactivateItem = vi.fn();
+    const { input, onAddItem, onReactivateItem } = renderForm({
+      existingItems: [
+        groceryItem({ id: 1, name: 'Apples', completed: true }),
+        groceryItem({ id: 2, name: 'Apple pie', completed: false }),
+      ],
+    });
 
-    render(
-      <AddItemForm
-        onAddItem={onAddItem}
-        onReactivateItem={onReactivateItem}
-        isLoading={false}
-        existingItems={[
-          baseItem({ id: 1, name: 'Apples', completed: true }),
-          baseItem({ id: 2, name: 'Apple pie', completed: false }),
-        ]}
-      />
-    );
-
-    const input = screen.getByPlaceholderText('Voeg een item toe...') as HTMLInputElement;
-
-    fireEvent.change(input, { target: { value: 'app' } });
+    typeName(input, 'app');
 
     const suggestion = await screen.findByRole('button', { name: 'Apples' });
     expect(screen.queryByRole('button', { name: 'Apple pie' })).toBeNull();
@@ -115,32 +103,19 @@ describe('AddItemForm', () => {
 
     expect(onReactivateItem).toHaveBeenCalledTimes(1);
     expect(onReactivateItem).toHaveBeenCalledWith(1);
-    expect(input.value).toBe('');
+    expect(input).toHaveValue('');
     expect(onAddItem).not.toHaveBeenCalled();
   });
 
   it('warns and blocks adding an active duplicate item', async () => {
-    const onAddItem = vi.fn().mockResolvedValue(undefined);
-
-    render(
-      <AddItemForm
-        onAddItem={onAddItem}
-        onReactivateItem={vi.fn()}
-        isLoading={false}
-        existingItems={[baseItem({ id: 5, name: 'Rode paprika', completed: false })]}
-      />
-    );
-
-    const input = screen.getByPlaceholderText('Voeg een item toe...') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: '  rode   paprika  ' } });
+    const { input, onAddItem } = renderForm({
+      existingItems: [groceryItem({ id: 5, name: 'Rode paprika', completed: false })],
+    });
+    typeName(input, '  rode   paprika  ');
 
     expect(screen.getByText('Rode paprika staat al op de lijst')).toBeInTheDocument();
 
-    const form = input.closest('form');
-    await act(async () => {
-      fireEvent.submit(form!);
-      await Promise.resolve();
-    });
+    await submitForm(input);
 
     expect(onAddItem).not.toHaveBeenCalled();
     expect(toastSpy).toHaveBeenCalledWith({
@@ -150,24 +125,14 @@ describe('AddItemForm', () => {
   });
 
   it('prefers the most recently completed item when multiple history matches exist', () => {
-    const onReactivateItem = vi.fn();
-
-    render(
-      <AddItemForm
-        onAddItem={vi.fn()}
-        onReactivateItem={onReactivateItem}
-        isLoading={false}
-        existingItems={[]}
-        historyItems={[
-          baseItem({ id: 1, name: 'Melk', completed: true, completedAt: new Date('2026-01-01') }),
-          baseItem({ id: 2, name: 'Melk', completed: true, completedAt: new Date('2026-06-01') }),
-        ]}
-      />
-    );
-
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'mel' },
+    const { input, onReactivateItem } = renderForm({
+      historyItems: [
+        groceryItem({ id: 1, name: 'Melk', completed: true, completedAt: new Date('2026-01-01') }),
+        groceryItem({ id: 2, name: 'Melk', completed: true, completedAt: new Date('2026-06-01') }),
+      ],
     });
+
+    typeName(input, 'mel');
 
     fireEvent.click(screen.getByRole('button', { name: 'Melk' }));
 
@@ -175,19 +140,8 @@ describe('AddItemForm', () => {
   });
 
   it('submits a trimmed item after blur and clears the draft', async () => {
-    const onAddItem = vi.fn().mockResolvedValue(undefined);
-
-    render(
-      <AddItemForm
-        onAddItem={onAddItem}
-        onReactivateItem={vi.fn()}
-        isLoading={false}
-        existingItems={[]}
-      />
-    );
-
-    const input = screen.getByPlaceholderText('Voeg een item toe...') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: '  Melk  ' } });
+    const { input, onAddItem } = renderForm();
+    typeName(input, '  Melk  ');
     fireEvent.blur(input);
 
     const submitButton = screen.getByRole('button', { name: 'Voeg toe (Melk)' });
@@ -203,21 +157,8 @@ describe('AddItemForm', () => {
   });
 
   it('trims notes, quantity and unit before submitting', async () => {
-    const onAddItem = vi.fn().mockResolvedValue(undefined);
-    const onReactivateItem = vi.fn();
-
-    render(
-      <AddItemForm
-        onAddItem={onAddItem}
-        onReactivateItem={onReactivateItem}
-        isLoading={false}
-        existingItems={[]}
-      />
-    );
-
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'Melk' },
-    });
+    const { input, onAddItem } = renderForm();
+    typeName(input, 'Melk');
     fireEvent.click(screen.getByRole('button', { name: /Meer details/i }));
     fireEvent.change(screen.getByLabelText('Notitie (optioneel)'), { target: { value: '  Halfvolle melk  ' } });
     fireEvent.change(screen.getByLabelText('Aantal (optioneel)'), {
@@ -227,11 +168,7 @@ describe('AddItemForm', () => {
       target: { value: ' L ' },
     });
 
-    const form = screen.getByPlaceholderText('Voeg een item toe...').closest('form');
-    await act(async () => {
-      fireEvent.submit(form!);
-      await Promise.resolve();
-    });
+    await submitForm(input);
 
     expect(onAddItem).toHaveBeenCalledWith('Melk', 'Familie', {
       notes: 'Halfvolle melk',
@@ -240,48 +177,15 @@ describe('AddItemForm', () => {
     });
   });
 
-  it('hides the Enter hint on touch devices without a hover-capable pointer', () => {
-    render(
-      <AddItemForm
-        onAddItem={vi.fn()}
-        onReactivateItem={vi.fn()}
-        isLoading={false}
-        existingItems={[]}
-      />
-    );
+  it.each([
+    ['hides', 'a touch device', false],
+    ['shows', 'a precise pointer with hover', true],
+  ])('%s the Enter hint for %s', (_action, _device, matches) => {
+    vi.stubGlobal('matchMedia', () => ({ matches, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const { input } = renderForm();
 
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'Melk' },
-    });
+    typeName(input, 'Melk');
 
-    expect(screen.queryByText(/Druk op Enter/)).not.toBeInTheDocument();
-  });
-
-  it('shows the Enter hint when a precise pointer with hover is available', () => {
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
-      matches: true,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      onchange: null,
-      dispatchEvent: vi.fn(),
-    })));
-
-    render(
-      <AddItemForm
-        onAddItem={vi.fn()}
-        onReactivateItem={vi.fn()}
-        isLoading={false}
-        existingItems={[]}
-      />
-    );
-
-    fireEvent.change(screen.getByPlaceholderText('Voeg een item toe...'), {
-      target: { value: 'Melk' },
-    });
-
-    expect(screen.getByText('Druk op Enter om "Melk" toe te voegen')).toBeInTheDocument();
+    expect(screen.queryAllByText('Druk op Enter om "Melk" toe te voegen')).toHaveLength(matches ? 1 : 0);
   });
 });

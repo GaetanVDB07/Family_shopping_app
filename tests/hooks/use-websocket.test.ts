@@ -40,6 +40,11 @@ describe('useWebSocket', () => {
   const onItemUpdated = vi.fn();
   const onItemDeleted = vi.fn();
 
+  const signIn = (token = 'token') =>
+    mockedUseAuth.mockReturnValue({ user: { id: 'user-1' }, session: { access_token: token } } as any);
+  const renderSocket = (props: { onResync?: () => void } = {}) => renderHook(() =>
+    useWebSocket({ familyId: 'family-1', onItemAdded, onItemUpdated, onItemDeleted, ...props }));
+
   beforeEach(() => {
     vi.clearAllMocks();
     subscribeStatusCallback = null;
@@ -47,17 +52,7 @@ describe('useWebSocket', () => {
       delete channelHandlers[key];
     }
 
-    mockedUseAuth.mockReturnValue({
-      user: { id: 'user-1', email: 'user1@test.dev' } as any,
-      session: { access_token: 'token' } as any,
-      loading: false,
-      isPasswordRecovery: false,
-      signUp: vi.fn(),
-      signIn: vi.fn(),
-      signOut: vi.fn(),
-      resetPasswordForEmail: vi.fn(),
-      updatePassword: vi.fn(),
-    });
+    signIn();
   });
 
   afterEach(() => {
@@ -67,9 +62,7 @@ describe('useWebSocket', () => {
   it('stays disconnected without an authenticated session', async () => {
     mockedUseAuth.mockReturnValue({ ...mockedUseAuth(), user: null, session: null });
 
-    renderHook(() =>
-      useWebSocket({ familyId: 'family-1', onItemAdded, onItemUpdated, onItemDeleted }),
-    );
+    renderSocket();
     // Connecting is asynchronous: let it finish before checking that nothing happened.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -80,15 +73,7 @@ describe('useWebSocket', () => {
   it('calls onResync after a realtime reconnect', async () => {
     const onResync = vi.fn();
 
-    renderHook(() =>
-      useWebSocket({
-        familyId: 'family-1',
-        onItemAdded,
-        onItemUpdated,
-        onItemDeleted,
-        onResync,
-      }),
-    );
+    renderSocket({ onResync });
 
     await waitFor(() => {
       expect(mockChannel.subscribe).toHaveBeenCalled();
@@ -104,14 +89,7 @@ describe('useWebSocket', () => {
   });
 
   it('reconnects the realtime channel after transient subscription failures', async () => {
-    renderHook(() =>
-      useWebSocket({
-        familyId: 'family-1',
-        onItemAdded,
-        onItemUpdated,
-        onItemDeleted,
-      }),
-    );
+    renderSocket();
 
     await waitFor(() => {
       expect(mockChannel.subscribe).toHaveBeenCalledTimes(1);
@@ -130,14 +108,7 @@ describe('useWebSocket', () => {
   });
 
   it('normalizes INSERT payloads before calling onItemAdded', async () => {
-    renderHook(() =>
-      useWebSocket({
-        familyId: 'family-1',
-        onItemAdded,
-        onItemUpdated,
-        onItemDeleted,
-      }),
-    );
+    renderSocket();
 
     await waitFor(() => {
       expect(channelHandlers.INSERT).toBeDefined();
@@ -176,14 +147,7 @@ describe('useWebSocket', () => {
   });
 
   it('normalizes DELETE payloads before calling onItemDeleted', async () => {
-    renderHook(() =>
-      useWebSocket({
-        familyId: 'family-1',
-        onItemAdded,
-        onItemUpdated,
-        onItemDeleted,
-      }),
-    );
+    renderSocket();
 
     await waitFor(() => {
       expect(channelHandlers.DELETE).toBeDefined();
@@ -204,30 +168,13 @@ describe('useWebSocket', () => {
   });
 
   it('does not reconnect when auth object identity changes but token and user id stay the same', async () => {
-    const { rerender } = renderHook(() =>
-      useWebSocket({
-        familyId: 'family-1',
-        onItemAdded,
-        onItemUpdated,
-        onItemDeleted,
-      }),
-    );
+    const { rerender } = renderSocket();
 
     await waitFor(() => {
       expect(mockChannel.subscribe).toHaveBeenCalledTimes(1);
     });
 
-    mockedUseAuth.mockReturnValue({
-      user: { id: 'user-1', email: 'user1@test.dev' } as any,
-      session: { access_token: 'token' } as any,
-      loading: false,
-      isPasswordRecovery: false,
-      signUp: vi.fn(),
-      signIn: vi.fn(),
-      signOut: vi.fn(),
-      resetPasswordForEmail: vi.fn(),
-      updatePassword: vi.fn(),
-    });
+    signIn(); // New objects with the same token and user id.
 
     rerender();
 
@@ -236,30 +183,13 @@ describe('useWebSocket', () => {
   });
 
   it('reconnects when the access token changes', async () => {
-    const { rerender } = renderHook(() =>
-      useWebSocket({
-        familyId: 'family-1',
-        onItemAdded,
-        onItemUpdated,
-        onItemDeleted,
-      }),
-    );
+    const { rerender } = renderSocket();
 
     await waitFor(() => {
       expect(mockChannel.subscribe).toHaveBeenCalledTimes(1);
     });
 
-    mockedUseAuth.mockReturnValue({
-      user: { id: 'user-1', email: 'user1@test.dev' } as any,
-      session: { access_token: 'new-token' } as any,
-      loading: false,
-      isPasswordRecovery: false,
-      signUp: vi.fn(),
-      signIn: vi.fn(),
-      signOut: vi.fn(),
-      resetPasswordForEmail: vi.fn(),
-      updatePassword: vi.fn(),
-    });
+    signIn('new-token');
 
     rerender();
 
@@ -271,9 +201,7 @@ describe('useWebSocket', () => {
 
   it('ignores a delayed CLOSED and row event after unsubscribe', async () => {
     vi.useFakeTimers();
-    const { unmount } = renderHook(() => useWebSocket({
-      familyId: 'family-1', onItemAdded, onItemUpdated, onItemDeleted,
-    }));
+    const { unmount } = renderSocket();
     await vi.advanceTimersByTimeAsync(0);
     const previousHandler = channelHandlers.UPDATE;
     unmount();

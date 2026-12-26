@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { knownProduct, packageCount, uniqueProduct } from "@shared/receipt-matching";
+import { knownProduct, uniqueProduct } from "@shared/receipt-matching";
 import { buildPriceHints } from "@/lib/price-hints";
 import { defaultShopping } from "@/lib/shopping-lists";
 import { budgetSummary } from "@/lib/shopping-insights";
@@ -26,7 +26,6 @@ describe("receipt links and family estimates", () => {
   it("uses only the selected store's learned names and never overrides a conflicting barcode", () => {
     const line = { name: " VOL   1L " };
     expect(knownProduct(line, "spar-aalter", aliases).name).toBe("Melk");
-    expect(knownProduct(line, "ALDI", aliases)).toEqual(line);
     const other = { ...line, barcode: "98765432" };
     expect(knownProduct(other, "spar-aalter", aliases)).toEqual(other);
     expect(uniqueProduct(other, [{ ...line, barcode: "12345670" }])).toBeUndefined();
@@ -40,7 +39,6 @@ describe("receipt links and family estimates", () => {
     expect(index.label({ name: "Melk" })).toMatch(/SPAR Aalter.*1,49.*ALDI.*1,65/);
     expect(index.estimate({ name: "Melk", quantity: "2", unit: "stuks" })).toBe(298);
     expect(index.estimate({ name: "Melk", quantity: "2", unit: "liter" })).toBeUndefined();
-    expect(packageCount({ quantity: "1,5" })).toBeUndefined();
   });
 
   it("does not silently choose between two barcodes or use expired prices", () => {

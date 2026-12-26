@@ -1,20 +1,17 @@
-import React from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import FamilySetup from '@/pages/family-setup';
+import { readPendingJoinCode, storePendingJoinCode } from '@/lib/family-invite';
 
 const setLocation = vi.fn();
-const invalidateQueries = vi.fn();
 
 vi.mock('wouter', () => ({
   useLocation: () => ['/', setLocation],
 }));
 
 vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({
-    invalidateQueries,
-  }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
 vi.mock('@/hooks/use-auth', () => ({
@@ -25,20 +22,10 @@ vi.mock('@/hooks/use-auth', () => ({
   }),
 }));
 
-const mockResolveInitialJoinCode = vi.fn(() => null as string | null);
-const mockClearPendingJoinCode = vi.fn();
-
-vi.mock('@/lib/family-invite', () => ({
-  resolveInitialJoinCode: () => mockResolveInitialJoinCode(),
-  clearPendingJoinCode: () => mockClearPendingJoinCode(),
-}));
-
 describe('FamilySetup', () => {
   beforeEach(() => {
     setLocation.mockReset();
-    invalidateQueries.mockReset();
-    mockResolveInitialJoinCode.mockReturnValue(null);
-    mockClearPendingJoinCode.mockReset();
+    sessionStorage.clear();
     vi.stubGlobal('fetch', vi.fn());
   });
 
@@ -117,7 +104,7 @@ describe('FamilySetup', () => {
   });
 
   it('prefills the join tab when an invite code is present', async () => {
-    mockResolveInitialJoinCode.mockReturnValue('482917');
+    storePendingJoinCode('482917');
 
     render(<FamilySetup />);
 
@@ -125,7 +112,7 @@ describe('FamilySetup', () => {
       expect(screen.getByLabelText('Familie Code')).toHaveValue('482917');
     });
 
-    expect(mockClearPendingJoinCode).toHaveBeenCalled();
+    expect(readPendingJoinCode()).toBeNull();
     expect(screen.getByText('Ingelogd als: Marie')).toBeInTheDocument();
   });
 });

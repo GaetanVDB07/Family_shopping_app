@@ -53,11 +53,7 @@ describe("API request schemas", () => {
   });
 
   it("accepts trimmed family names", () => {
-    const result = createFamilyRequestSchema.safeParse({ name: "  Vandenberghe  " });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.name).toBe("Vandenberghe");
-    }
+    expect(createFamilyRequestSchema.parse({ name: "  Vandenberghe  " })).toEqual({ name: "Vandenberghe" });
   });
 
   it("rejects family names over 100 characters", () => {
@@ -71,19 +67,12 @@ describe("API request schemas", () => {
   });
 
   it("trims optional grocery fields and converts blanks to null", () => {
-    const result = createGroceryItemRequestSchema.safeParse({
+    expect(createGroceryItemRequestSchema.parse({
       name: "Melk",
       quantity: " 2 ",
       unit: "   ",
       notes: "  Halfvolle melk  ",
-    });
-
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.quantity).toBe("2");
-      expect(result.data.unit).toBeNull();
-      expect(result.data.notes).toBe("Halfvolle melk");
-    }
+    })).toEqual({ name: "Melk", quantity: "2", unit: null, notes: "Halfvolle melk" });
   });
 
   it("rejects grocery reorder payloads without ids", () => {
