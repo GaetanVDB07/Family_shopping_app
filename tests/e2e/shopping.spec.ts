@@ -365,6 +365,18 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect(equal.priceHints).not.toContainEqual(expect.objectContaining({ name: portion.name }));
     expect((await history({ barcode: portion.barcode })).prices).not.toContainEqual(expect.objectContaining({ name: portion.name }));
     expect((await history({ store: 'ALDI', search: portion.name })).prices).toHaveLength(0);
+
+    // Both revisions have the same barcode. Only the current fixed-price line belongs in history.
+    const pack = { name: 'Noten', barcode: '87654321', cents: 199, discounted: false };
+    const nuts = await write({ ...receipt, day, totalCents: 609, lines: [
+      pack, { ...pack, variableWeight: true, cents: 410 },
+    ] });
+    const nutsId = nuts.receipts.find((r: { totalCents: number }) => r.totalCents === 609).id;
+    await write({ action: 'correctReceipt', id: nutsId, revision: 0, totalCents: 629, lines: [
+      { quantity: 1, cents: 219, discounted: false }, { quantity: 1, cents: 410, discounted: false },
+    ] });
+    expect((await history({ barcode: pack.barcode.padStart(14, '0') })).prices)
+      .toMatchObject([{ ...pack, cents: 219, source: 'receipt' }]);
   } finally {
     if (users[0]) await admin.from('families').delete().eq('created_by', users[0]);
     await Promise.all(users.map(id => admin.auth.admin.deleteUser(id)));
