@@ -56,6 +56,17 @@ These do not require Supabase or Docker:
 - `npm run check` — TypeScript
 - `npm test -- --run` — Vitest (API tests use mocks)
 
+### Heavy commands: one at a time
+
+The full test suite, `npm run build`, `npm run test:e2e:local` and a cold `npm run check` each load most of the machine. Running them side by side made healthy API tests time out on 17 June and 22 December, and the suite had to run again.
+
+- Run these commands one after another, also when they are independent. Do not split the suite into parallel shards on one machine.
+- While you work, run only the tests you touch: `npm test -- --run tests/api.test.ts`. Run the full suite once, before you commit.
+- Subagents run targeted tests only. The parent agent runs typecheck and the full suite once, after merging their work.
+- Leave the full browser suite to the pull request unless your change needs it locally. Then run one file: `npm run test:e2e:local -- tests/e2e/shopping.spec.ts`.
+- A timeout while something else was running is not a test failure yet. Rerun only that file, on its own.
+- Stop the dev servers, browsers and containers you started before you finish.
+
 ### Run / lint / test commands
 
 | Task | Command |

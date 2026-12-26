@@ -23,6 +23,8 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // Leave room for the other agents, browsers and databases on a dev machine.
+    maxWorkers: process.env.CI ? undefined : '50%',
     projects: [
       {
         extends: true,
