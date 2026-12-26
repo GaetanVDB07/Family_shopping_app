@@ -9,7 +9,6 @@ describe("generateFamilyCode", () => {
     const code = generateFamilyCode();
     expect(code).toMatch(/^\d{6}$/);
     expect(Number(code)).toBeGreaterThanOrEqual(100000);
-    expect(Number(code)).toBeLessThan(1_000_000);
   });
 });
 

@@ -4,7 +4,6 @@ import { useShoppingMode, ShoppingModeControls } from "@/components/shopping-mod
 
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock("@/hooks/use-toast", () => ({ toast }));
-const original = Object.getOwnPropertyDescriptor(navigator, "wakeLock");
 
 function Controls() {
   return <ShoppingModeControls {...useShoppingMode()} />;
@@ -24,8 +23,7 @@ describe("shopping mode", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     toast.mockReset();
-    if (original) Object.defineProperty(navigator, "wakeLock", original);
-    else Reflect.deleteProperty(navigator, "wakeLock");
+    Reflect.deleteProperty(navigator, "wakeLock");
   });
 
   it("can shop without screen wake support", () => {

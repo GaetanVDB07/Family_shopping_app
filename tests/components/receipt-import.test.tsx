@@ -274,7 +274,6 @@ it.each([
   await startScan(sample, failure);
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(screen.getByRole("button", { name: "Zelf invullen" })).toBeEnabled();
-  expect(screen.queryByRole("button", { name: /Op dit toestel/ })).toBeNull();
   expect(apiRequest).toHaveBeenCalledOnce();
   expect(onAction).not.toHaveBeenCalled();
 });

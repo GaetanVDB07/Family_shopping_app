@@ -47,13 +47,7 @@ describe('version bump check', () => {
   });
 
   it('requires package-lock to match package versions', () => {
-    expect(
-      validatePackageVersions({
-        packageVersion: '1.1.2',
-        lockVersion: '1.1.2',
-        lockRootVersion: '1.1.2',
-      })
-    ).toEqual([]);
+    expect(validatePackageVersions(syncedVersions('1.1.2'))).toEqual([]);
 
     expect(
       validatePackageVersions({

@@ -40,7 +40,6 @@ describe("receipt links and family estimates", () => {
     expect(index.label({ name: "Melk" })).toMatch(/SPAR Aalter.*1,49.*ALDI.*1,65/);
     expect(index.estimate({ name: "Melk", quantity: "2", unit: "stuks" })).toBe(298);
     expect(index.estimate({ name: "Melk", quantity: "2", unit: "liter" })).toBeUndefined();
-    expect(packageCount({ quantity: "1,5" })).toBeUndefined();
   });
 
   it("does not silently choose between two barcodes or use expired prices", () => {

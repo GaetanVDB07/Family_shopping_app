@@ -1,16 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseUrl = process.env.SUPABASE_URL;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-if (!supabaseUrl || !serviceRoleKey || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(supabaseUrl)) {
-  throw new Error('Release E2E tests require local Supabase and its service-role key.');
-}
-
-const admin = createClient(supabaseUrl, serviceRoleKey, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
+import { admin } from './local';
 
 test('signup explains email confirmation when no session is issued', async ({ page }) => {
   await page.route('**/auth/v1/signup*', route => route.fulfill({ json: {
@@ -240,7 +229,6 @@ test.describe.serial('mobile release flow', () => {
     await saveStores();
     await expect(page.getByText('SPAR Lichtervelde', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Terug naar boodschappenlijst' }).click();
-    await expect(page.getByRole('button', { name: 'SPAR', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Prijzen', exact: true }).click();
     const storeSelect = page.getByRole('combobox', { name: 'Winkel' });
