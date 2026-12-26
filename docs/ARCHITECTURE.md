@@ -390,6 +390,26 @@ All authenticated routes require a valid Supabase JWT in the `Authorization` hea
 The two workflows run independently. To find the slowest check on a PR,
 compare their completion times, including time queued for a runner.
 
+On a fresh hosted runner, the release workflow overlaps the Docker downloads
+with checkout. The CLI still verifies and starts the services. The build uses
+the disposable stack's credentials. Playwright waits for both the production
+build and Chromium's system libraries.
+
+```mermaid
+flowchart LR
+  Runner[Hosted runner] --> Images[Preload pinned images]
+  Runner --> Checkout[Checkout and Node setup]
+  Images -. Docker cache .-> Stack[Start Supabase]
+  Checkout --> Stack
+  Checkout --> Npm[npm ci] --> Shell[Chromium shell]
+  Checkout --> Libs[Chromium system libraries]
+  Stack --> DB[Check migrations twice and verify Auth]
+  Shell --> DB
+  DB --> Build[Production build]
+  Build --> Tests[Playwright]
+  Libs --> Tests
+```
+
 Test coverage includes API route logic (mocked Supabase/pg/Drizzle), React components, version bump scripts, and server utilities.
 
 Run tests with:
