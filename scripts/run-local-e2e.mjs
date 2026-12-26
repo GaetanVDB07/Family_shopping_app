@@ -5,6 +5,13 @@ import { migrate } from './migrate.mjs';
 import path from 'node:path';
 
 const SUPABASE_CLI_VERSION = '2.109.1';
+// GitHub-hosted runners start with an empty Docker daemon. Local runs still reset their
+// verified test database unless the caller explicitly opts into reuse.
+const freshRunner = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+// These are the container names accepted by the pinned CLI (not its help aliases).
+const startArgs = freshRunner
+  ? ['start', '--exclude', 'edge-runtime,imgproxy,logflare,mailpit,postgres-meta,storage-api,studio,vector']
+  : ['start'];
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -68,10 +75,10 @@ async function waitForLocalAuth(apiUrl) {
 
 async function startSupabase() {
   try {
-    supabase(['start'], { capture: true });
+    supabase(startArgs, { capture: true });
   } catch (error) {
     // Only retry on the disposable CI machine: clearing a failed start deletes its data.
-    if (!process.env.CI) throw error;
+    if (!freshRunner) throw error;
     console.log(`::warning::Local Supabase did not start; trying once more. See the log for the reason.\n${error.message}`);
     try {
       supabase(['stop', '--no-backup'], { capture: true });
@@ -79,7 +86,7 @@ async function startSupabase() {
       console.log(`Clearing the failed start also failed: ${stopError.message}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 15_000));
-    supabase(['start'], { capture: true });
+    supabase(startArgs, { capture: true });
   }
 }
 
@@ -95,7 +102,7 @@ if (!/^postgresql:\/\/postgres:postgres@(127\.0\.0\.1|localhost):/.test(local.DB
 }
 
 const reuseLocalDatabase = !process.env.CI && process.env.LOCAL_E2E_REUSE_DATABASE === '1';
-if (!reuseLocalDatabase) {
+if (!freshRunner && !reuseLocalDatabase) {
   console.log('Resetting only the verified local Supabase database...');
   supabase(['db', 'reset', '--local', '--no-seed', '--yes']);
 }

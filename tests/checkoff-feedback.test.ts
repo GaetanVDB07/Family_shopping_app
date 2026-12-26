@@ -56,7 +56,7 @@ describe("checkoff feedback", () => {
     expect(vibrate).not.toHaveBeenCalled();
   });
 
-  it("does not throw when vibration or audio APIs are unavailable", () => {
+  it("does not throw when vibration or audio APIs are unavailable", async () => {
     Object.defineProperty(navigator, "vibrate", {
       configurable: true,
       value: undefined,
@@ -67,7 +67,7 @@ describe("checkoff feedback", () => {
     });
 
     expect(() => playCheckoffHaptic()).not.toThrow();
-    expect(playCheckoffSound()).resolves.toBeUndefined();
+    await expect(playCheckoffSound()).resolves.toBeUndefined();
     expect(() => playCheckoffFeedback({ haptic: true, sound: true })).not.toThrow();
   });
 

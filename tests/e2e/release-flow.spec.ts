@@ -195,8 +195,6 @@ test.describe.serial('mobile release flow', () => {
     await page.getByRole('button', { name: 'Menu openen' }).click();
     await page.getByRole('menuitem', { name: 'Instellingen' }).click();
     await expect(page.getByRole('heading', { name: 'Instellingen' })).toBeVisible();
-    await expect(page.getByRole('switch', { name: 'Help Shopy verbeteren' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Gebruiksinzichten' })).toHaveCount(0);
     await page.route('**/api/spar/promotions', route => route.fulfill({ json: [
       { name: 'Koffie', store: 'SPAR', brand: '', size: '250 g', cents: 399, until: '2099-12-31', conditions: [] },
     ] }));

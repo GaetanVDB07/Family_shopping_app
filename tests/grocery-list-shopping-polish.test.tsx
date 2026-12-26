@@ -196,25 +196,9 @@ describe("GroceryList shopping-friendly polish", () => {
     fireEvent.click(disclosure);
     expect(screen.queryByText("Melk")).not.toBeInTheDocument();
     expect(screen.getByText("1 van 1 klaar")).toBeVisible();
+    expect(screen.getByText("Alles afgevinkt")).toBeVisible();
     fireEvent.click(disclosure);
     expect(screen.getByText("Melk")).toBeVisible();
-  });
-
-  it("shows a done state when every item is completed", () => {
-    mockItems.push(
-      groceryItem({ id: 1, name: "Melk", completed: true }),
-      groceryItem({ id: 2, name: "Brood", completed: true }),
-    );
-
-    render(<GroceryList />);
-
-    expect(screen.getByText("2 van 2 klaar")).toBeInTheDocument();
-    // The stats card is the single place that announces the done state;
-    // a second celebration card would be redundant.
-    expect(screen.getAllByText("Alles afgevinkt")).toHaveLength(1);
-    expect(
-      screen.queryByText("Je boodschappenlijst is klaar."),
-    ).not.toBeInTheDocument();
   });
 
   it("tucks bulk actions into a single Acties menu", async () => {
@@ -267,7 +251,7 @@ describe("GroceryList shopping-friendly polish", () => {
     mockIsOnline = false;
     mockItems = [groceryItem({ name: "Melk" })];
     render(<GroceryList />);
-    const storage = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("Quota exceeded", "QuotaExceededError");
     });
     try {

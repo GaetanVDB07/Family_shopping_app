@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -21,7 +21,7 @@ const linked = "22222222-2222-4222-8222-222222222222";
 const nonmember = "33333333-3333-4333-8333-333333333333";
 const preference = "currentFamilyId:shopper";
 
-function openApp(path: string) {
+function openApp(path: string, failFirstRead = false) {
   localStorage.setItem(preference, saved);
   queries.setAuthTokenGetter(() => "token", "shopper");
   const client = queries.createQueryClient();
@@ -35,6 +35,7 @@ function openApp(path: string) {
     if (url.startsWith("/api/shopping/")) return Response.json(defaultShopping);
     if (url.endsWith("/member-names")) return Response.json({ members: [] });
     requests.push(url);
+    if (failFirstRead && requests.length === 1) return new Response(null, { status: 503 });
     if (url.startsWith("/api/bootstrap")) {
       expect(localStorage.getItem(preference)).toBe(saved);
       const hint = new URL(url, location.origin).searchParams.get("familyId");
@@ -79,4 +80,10 @@ it.each([
   await screen.findByText("Family picker");
   expect(requests).toEqual([`/api/bootstrap?familyId=${hint}`]);
   expect(localStorage.getItem(preference)).toBe(saved);
+});
+
+it("offers retry after a failed family lookup and opens the picker on recovery", async () => {
+  openApp("/families", true);
+  fireEvent.click(await screen.findByRole("button", { name: "Opnieuw proberen" }));
+  expect(await screen.findByText("Family picker")).toBeVisible();
 });

@@ -197,24 +197,6 @@ export function useOfflineGrocerySync({
 
       // Avoid collisions when two tabs add an item in the same millisecond.
       const tempId = newTemporaryId();
-      const offlineItem: GroceryItem = {
-        id: tempId,
-        name,
-        ...options,
-        quantity: options?.quantity ?? null,
-        unit: options?.unit ?? null,
-        notes: options?.notes ?? null,
-        completed: false,
-        addedBy: userLabel,
-        addedByName: userLabel,
-        familyId,
-        addedAt: new Date(),
-        sortOrder: 0,
-        completedAt: null,
-        archivedAt: null,
-        createdAt: new Date(),
-      };
-
       enqueueGroceryMutation(familyId, {
         type: "add",
         payload: {
@@ -230,7 +212,7 @@ export function useOfflineGrocerySync({
         },
       }, userId, undefined, sentAs);
       queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
-        return mapGroceryItemsQueryData(old, (oldItems) => [...oldItems, offlineItem]);
+        return mapGroceryItemsQueryData(old, items => applyQueuedGroceryMutations(familyId, items, userId));
       });
       refreshQueuedMutationCount();
       return true;

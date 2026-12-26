@@ -1,3 +1,4 @@
+import { groceryCreateRef } from "../../shared/grocery-create-ref.js";
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { groceryItems, type GroceryItem, type FamilyMember } from '../../shared/schema.js';
@@ -51,6 +52,8 @@ async function insertGroceryItem(database: Database, input: CreateItem, user: Sh
   const [item] = await database.insert(groceryItems).values({
     name, quantity, unit, notes, completed, listId, priceCents, barcode,
     completedAt: completed ? new Date() : null,
+    // The same mutation ID from two family members identifies two independent adds.
+    createRef: input.clientMutationId ? groceryCreateRef(user.id, familyId, input.clientMutationId) : null,
     addedBy: user.id,
     addedByName,
     familyId,

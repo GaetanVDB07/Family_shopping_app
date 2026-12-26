@@ -100,7 +100,6 @@ describe('version bump check', () => {
     expect(compareAppVersions('1.1.3', '1.1.2')).toBe(1);
     expect(compareAppVersions('1.2.0', '1.1.9')).toBe(1);
     expect(compareAppVersions('1.1.10', '1.2.0')).toBe(0);
-    expect(compareAppVersions('1.2.0', '1.1.9')).toBe(1);
     expect(compareAppVersions('1.1.2', '1.1.2')).toBe(0);
   });
 });

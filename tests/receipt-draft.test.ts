@@ -29,7 +29,7 @@ it("only keeps review fields, expires the draft and discards invalid storage", (
   expect(localStorage.getItem(key)).toBeNull();
   localStorage.setItem(key, "not json");
   expect(readReceiptDraft(key)).toBeUndefined();
-  vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
   expect(writeReceiptDraft(key, draft)).toBe(false);
 });
 

@@ -48,6 +48,7 @@ function mapGroceryItemResponse(row: GroceryRow, nameByUserId: Map<string, strin
 
   return {
     id: row.id,
+    createRef: row.createRef,
     name: row.name,
     quantity: row.quantity,
     unit: row.unit,
@@ -111,6 +112,7 @@ async function resolveGroceryRows(database: Database, familyId: string, rows: Gr
 
 const groceryColumns = {
   id: groceryItems.id,
+  createRef: groceryItems.createRef,
   name: groceryItems.name,
   quantity: groceryItems.quantity,
   unit: groceryItems.unit,
