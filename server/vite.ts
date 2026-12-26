@@ -15,10 +15,7 @@ export function log(message: string, source = "express") {
 }
 
 export async function setupVite(app: Express, server: Server) {
-  const [{ createServer: createViteServer }, viteConfigModule] = await Promise.all([
-    import("vite"),
-    import("../vite.config"),
-  ]);
+  const { createServer: createViteServer } = await import("vite");
   const serverOptions = {
     middlewareMode: true,
     hmr: { server },
@@ -28,11 +25,9 @@ export async function setupVite(app: Express, server: Server) {
       allow: ["client", "node_modules"].map((dir) => path.resolve(import.meta.dirname, "..", dir)),
     },
   };
-  const viteConfig = viteConfigModule.default;
-
   const vite = await createViteServer({
-    ...viteConfig,
-    configFile: false,
+    // Let Vite load its config in development. Bundling it hoists its plugin imports into production.
+    configFile: path.resolve(import.meta.dirname, "..", "vite.config.ts"),
     server: serverOptions,
     appType: "custom",
   });
