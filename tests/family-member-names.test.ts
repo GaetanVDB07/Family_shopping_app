@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   applyMemberNamesToGroceryItems,
-  buildFamilyMemberNameMap,
   getGroceryItemAddedByDisplayName,
   looksLikeAuthUserId,
   resolveAddedByDisplayName,
@@ -12,24 +11,6 @@ describe("family-member-names", () => {
   it("detects auth user ids", () => {
     expect(looksLikeAuthUserId("user-1")).toBe(false);
     expect(looksLikeAuthUserId("550e8400-e29b-41d4-a716-446655440000")).toBe(true);
-  });
-
-  it("builds a member name map from family members", () => {
-    const map = buildFamilyMemberNameMap([
-      {
-        userId: "user-1",
-        userName: "Papa",
-        userEmail: "papa@example.com",
-      },
-      {
-        userId: "user-2",
-        userName: null,
-        userEmail: "mama@example.com",
-      },
-    ]);
-
-    expect(map.get("user-1")).toBe("Papa");
-    expect(map.get("user-2")).toBe("mama");
   });
 
   it("resolves uuid addedBy values using the member map", () => {

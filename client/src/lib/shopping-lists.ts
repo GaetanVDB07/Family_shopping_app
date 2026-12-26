@@ -19,7 +19,3 @@ export function readLists(userId: string, familyId: string): { lists: ShoppingDa
     return { lists: [], selected: null };
   }
 }
-
-export function readSelectedList(userId: string, familyId: string) {
-  return readLists(userId, familyId).selected;
-}

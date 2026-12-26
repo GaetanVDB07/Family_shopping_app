@@ -9,7 +9,7 @@ import { getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
 let mockItems: GroceryItem[] = [];
 vi.mock("@/lib/realtime", () => ({ default: {} }));
 vi.mock("@/hooks/use-shopping", () => ({
-  useShopping: () => ({ listId: null, shopping: { color: "teal", icon: "home", lists: [], purchases: [], recurring: [] } }),
+  useShopping: () => ({ listId: null, shopping: { color: "teal", icon: "home", favoriteStores: [], lists: [], purchases: [], recurring: [] } }),
 }));
 let mockIsOfflineData = false;
 let mockIsOnline = true;

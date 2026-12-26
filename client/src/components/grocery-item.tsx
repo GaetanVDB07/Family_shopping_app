@@ -155,12 +155,10 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
     }
     setIsDragging(false);
     
-    // If swiped more than 60px (increased threshold), trigger delete
     if (swipeOffset < -60) {
       onDelete(item, "swipe");
     }
     
-    // Reset swipe offset
     setSwipeOffset(0);
   };
 
@@ -217,7 +215,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
     <div 
       className={cn(
         "border border-border rounded-2xl transition-[transform,background-color,border-color] duration-150 overflow-hidden relative",
-        "touch-manipulation select-none", // Better touch handling
+        "touch-manipulation select-none",
         item.completed
           ? "bg-muted/60"
           : "bg-card hover:border-primary/40",
@@ -235,7 +233,6 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseLeave}
     >
-      {/* Swipe action background */}
       {swipeOffset < -10 && (
         <div className="absolute inset-y-0 right-0 bg-red-500 flex items-center justify-center px-6 rounded-r-xl">
           <Trash2 className="w-5 h-5 text-white" />
@@ -348,7 +345,6 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
         <div className="p-2 sm:p-3">
         <div className="flex items-start justify-between gap-1">
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-            {/* Enhanced checkbox button */}
             <Button
               variant="ghost"
               size="sm"
@@ -367,7 +363,6 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
               )}
             </Button>
             
-            {/* Item text with better typography */}
             <div className="flex-1 min-w-0">
               <span className={cn(
                 "font-semibold leading-snug block [overflow-wrap:anywhere]",
@@ -399,7 +394,6 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
                   {item.notes}
                 </span>
               ) : null}
-              {/* Added by info */}
               {!shoppingMode && <span className="mt-1 block text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 door {addedByDisplay} · {formatAddedAt(item.addedAt)}
               </span>}
