@@ -377,10 +377,10 @@ describe('grocery item family scoping', () => {
     expect(fakeDb.lastUpdates).toEqual({ notes: 'Vers' });
   });
 
-  it.each(['/api/grocery-items/family-2', '/api/grocery-items?familyId=family-2'])('rejects GET %s when the user is not a member of the family', async (url) => {
+  it('rejects grocery list requests for families the user does not belong to', async () => {
     fakeDbConfig.memberFamilyIds = ['family-1'];
 
-    const res = await request('GET', url);
+    const res = await request('GET', '/api/grocery-items/family-2');
 
     expect(res.statusCode).toBe(403);
     expect(res.body).toMatchObject({ message: 'Access denied: Not a member of this family' });

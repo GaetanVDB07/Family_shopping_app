@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroceryItem } from "@shared/schema";
 import { useOfflineGrocerySync } from "@/hooks/use-offline-grocery-sync";
-import { getQueuedGroceryMutations, enqueueGroceryMutation } from "@/lib/offline-grocery-queue";
+import { getQueuedGroceryMutations, enqueueGroceryMutation, groceryValues } from "@/lib/offline-grocery-queue";
 import { setCachedGroceryItems } from "@/lib/offline-grocery-cache";
 import { groceryItem } from "../helpers/grocery-item";
 
@@ -91,6 +91,34 @@ describe("useOfflineGrocerySync", () => {
       expect.objectContaining({ type: "toggle", payload: { id: tempItem.id, completed: true } }),
     ]);
     expect(mockCacheItems[0].completed).toBe(true);
+  });
+
+  it("queues edits and deletes only offline or when forced", () => {
+    const milk = groceryItem();
+    const bread = groceryItem({ id: 2, name: "Brood" });
+    mockCacheItems.push(milk, bread);
+    const { result } = renderHook(() => useOfflineGrocerySync({
+      familyId: "family-1", isOnline: true, isOfflineData: false, canReplay: false,
+      refetch: vi.fn(), userId: "user-1", userLabel: "Tester",
+    }));
+    const before = groceryValues(milk);
+
+    act(() => {
+      expect(result.current.queueUpdateItem(1, { name: "Havermelk" }, before)).toBe(false);
+      expect(result.current.queueDeleteItem(bread)).toBe(false);
+    });
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([]);
+
+    act(() => {
+      expect(result.current.queueUpdateItem(1, { name: "Havermelk" }, before, true)).toBe(true);
+      expect(result.current.queueDeleteItem(bread, true)).toBe(true);
+    });
+    expect(Array.from(mockCacheItems)).toEqual([{ ...milk, name: "Havermelk" }]);
+    expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([
+      expect.objectContaining({ type: "edit", before, payload: { id: 1, updates: { name: "Havermelk" } } }),
+      expect.objectContaining({ type: "delete", before: groceryValues(bread), payload: { id: 2 } }),
+    ]);
+    expect(result.current.queuedMutationCount).toBe(2);
   });
 
   it("rebuilds the offline view when another tab adds or removes a queued change", () => {

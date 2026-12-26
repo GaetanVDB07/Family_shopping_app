@@ -29,6 +29,28 @@ describe("checkoff feedback", () => {
     });
   });
 
+  it("keeps a changed preference for this session when storage is full", () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    expect(() => setCheckoffFeedbackPreferences({ haptic: true, sound: false })).not.toThrow();
+    expect(getCheckoffFeedbackPreferences()).toEqual({ haptic: true, sound: false });
+    setItem.mockRestore();
+    setCheckoffFeedbackPreferences({ haptic: false, sound: true });
+    expect(getCheckoffFeedbackPreferences()).toEqual({ haptic: false, sound: true });
+  });
+
+  it("falls back to the defaults when the browser blocks storage", () => {
+    const blocked = vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    try {
+      expect(getCheckoffFeedbackPreferences()).toEqual({ haptic: true, sound: true });
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+
   it("plays only enabled feedback channels", () => {
     const vibrate = vi.fn();
     Object.defineProperty(navigator, "vibrate", {

@@ -46,10 +46,6 @@ export function receiptLookup(aliases: ShoppingData["aliases"]) {
   };
 }
 
-export function knownProduct(line: Product, store: string, aliases: ShoppingData["aliases"]) {
-  return receiptLookup(aliases)(line, store);
-}
-
 // Never let a similar description override a different barcode. A tie needs review.
 export function uniqueProduct<T extends Product>(line: Product, candidates: T[]) {
   const codes = line.barcode ? candidates.filter(c => sameBarcode(c.barcode, line.barcode!)) : [];

@@ -31,7 +31,7 @@ const rowSchema = dealSchema.omit({ ean: true }).extend({
   name: field.min(1), brand: field.nullish(), quantity: field.nullish(),
 });
 
-type Folder = "spar_be" | "aldi_be";
+type Folder = z.output<typeof rowSchema>["retailer"];
 export function folderOffers(rows: unknown[], today: string, retailer: Folder) {
   const offers = new Map<string, StoreOffer>();
   for (const row of rows) {
@@ -77,7 +77,8 @@ export async function handleStores(req: ApiRequest, res: ApiResponse, resource: 
   try {
     if (resource === "spar/stores") return res.status(200).json(await stores());
     return res.status(200).json(resource === "aldi/promotions" ? await aldiOffers() : await sparOffers());
-  } catch {
+  } catch (error) {
+    console.error("Store data request failed", error instanceof Error ? `${error.name}: ${error.message}` : error);
     throw new HttpError(503, "De winkelgegevens zijn tijdelijk niet beschikbaar.");
   }
 }

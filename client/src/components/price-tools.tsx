@@ -6,7 +6,7 @@ import { barcodePattern, brusselsDate } from "@shared/product";
 import { recentPrice, familyStores, type StoreOffer, type StorePrice } from "@shared/store-prices";
 import { apiRequest } from "@/lib/queryClient";
 import { usePriceHistory } from "@/hooks/use-price-history";
-import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
+import { formatDay, formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { CameraReader } from "./barcode-scanner";
@@ -15,7 +15,6 @@ import { UnitComparison, useUnitComparisons } from "./unit-comparison";
 import { unitPrice } from "@shared/pack-size";
 import type { ShoppingToolsProps } from "./shopping-tools";
 
-const date = (day: string) => day.split("-").reverse().join("/");
 const matches = (value: string, search: string) => value.toLowerCase().includes(search.trim().toLowerCase());
 
 function Offers({ onAdd, listId, folder }: ShoppingToolsProps & { folder: string }) {
@@ -54,7 +53,7 @@ function Offers({ onAdd, listId, folder }: ShoppingToolsProps & { folder: string
           </strong>
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">{[...p.conditions, "t/m " + date(p.until)].join(" · ")}</span>
+          <span className="text-xs text-muted-foreground">{[...p.conditions, "t/m " + formatDay(p.until)].join(" · ")}</span>
           <Button size="sm" variant="outline" disabled={busy || done} aria-label={name + (done ? " toegevoegd" : " toevoegen")}
             onClick={async () => {
               setBusy(true);
@@ -162,7 +161,7 @@ function History({ shopping, onAction, store, familyId }: ShoppingToolsProps & {
       <div className="flex min-w-0 items-center gap-2">
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <p className="font-medium">{p.name}</p>
-          <p className="text-xs text-muted-foreground">{date(p.day)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
+          <p className="text-xs text-muted-foreground">{formatDay(p.day)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}
             {p.discounted ? " · Actieprijs, buiten de schatting" : !recentPrice(p.day)
               ? p.source === "receipt" ? " · Ouder dan 30 dagen" : " · Verlopen" : " · Recent"}</p>
           {p.barcode && <p className="text-xs text-muted-foreground">{p.barcode}</p>}

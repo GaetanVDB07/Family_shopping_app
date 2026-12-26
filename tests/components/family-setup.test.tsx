@@ -5,13 +5,14 @@ import FamilySetup from '@/pages/family-setup';
 import { readPendingJoinCode, storePendingJoinCode } from '@/lib/family-invite';
 
 const setLocation = vi.fn();
+const invalidateQueries = vi.fn();
 
 vi.mock('wouter', () => ({
   useLocation: () => ['/', setLocation],
 }));
 
 vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries }),
 }));
 
 vi.mock('@/hooks/use-auth', () => ({
@@ -25,6 +26,7 @@ vi.mock('@/hooks/use-auth', () => ({
 describe('FamilySetup', () => {
   beforeEach(() => {
     setLocation.mockReset();
+    invalidateQueries.mockReset();
     sessionStorage.clear();
     vi.stubGlobal('fetch', vi.fn());
   });
@@ -101,6 +103,20 @@ describe('FamilySetup', () => {
         body: JSON.stringify({ code: '123456' }),
       }),
     );
+  });
+
+  it.each([
+    { body: '{"message":"Family not found or invitation expired"}', shown: 'Deze familiecode bestaat niet of is verlopen. Vraag een nieuwe code.' },
+    { body: '<html>Bad gateway</html>', shown: 'Kon niet bij familie voegen.' },
+  ])('shows "$shown" when joining fails', async ({ body, shown }) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(body, { status: 404 }));
+    sessionStorage.setItem('pendingFamilyJoinCode', '482917');
+    render(<FamilySetup />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Bij Familie Voegen' }));
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(invalidateQueries).not.toHaveBeenCalled();
   });
 
   it('prefills the join tab when an invite code is present', async () => {

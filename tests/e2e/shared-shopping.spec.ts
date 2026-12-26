@@ -122,7 +122,9 @@ test('shared shopping respects membership, live updates and a cached family swit
     await expect(page).toHaveURL(new RegExp('/settings/' + b.id + '$'));
     await expect(page.getByRole('banner').getByText('Banaan')).toBeVisible();
     await expect(page.getByText('ALDI', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveCount(0);
+    await expect(page.getByText('De familiebeheerder kan de winkels wijzigen.')).toBeVisible();
+    await expect(page.getByLabel('Winkel zoeken')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'ALDI verwijderen' })).toHaveCount(0);
 
     const membership = await member.client.from('family_members').select('id').eq('family_id', a.id).single();
     if (membership.error) throw membership.error;

@@ -32,17 +32,21 @@ function run(command, args, options = {}) {
   return result.stdout ?? '';
 }
 
-function npx(args, options = {}) {
+function npmCli(name) {
   const candidates = [
     process.env.npm_execpath
-      ? path.join(path.dirname(process.env.npm_execpath), 'npx-cli.js')
+      ? path.join(path.dirname(process.env.npm_execpath), name)
       : null,
-    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js'),
-    path.join(path.dirname(path.dirname(process.execPath)), 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', name),
+    path.join(path.dirname(path.dirname(process.execPath)), 'lib', 'node_modules', 'npm', 'bin', name),
   ].filter(Boolean);
   const cli = candidates.find((candidate) => existsSync(candidate));
-  if (!cli) throw new Error('Could not locate the npm npx launcher. Run this script through npm.');
-  return run(process.execPath, [cli, ...args], options);
+  if (!cli) throw new Error(`Could not locate ${name}. Run this script through npm.`);
+  return cli;
+}
+
+function npx(args, options = {}) {
+  return run(process.execPath, [npmCli('npx-cli.js'), ...args], options);
 }
 
 function supabase(args, options = {}) {
@@ -133,6 +137,6 @@ console.log('Waiting for local Supabase Auth to become healthy...');
 await waitForLocalAuth(local.API_URL);
 
 console.log('Building the app against the local Supabase test project...');
-run(process.execPath, [process.env.npm_execpath, 'run', 'build'], { env });
+run(process.execPath, [npmCli('npm-cli.js'), 'run', 'build'], { env });
 console.log('Running Playwright release flows...');
 npx(['--no-install', 'playwright', 'test', ...process.argv.slice(2)], { env });
