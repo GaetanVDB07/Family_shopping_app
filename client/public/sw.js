@@ -39,15 +39,22 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
+async function pruneCaches() {
+  // Open pages may still need the previous release's chunks. An interrupted
+  // install can leave a newer cache without the final index.html write.
+  let keptPrevious = false;
+  for (const name of (await caches.keys()).reverse()) {
+    if (!name.startsWith('family-shopping-app-v') || name === CACHE_NAME) continue;
+    if (!keptPrevious && await caches.match('/index.html', { cacheName: name })) {
+      keptPrevious = true;
+    } else {
+      await caches.delete(name);
+    }
+  }
+}
+
 self.addEventListener('activate', (event) => {
-  // An already open page can still import the previous release's chunks.
-  event.waitUntil(
-    caches.keys().then((cacheNames) =>
-      Promise.all(cacheNames.filter((name) =>
-        name.startsWith('family-shopping-app-v') && name !== CACHE_NAME
-      ).slice(0, -1).map((name) => caches.delete(name))),
-    ),
-  );
+  event.waitUntil(pruneCaches());
   self.clients.claim();
 });
 

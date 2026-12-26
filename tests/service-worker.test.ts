@@ -110,9 +110,12 @@ it("does not install a broken release or save the host's fallback as a script", 
 
 it("loads an old page's lazy controls from the preceding installation after an update", async () => {
   const { navigate, activate, keys, match, remove, network } = worker();
-  keys.mockResolvedValue(["family-shopping-app-v1", "other-cache", "family-shopping-app-v2", "family-shopping-app-v3"]);
+  keys.mockResolvedValue(["family-shopping-app-v1", "other-cache", "family-shopping-app-v2",
+    "family-shopping-app-vpartial", "family-shopping-app-v3"]);
+  match.mockResolvedValueOnce(undefined);
   await activate();
-  expect(remove).toHaveBeenCalledExactlyOnceWith("family-shopping-app-v1");
+  expect(match).toHaveBeenNthCalledWith(1, "/index.html", { cacheName: "family-shopping-app-vpartial" });
+  expect(remove.mock.calls).toEqual([["family-shopping-app-vpartial"], ["family-shopping-app-v1"]]);
   keys.mockResolvedValue(["other-cache", "family-shopping-app-v2", "family-shopping-app-v3"]);
   for (const name of ["sortable-grocery-list", "barcode-decoder"]) {
     const path = "/assets/" + name + "-old.js";
