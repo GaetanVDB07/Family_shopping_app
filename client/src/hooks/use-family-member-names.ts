@@ -40,12 +40,6 @@ export function familyMemberNamesQueryOptions(familyId: string | null | undefine
   };
 }
 
-export function prefetchFamilyMemberNames(queryClient: QueryClient, familyId: string) {
-  return queryClient.prefetchQuery({
-    ...familyMemberNamesQueryOptions(familyId),
-  });
-}
-
 export function useFamilyMemberNames(familyId: string | null | undefined) {
   const query = useQuery({
     ...familyMemberNamesQueryOptions(familyId),

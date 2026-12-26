@@ -8,7 +8,7 @@ const APP_SHELL = [
 const OFFLINE_ASSETS = [];
 
 async function cacheDiscoveredAssets(cache) {
-  const response = await fetch('/index.html');
+  const response = (await cache.match('/index.html')) ?? (await fetch('/index.html'));
   const html = await response.text();
   const assetPaths = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)).map((match) => match[1]);
   await cache.addAll([...new Set([...assetPaths, ...OFFLINE_ASSETS])]);

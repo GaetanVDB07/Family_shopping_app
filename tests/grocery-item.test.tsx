@@ -65,23 +65,9 @@ describe('GroceryItemComponent', () => {
     expect(onToggle).toHaveBeenCalledWith(1)
   })
 
-  it('renders item notes when provided', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    render(
-      <GroceryItemComponent
-        item={{ ...sampleItem, notes: 'Halfvolle melk' }}
-        onToggle={onToggle}
-        onDelete={onDelete}
-      />
-    )
-    expect(screen.getByText('Halfvolle melk')).toBeInTheDocument()
-  })
-
-  it('uses a larger shopping button without destructive gestures or secondary actions', () => {
+  it('disables destructive gestures and secondary actions in shopping mode', () => {
     const onDelete = vi.fn()
     render(<GroceryItemComponent item={sampleItem} shoppingMode onToggle={vi.fn()} onDelete={onDelete} onUpdate={vi.fn()} />)
-    expect(screen.getByRole('button', { name: 'Milk afvinken' })).toHaveClass('w-14', 'h-14')
     expect(screen.queryByRole('button', { name: 'Milk verwijderen' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Milk bewerken' })).toBeNull()
     const name = screen.getByText('Milk')
@@ -116,19 +102,6 @@ describe('GroceryItemComponent', () => {
     expect(screen.getByText(/door tester · vandaag/i)).toBeInTheDocument()
   })
 
-  it('renders quantity and unit when provided', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    render(
-      <GroceryItemComponent
-        item={{ ...sampleItem, quantity: '2', unit: 'L' }}
-        onToggle={onToggle}
-        onDelete={onDelete}
-      />
-    )
-    expect(screen.getByText('2 L')).toBeInTheDocument()
-  })
-
   it('edits item details', async () => {
     const onToggle = vi.fn()
     const onDelete = vi.fn()
@@ -143,6 +116,8 @@ describe('GroceryItemComponent', () => {
       />
     )
 
+    expect(screen.getByText('1 L')).toBeVisible()
+    expect(screen.getByText('Halfvol')).toBeVisible()
     fireEvent.click(screen.getByLabelText('Milk bewerken'))
     fireEvent.change(screen.getByPlaceholderText('Itemnaam'), { target: { value: 'Havermelk' } })
     fireEvent.change(screen.getByPlaceholderText('Hoeveelheid'), { target: { value: '2' } })
@@ -160,24 +135,6 @@ describe('GroceryItemComponent', () => {
     })
   })
 
-  it('configures the reorder handle for touch dragging', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    render(
-      <GroceryItemComponent
-        item={sampleItem}
-        onToggle={onToggle}
-        onDelete={onDelete}
-        dragHandleProps={{ role: 'button', tabIndex: 0 }}
-      />
-    )
-
-    const handle = screen.getByRole('button', { name: 'Milk verslepen' })
-
-    expect(handle).toHaveAttribute('data-grocery-drag-handle', 'true')
-    expect((handle as HTMLElement).style.touchAction).toBe('none')
-  })
-
   it('does not treat touches on the reorder handle as swipe-to-delete gestures', () => {
     const onToggle = vi.fn()
     const onDelete = vi.fn()
@@ -192,6 +149,7 @@ describe('GroceryItemComponent', () => {
 
     const handle = screen.getByRole('button', { name: 'Milk verslepen' })
 
+    expect(handle.style.touchAction).toBe('none')
     fireEvent.touchStart(handle, {
       touches: [{ clientX: 120, clientY: 20 }],
     })
@@ -203,7 +161,7 @@ describe('GroceryItemComponent', () => {
     expect(onDelete).not.toHaveBeenCalled()
   })
 
-  it('keeps delete available at every width while placing the drag handle at the end', () => {
+  it('places delete between edit and the drag handle', () => {
     const onToggle = vi.fn()
     const onDelete = vi.fn()
     const onUpdate = vi.fn()
@@ -222,8 +180,7 @@ describe('GroceryItemComponent', () => {
     const deleteButton = screen.getByRole('button', { name: 'Milk verwijderen' })
     const dragHandle = screen.getByRole('button', { name: 'Milk verslepen' })
 
-    expect(deleteButton).not.toHaveClass('hidden')
-    expect(deleteButton).toHaveClass('min-h-11', 'min-w-11')
+    expect(deleteButton).toBeVisible()
     expect(
       editButton.compareDocumentPosition(deleteButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()

@@ -1,5 +1,13 @@
 # Deployment Guide
 
+## Upgrade to 1.29.9
+
+Back up the database, preview the versioned migrations with `--dry-run` and apply
+`20261225230000_grocery_create_ref.sql` before updating the API. It adds a nullable
+reference so the client can reconcile a pending add with a saved grocery item.
+Older rows and clients continue to work. The private create receipts still
+control whether a retry can insert a row.
+
 ## Upgrade to 1.27.0
 
 Back up the database, run the migration runner with `--dry-run`, then apply

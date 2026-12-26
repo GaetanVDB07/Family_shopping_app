@@ -87,6 +87,7 @@ function parseCachedItem(value: unknown): GroceryItem | null {
 
   return {
     id: item.id,
+    ...(typeof item.createRef === "string" && { createRef: item.createRef }),
     ...(typeof item.listId === "string" && { listId: item.listId }),
     ...(item.priceCents === null || typeof item.priceCents === "number" ? { priceCents: item.priceCents } : {}),
     ...(typeof item.barcode === "string" && { barcode: item.barcode }),

@@ -47,34 +47,6 @@ describe('FamilySetup', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows the server-generated family code after create', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        family: { id: 'f1', name: 'Familie Jansen', code: '482917' },
-      }),
-    } as Response);
-
-    render(<FamilySetup />);
-
-    fireEvent.change(screen.getByLabelText('Familie Naam'), {
-      target: { value: 'Familie Jansen' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Familie Aanmaken' }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Familie code: 482917/)).toBeInTheDocument();
-    });
-
-    expect(fetch).toHaveBeenCalledWith(
-      '/api/families',
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ name: 'Familie Jansen' }),
-      }),
-    );
-  });
-
   it.each([
     { action: 'opens the family overview after a short delay', leaves: false },
     { action: 'does not redirect after leaving setup early', leaves: true },
@@ -95,6 +67,9 @@ describe('FamilySetup', () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
 
     expect(screen.getByText(/Familie code: 482917/)).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith('/api/families', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ name: 'Familie Jansen' }),
+    }));
     expect(setLocation).not.toHaveBeenCalled();
 
     if (leaves) unmount();
@@ -123,8 +98,9 @@ describe('FamilySetup', () => {
 
     await openJoinTab();
     fireEvent.change(screen.getByLabelText('Familie Code'), {
-      target: { value: '123456' },
+      target: { value: '12ab34cd56' },
     });
+    expect(screen.getByLabelText('Familie Code')).toHaveValue('123456');
     fireEvent.click(screen.getByRole('button', { name: 'Bij Familie Voegen' }));
 
     await waitFor(() => {
@@ -151,16 +127,5 @@ describe('FamilySetup', () => {
 
     expect(mockClearPendingJoinCode).toHaveBeenCalled();
     expect(screen.getByText('Ingelogd als: Marie')).toBeInTheDocument();
-  });
-
-  it('strips non-digits from the join code input', async () => {
-    render(<FamilySetup />);
-
-    await openJoinTab();
-    const input = screen.getByLabelText('Familie Code') as HTMLInputElement;
-
-    fireEvent.change(input, { target: { value: '12ab34cd56' } });
-
-    expect(input.value).toBe('123456');
   });
 });

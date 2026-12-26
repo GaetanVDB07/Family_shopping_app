@@ -1,3 +1,4 @@
+import { groceryCreateRef } from "@shared/grocery-create-ref";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroceryItem } from "@shared/schema";
@@ -79,6 +80,21 @@ describe("useOfflineGrocerySync", () => {
     expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([
       expect.objectContaining({ type: "add", payload: expect.objectContaining({ name: "Offline melk" }) }),
     ]);
+  });
+
+  it("keeps one row when Realtime beats a lost add response", () => {
+    const confirmed = groceryItem({ createRef: groceryCreateRef("user-1", "family-1", "sent") });
+    mockCacheItems.push(confirmed);
+    const { result } = renderHook(() => useOfflineGrocerySync({
+      familyId: "family-1", isOnline: true, isOfflineData: false, canReplay: false,
+      refetch: vi.fn(), userId: "user-1", userLabel: "Tester",
+    }));
+
+    act(() => { result.current.queueAddItem("Melk", {}, "sent"); });
+
+    const [queued] = getQueuedGroceryMutations("family-1", "user-1");
+    expect(Array.from(mockCacheItems)).toEqual([{ ...confirmed, id: queued.type === "add" && queued.payload.tempId }]);
+    expect(result.current.queuedMutationCount).toBe(1);
   });
 
   it("appends an independent operation for a temporary item toggled offline", () => {

@@ -30,6 +30,7 @@ export const familyMembers = pgTable("family_members", {
 // Updated grocery items table
 export const groceryItems = pgTable("grocery_items", {
   id: serial("id").primaryKey(),
+  createRef: text("create_ref"),
   name: text("name").notNull(),
   quantity: text("quantity"),
   unit: text("unit"),
@@ -77,6 +78,7 @@ export const insertFamilyMemberSchema = createInsertSchema(familyMembers).omit({
 });
 
 export const insertGroceryItemSchema = createInsertSchema(groceryItems).omit({
+  createRef: true,
   id: true,
   createdAt: true,
   addedAt: true,
@@ -92,7 +94,7 @@ export type FamilyMember = typeof familyMembers.$inferSelect;
 export type InsertFamilyMember = z.infer<typeof insertFamilyMemberSchema>;
 // Older offline snapshots predate these optional shopping fields.
 type GroceryRow = typeof groceryItems.$inferSelect;
-type ShoppingFields = "listId" | "priceCents" | "barcode";
+type ShoppingFields = "createRef" | "listId" | "priceCents" | "barcode";
 export type GroceryItem = Omit<GroceryRow, ShoppingFields> & Partial<Pick<GroceryRow, ShoppingFields>>;
 export type InsertGroceryItem = z.infer<typeof insertGroceryItemSchema>;
 

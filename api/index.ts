@@ -123,14 +123,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const apiPath = pathname.replace(/^\/api(?=\/)/, '');
     isKeepalive = apiPath === '/cron/keepalive';
 
-    console.log(JSON.stringify({
-      level: 'info',
-      message: 'api_request_started',
-      requestId: getRequestId(req),
-      method,
-      route: apiPath,
-      region: process.env.VERCEL_REGION || null,
-    }));
+    if (apiPath !== '/ping') {
+      console.log(JSON.stringify({
+        level: 'info',
+        message: 'api_request_started',
+        requestId: getRequestId(req),
+        method,
+        route: apiPath,
+        region: process.env.VERCEL_REGION || null,
+      }));
+    }
 
     if (typeof res.once === 'function') {
       res.once('finish', () => {
