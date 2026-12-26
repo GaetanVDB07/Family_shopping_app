@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { request } from './helpers/api-request';
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -18,78 +19,6 @@ vi.mock('@supabase/supabase-js', () => ({
   }),
 }));
 
-vi.mock('pg', () => ({
-  Pool: vi.fn(function Pool() {
-    return {
-      on: vi.fn(),
-      query: vi.fn(async () => undefined),
-    };
-  }),
-}));
-
-vi.mock('drizzle-orm/node-postgres', () => ({
-  drizzle: () => ({
-    select: vi.fn(() => ({
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn(async () => []),
-    })),
-    insert: vi.fn(() => ({
-      values: vi.fn(() => ({
-        returning: vi.fn(async () => [{ id: 'family-new' }]),
-      })),
-    })),
-    transaction: vi.fn(async (callback) => callback({
-      insert: vi.fn(() => ({
-        values: vi.fn(() => ({
-          returning: vi.fn(async () => [{
-            id: 'family-new',
-            name: 'Valid Family',
-            code: '123456',
-            createdBy: 'user-1',
-          }]),
-        })),
-      })),
-    })),
-  }),
-}));
-
-async function request(method: string, url: string, body?: unknown) {
-  const { default: handler } = await import('../api/index.js');
-  const req = {
-    method,
-    url,
-    headers: {
-      authorization: 'Bearer test-token',
-      host: 'localhost',
-    },
-    body,
-  };
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) {
-      this.headers[name] = value;
-      return this;
-    },
-    status(code: number) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data: unknown) {
-      this.body = data;
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-
-  await handler(req, res);
-  return res;
-}
-
 // The first load of the API takes seconds; keep it out of the first test's time limit.
 beforeAll(() => import('../api/index.js'), 60_000);
 
@@ -97,7 +26,6 @@ describe('API payload validation (#84)', () => {
   beforeEach(() => {
     vi.resetModules();
     process.env.NODE_ENV = 'development';
-    process.env.DATABASE_URL = 'postgres://test';
     process.env.SUPABASE_URL = 'http://supabase.test';
     process.env.SUPABASE_ANON_KEY = 'anon-test-key';
   });

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildPriceHints } from "@/lib/price-hints";
 import { defaultShopping } from "@/lib/shopping-lists";
+import * as packs from "@shared/pack-size";
 import type { ShoppingData } from "@shared/shopping";
 import type { StorePrice } from "@shared/store-prices";
 
@@ -15,6 +16,30 @@ function hints(priceHints: StorePrice[], extra: Partial<ShoppingData> = {}) {
 }
 
 describe("price hint products", () => {
+  it("parses a repeated pack label once while indexing prices from different stores", () => {
+    const parse = vi.spyOn(packs, "packSize");
+    try {
+      const product = row({ name: "Melk 1 l", barcode: milk });
+      const index = hints([product, { ...product, store: "Colruyt", cents: 168 }]);
+      expect(parse).toHaveBeenCalledTimes(1);
+      expect(index.label({ name: "Melk 100 cl" })).toMatch(/ALDI.*1,65.*Colruyt.*1,68/);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("uses recent history for prices only when the server omitted priceHints", () => {
+    const storePrices = [row({ name: "IJSTHÉ 100 cl" })];
+    const data = { storePrices, aliases: [{ store: "ALDI", label: "ijsthé 1 l", product: "IJsthee 1 l", barcode: milk }] };
+    const legacy = hints([], { ...data, priceHints: undefined });
+    const current = hints([], data);
+    expect(current.suggest).toEqual([]);
+    expect(legacy.alternatives({ name: "ijs" }, true)).toMatchObject([
+      { name: "IJsthee 1 l", price: { cents: 165, barcode: milk } },
+    ]);
+    expect(current.alternatives({ name: "ijs" })).toEqual([]);
+  });
+
   it("suggests family products without pricing a partial name or crossing pack sizes", () => {
     const index = hints([row({ name: "Koffie donker 250 g", cents: 260 }),
       row({ name: "Koffie donker 500 g", cents: 480 }), row({ name: "Koffie licht 250 g", discounted: true }),
@@ -42,6 +67,17 @@ describe("price hint products", () => {
     expect(hints([], data).line(item)?.cents).toBe(205);
     expect(hints([], data).line({ ...item, listId: "b" })).toBeUndefined();
     expect(hints([row({ day: "2025-01-01" })], data).line(item)?.cents).toBe(165);
+  });
+
+  it("includes the first Brussels minute of the 30-day window across the daylight saving change", () => {
+    const paid = (name: string, purchasedAt: string) => ({ name, purchasedAt, listId: null, priceCents: 205 });
+    const index = hints([], { purchases: [
+      paid("Oud", "2025-12-01T12:00:00Z"),
+      paid("Brood", "2026-02-28T22:59:59Z"),
+      paid("Melk", "2026-02-28T23:00:00Z"),
+    ] });
+    expect(index.estimate({ name: "Brood" })).toBeUndefined();
+    expect(index.estimate({ name: "MELK" })).toBe(205);
   });
 
   it("uses the last paid price for equivalent sizes without merging different packages", () => {

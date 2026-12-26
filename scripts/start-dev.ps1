@@ -9,10 +9,16 @@ if (-not (Test-Path ".env.development")) {
 }
 
 # Never run development against the live database.
-$localDatabase = Select-String -Path ".env.development" -Quiet `
-    -Pattern '^DATABASE_URL="?postgres(ql)?://[^@]+@(127\.0\.0\.1|localhost):'
+$localUrl = 'postgres(ql)?://[^@]+@(127\.0\.0\.1|localhost):'
+$localDatabase = Select-String -Path ".env.development" -Quiet -Pattern ('^DATABASE_URL="?' + $localUrl)
 if (-not $localDatabase) {
     Write-Host "DATABASE_URL in .env.development is not a local database. Refusing to start."
+    exit 1
+}
+# A value already set in this PowerShell window wins over .env.development.
+if ($env:DATABASE_URL -and $env:DATABASE_URL -notmatch ('^' + $localUrl)) {
+    Write-Host "DATABASE_URL is set in this PowerShell window and is not a local database. Refusing to start."
+    Write-Host "Clear it first with: Remove-Item Env:DATABASE_URL"
     exit 1
 }
 

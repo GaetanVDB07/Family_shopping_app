@@ -6,16 +6,9 @@ import { apiRequest } from "@/lib/queryClient";
 import { getCachedGroceryItems, setCachedGroceryItems } from "@/lib/offline-grocery-cache";
 import { enqueueGroceryMutation, getQueuedGroceryMutations } from "@/lib/offline-grocery-queue";
 import type { GroceryItem } from "@shared/schema";
+import { groceryItem } from "../helpers/grocery-item";
 
-vi.mock("@tanstack/react-query", async () => {
-  const actual = await vi.importActual<typeof import("@tanstack/react-query")>(
-    "@tanstack/react-query",
-  );
-  return {
-    ...actual,
-    useQuery: vi.fn(),
-  };
-});
+vi.mock("@tanstack/react-query", () => ({ useQuery: vi.fn() }));
 
 vi.mock("@/lib/queryClient", () => ({
   getActiveUserId: () => "user-1",
@@ -27,35 +20,13 @@ vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { id: "user-1" } })
 const mockedUseQuery = vi.mocked(useQuery);
 const mockedApiRequest = vi.mocked(apiRequest);
 
-function groceryItem(overrides: Partial<GroceryItem> = {}): GroceryItem {
-  return {
-    id: 1,
-    name: "Melk",
-    quantity: null,
-    unit: null,
-    notes: null,
-    completed: false,
-    addedBy: "user-1",
-    addedByName: null,
-    familyId: "family-1",
-    addedAt: new Date("2026-06-18T10:00:00.000Z"),
-    sortOrder: 0,
-    completedAt: null,
-    archivedAt: null,
-    createdAt: new Date("2026-06-18T10:00:00.000Z"),
-    ...overrides,
-  };
-}
+const runQuery = () => (mockedUseQuery.mock.calls[0][0].queryFn as () => Promise<unknown[]>)();
 
 describe("useGroceryItems", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.resetAllMocks();
-    mockedUseQuery.mockReturnValue({
-      data: { items: [], isOfflineData: false },
-      isLoading: false,
-      refetch: vi.fn(),
-    } as any);
+    mockedUseQuery.mockReturnValue({} as any);
   });
 
   it("disables the query and returns no rows without a family id", async () => {
@@ -67,11 +38,7 @@ describe("useGroceryItems", () => {
         enabled: false,
       }),
     );
-    const queryFn = mockedUseQuery.mock.calls[0][0]
-      .queryFn as () => Promise<unknown>;
-    const result = await queryFn();
-
-    expect(Array.from(result as unknown[])).toEqual([]);
+    expect(Array.from(await runQuery())).toEqual([]);
   });
 
   it("renders persisted items immediately and revalidates them in the background", () => {
@@ -96,11 +63,7 @@ describe("useGroceryItems", () => {
 
     renderHook(() => useGroceryItems("family-1"));
 
-    const queryFn = mockedUseQuery.mock.calls[0][0]
-      .queryFn as () => Promise<unknown>;
-    const result = await queryFn();
-
-    expect(Array.from(result as unknown[])).toEqual(items);
+    expect(Array.from(await runQuery())).toEqual(items);
     expect(getCachedGroceryItems("family-1", "user-1")).toEqual(items);
   });
 
@@ -116,11 +79,7 @@ describe("useGroceryItems", () => {
 
     renderHook(() => useGroceryItems("family-1"));
 
-    const queryFn = mockedUseQuery.mock.calls[0][0]
-      .queryFn as () => Promise<unknown>;
-    const result = await queryFn();
-
-    expect(Array.from(result as unknown[])).toEqual([
+    expect(Array.from(await runQuery())).toEqual([
       groceryItem({ id: 1, name: "Melk", completed: true }),
     ]);
     expect(getCachedGroceryItems("family-1", "user-1")).toEqual(items);
@@ -133,10 +92,7 @@ describe("useGroceryItems", () => {
 
     renderHook(() => useGroceryItems("family-1"));
 
-    const queryFn = mockedUseQuery.mock.calls[0][0]
-      .queryFn as () => Promise<unknown>;
-
-    await expect(queryFn()).rejects.toThrow("Unauthorized");
+    await expect(runQuery()).rejects.toThrow("Unauthorized");
     expect(getCachedGroceryItems("family-1", "user-1")).toBeNull();
   });
 
@@ -150,8 +106,7 @@ describe("useGroceryItems", () => {
 
     const { result } = renderHook(() => useGroceryItems("family-1"));
     expect(result.current).toMatchObject({ isAccessDenied: true, hasData: false, data: [] });
-    const read = mockedUseQuery.mock.calls[0][0].queryFn as () => Promise<unknown>;
-    await expect(read()).rejects.toThrow("Forbidden");
+    await expect(runQuery()).rejects.toThrow("Forbidden");
     expect(getCachedGroceryItems("family-1", "user-1")).toBeNull();
     expect(getQueuedGroceryMutations("family-1", "user-1")).toEqual([]);
   });
@@ -193,12 +148,10 @@ describe("useGroceryItems", () => {
 
     renderHook(() => useGroceryItems("family-1"));
 
-    const queryFn = mockedUseQuery.mock.calls[0][0]
-      .queryFn as () => Promise<unknown>;
-    const result = await queryFn();
+    const result = await runQuery();
 
     expect(result).toHaveProperty("isOfflineData", true);
-    expect(Array.from(result as unknown[])).toEqual([
+    expect(Array.from(result)).toEqual([
       groceryItem({ id: 1, name: "Melk", completed: true }),
       expect.objectContaining({
         id: -123,

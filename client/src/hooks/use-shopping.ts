@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ShoppingAction, ShoppingData } from "@shared/shopping";
 import { apiRequest, getActiveUserId } from "@/lib/queryClient";
-import { defaultShopping, listCacheKey, readLists } from "@/lib/shopping-lists";
+import { emptyShopping, listCacheKey, readLists } from "@/lib/shopping-lists";
 import { purgeOfflineGroceryFamily } from "@/lib/offline-grocery-cache";
 import { clearFamilySnapshot } from "@/lib/family-snapshot";
 
@@ -18,7 +18,9 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
       // On older browsers apiRequest can still cancel on logout. React Query
       // discards cancelled reads even when fetch itself has to finish.
       const cancel = typeof AbortSignal.any === "function" ? signal : undefined;
-      const data: ShoppingData = await (await apiRequest("GET", endpoint, undefined, cancel)).json();
+      const data: ShoppingData = await (await apiRequest("GET", endpoint, undefined, cancel, {
+        revalidate: client.getQueryData(queryKey),
+      })).json();
       if (!Array.isArray(data?.lists) || !Array.isArray(data.recurring) || !Array.isArray(data.purchases)) {
         throw new Error("Ongeldige lijstgegevens");
       }
@@ -29,7 +31,11 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
     refetchInterval: online ? 120_000 : false,
   });
   const revoked = (query.error as { status?: number } | null)?.status === 403;
-  const shopping = revoked ? defaultShopping : query.data ?? { ...defaultShopping, lists: saved.lists };
+  // A new fallback would invalidate price hints for every row on each offline checkoff.
+  const shopping = useMemo(() => {
+    if (revoked) return emptyShopping();
+    return query.data ?? emptyShopping(saved.lists);
+  }, [revoked, query.data, saved.lists]);
   const listId = shopping.lists.some(list => list.id === selected) ? selected : null;
   useEffect(() => {
     if (!userId || !familyId || getActiveUserId() !== userId) return;

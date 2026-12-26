@@ -2,24 +2,10 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { sql } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 
-const FAMILY_CODE_PATTERN = /^\d{6}$/;
 const JOIN_RATE_MAX_ATTEMPTS = 20;
 
 export function generateFamilyCode() {
   return randomInt(100000, 1_000_000).toString();
-}
-
-export function isValidFamilyCode(code: unknown) {
-  return typeof code === "string" && FAMILY_CODE_PATTERN.test(code.trim());
-}
-
-export function normalizeFamilyCode(code: unknown) {
-  if (typeof code !== "string") {
-    return null;
-  }
-
-  const trimmed = code.trim();
-  return FAMILY_CODE_PATTERN.test(trimmed) ? trimmed : null;
 }
 
 // One atomic, autocommitted counter shared by all API instances. Failed joins

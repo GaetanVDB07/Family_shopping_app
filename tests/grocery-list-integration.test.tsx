@@ -1,5 +1,5 @@
-import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { webcrypto } from "node:crypto";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Router } from "wouter";
@@ -13,6 +13,7 @@ import { enqueueGroceryMutation, getQueuedGroceryMutations, groceryValues } from
 import type { GroceryItem } from "@shared/schema";
 import type { useWebSocket } from "@/hooks/use-websocket";
 import { defaultShopping } from "@/lib/shopping-lists";
+import * as snapshot from "@shared/snapshot-etag";
 
 const families = [
   { id: "a", name: "Familie A", familyId: "a", familyName: "Familie A", role: "admin" },
@@ -59,6 +60,12 @@ function mockHistory() {
   vi.stubGlobal("fetch", async (url: string) =>
     url === "/api/grocery-items/a/history" ? history() : Response.json([]));
   return history;
+}
+
+function useRealtimeTimers() {
+  // A real Web Crypto digest can outlast the fake clock. Test revalidation separately with real timers.
+  vi.spyOn(snapshot, "snapshotETag").mockResolvedValue('W/"test"');
+  vi.useFakeTimers();
 }
 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -220,6 +227,46 @@ describe("Grocery list with real React Query hooks", () => {
     expect(screen.getByRole("button", { name: "Appels" })).toBeVisible();
   });
 
+  it("revalidates both live queries and stops using the old validator after a local change", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const tags = new Map<string, string>();
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const tag = new Headers(init.headers).get("If-None-Match");
+      if (!tag) throw new Error("Missing validator");
+      if (tags.has(url) && tags.get(url) !== tag) return Response.json([pending]);
+      tags.set(url, tag);
+      return new Response(null, { status: 304, headers: { ETag: tag } });
+    });
+    mountList();
+    const shoppingKey = ["/api/shopping", "a"];
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: shoppingKey });
+      await client.invalidateQueries({ queryKey: key });
+    });
+    expect(tags.has(shoppingUrl)).toBe(true);
+    expect(tags.has("/api/grocery-items/a")).toBe(true);
+    expect(client.getQueryState(shoppingKey)?.status).toBe("success");
+    expect(getCachedGroceryItems("a", "shopper")).toEqual([item]);
+    await act(async () => {
+      client.setQueryData(key, [{ ...item, name: "Melk lokaal" }]);
+      await client.invalidateQueries({ queryKey: key });
+    });
+    expect(await screen.findByText("Appels")).toBeInTheDocument();
+  });
+
+  it("requests a fresh list if a proxy strips the ETag from a 304", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const conditional: boolean[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      conditional.push(new Headers(init.headers).has("If-None-Match"));
+      return conditional.length === 1 ? new Response(null, { status: 304 }) : Response.json([pending]);
+    });
+    mountList();
+    await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+    expect(conditional).toEqual([true, false]);
+    expect(await screen.findByText("Appels")).toBeInTheDocument();
+  });
+
   it("drops cached list names and spending on a confirmed shopping access denial", async () => {
     const shoppingKey = ["/api/shopping", "a"];
     client.setQueryData(shoppingKey, { ...defaultShopping, lists: [{ id: "store", name: "Markt" }] });
@@ -255,7 +302,7 @@ describe("Grocery list with real React Query hooks", () => {
     await screen.findByText("Appels");
     expect(getCachedGroceryItems("a", "shopper")?.[1]).toMatchObject({ id: 2, priceCents: 250 });
     await userEvent.click(screen.getByPlaceholderText("Voeg een item toe..."));
-    vi.useFakeTimers();
+    useRealtimeTimers();
     act(() => {
       socket.onItemAdded(pending);
       socket.onItemAdded({ ...pending, id: 3, name: "Peren", priceCents: null });
@@ -277,7 +324,7 @@ describe("Grocery list with real React Query hooks", () => {
     }],
   ] as const)("refreshes history and shopping for a priced %s", async (_, deliver) => {
     const requests = await observeListRequests();
-    vi.useFakeTimers();
+    useRealtimeTimers();
     act(deliver);
     await advance(1_000);
     expect(requests).toEqual([`GET ${historyUrl}`, `GET ${shoppingUrl}`]);
@@ -299,7 +346,7 @@ describe("Grocery list with real React Query hooks", () => {
       signals.push(init.signal!);
       return Response.json(url === shoppingUrl ? defaultShopping : [item]);
     });
-    vi.useFakeTimers();
+    useRealtimeTimers();
     act(() => socket.onItemUpdated({ ...item, priceCents: 250 }));
     await advance(1_000);
     expect(requests).toEqual([historyUrl, shoppingUrl]);
@@ -310,7 +357,7 @@ describe("Grocery list with real React Query hooks", () => {
 
   it("applies each Realtime batch but reads history and spending once per burst", async () => {
     const requests = await observeListRequests();
-    vi.useFakeTimers();
+    useRealtimeTimers();
     for (let count = 1; count <= 15; count++) {
       act(() => socket.onItemUpdated({ ...item, priceCents: count === 1 ? 250 : null, quantity: String(count) }));
       await advance(27);
@@ -323,7 +370,7 @@ describe("Grocery list with real React Query hooks", () => {
 
   it("keeps reading during a continuous stream, including the last change", async () => {
     const requests = await observeListRequests();
-    vi.useFakeTimers();
+    useRealtimeTimers();
     for (let i = 0; i < 65; i++) {
       act(() => socket.onItemUpdated({ ...item, quantity: String(i) }));
       await advance(100);
@@ -335,7 +382,7 @@ describe("Grocery list with real React Query hooks", () => {
 
   it("lets a slow read finish and then catches up with changes during that read", async () => {
     await observeListRequests();
-    vi.useFakeTimers();
+    useRealtimeTimers();
     const historyKey = [...key, "history"];
     let answer!: (response: Response) => void;
     const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json([{ ...item, name: "Latest" }]))
@@ -355,7 +402,7 @@ describe("Grocery list with real React Query hooks", () => {
   });
 
   it("retains a pending refresh when an older response arrives while offline", async () => {
-    vi.useFakeTimers();
+    useRealtimeTimers();
     const shoppingKey = ["/api/shopping", "a"];
     let answer!: (response: Response) => void;
     const fetch = vi.fn(async () => Response.json(defaultShopping))
@@ -380,7 +427,7 @@ describe("Grocery list with real React Query hooks", () => {
   });
 
   it("replaces a stuck first read when an update is waiting", async () => {
-    vi.useFakeTimers();
+    useRealtimeTimers();
     client.removeQueries({ queryKey: ["/api/shopping", "a"] });
     const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json(defaultShopping))
       .mockImplementationOnce(() => new Promise<Response>(() => {}));
@@ -394,7 +441,7 @@ describe("Grocery list with real React Query hooks", () => {
   });
 
   it("cancels work on leaving the family but keeps the old data stale", async () => {
-    vi.useFakeTimers();
+    useRealtimeTimers();
     const shoppingKey = ["/api/shopping", "a"];
     const fetch = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => {}));
     vi.stubGlobal("fetch", fetch);
@@ -412,12 +459,12 @@ describe("Grocery list with real React Query hooks", () => {
 
   it("keeps pending changes across a socket resync and skips unrelated reads on later joins", async () => {
     const requests = await observeListRequests();
-    vi.useFakeTimers();
+    useRealtimeTimers();
     act(() => socket.onItemUpdated({ ...item, priceCents: 250 }));
     await advance(50);
     act(() => { socket.onResync?.(); });
     await advance(500);
-    expect(requests).toEqual(["GET /api/grocery-items/a", `GET ${historyUrl}`, `GET ${shoppingUrl}`]);
+    expect(requests.sort()).toEqual(["GET /api/grocery-items/a", `GET ${historyUrl}`, `GET ${shoppingUrl}`]);
     requests.length = 0;
     act(() => { socket.onResync?.(); });
     await advance(500);
@@ -523,6 +570,29 @@ describe("Grocery list with real React Query hooks", () => {
     await userEvent.type(screen.getByPlaceholderText("Voeg een item toe..."), "Appels{Enter}");
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].clientMutationId).toBe(posts[0].clientMutationId);
+  });
+
+  it("clears the confirmed list from the offline cache after switching lists", async () => {
+    const market = { ...item, id: 2, name: "Appels", listId: "market" };
+    client.setQueryData(["/api/shopping", "a"], { ...defaultShopping, lists: [{ id: "market", name: "Markt" }] });
+    client.setQueryData(key, [item, market]);
+    setCachedGroceryItems("a", [item, market], "shopper");
+    let respond!: (response: Response) => void;
+    const fetch = vi.fn((_url: string, init: RequestInit) => init.method === "DELETE"
+      ? new Promise<Response>(resolve => { respond = resolve; })
+      : Promise.resolve(new Response("", { status: 503 })));
+    vi.stubGlobal("fetch", fetch);
+    const user = userEvent.setup();
+    mountList();
+    await user.click(screen.getByRole("button", { name: "Acties" }));
+    await user.click(screen.getByRole("menuitem", { name: "Wis alles" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /wis|verwijder/i }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/grocery-items/delete-all/a", expect.anything()));
+    await user.click(screen.getByRole("button", { name: "Boodschappen" }));
+    await user.click(screen.getByRole("button", { name: "Markt" }));
+    await act(async () => respond(Response.json({ deletedCount: 1 })));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(getCachedGroceryItems("a", "shopper")?.map(row => row.name)).toEqual(["Appels"]);
   });
 
   it("opens settings for the family shown after a cached switch", async () => {

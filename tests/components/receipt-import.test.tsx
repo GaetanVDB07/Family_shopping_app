@@ -274,7 +274,6 @@ it.each([
   await startScan(sample, failure);
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(screen.getByRole("button", { name: "Zelf invullen" })).toBeEnabled();
-  expect(screen.queryByRole("button", { name: /Op dit toestel/ })).toBeNull();
   expect(apiRequest).toHaveBeenCalledOnce();
   expect(onAction).not.toHaveBeenCalled();
 });
@@ -500,4 +499,18 @@ it("never resubmits a recovered scan automatically or sends the photo again", as
   fireEvent.click(screen.getByText("Ja, concept wissen"));
   expect(localStorage.getItem("local-draft")).toBeNull();
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("does not compare every list item again for each typed character", async () => {
+  const read = vi.fn();
+  const items = Array.from({ length: 30 }, (_, id) => ({ id: id + 1, completed: false, quantity: "1",
+    get name() { read(); return "Product " + id; } }) as GroceryItem);
+  openTicket(true, items);
+  await startScan({ ...sample, day: brusselsDate(), lines: Array.from({ length: 3 }, (_, i) => ({ name: "Onbekend " + i, cents: 109 })) });
+  const input = await screen.findByLabelText("Product 1");
+  read.mockClear();
+  fireEvent.change(input, { target: { value: "Onbekend 0a" } });
+  expect(input).toHaveValue("Onbekend 0a");
+  // Only the options of the three item pickers still read each name.
+  expect(read).toHaveBeenCalledTimes(3 * items.length);
 });

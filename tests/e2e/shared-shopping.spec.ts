@@ -1,32 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { createClient } from '@supabase/supabase-js';
-import { randomUUID } from 'node:crypto';
+import { admin, assertLocal, createShopper } from './local';
 
-const url = process.env.SUPABASE_URL ?? '';
-const anon = process.env.SUPABASE_ANON_KEY ?? '';
-const service = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
-if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(url) || !anon || !service) {
-  throw new Error('Shared shopping tests require local Supabase.');
-}
-const options = { auth: { persistSession: false, autoRefreshToken: false } };
-const admin = createClient(url, service, options);
-
-test('shared shopping respects membership, live updates and a cached family switch', async ({ request, page }) => {
+test('shared shopping respects membership, live updates and a cached family switch', async ({ request, page, baseURL }) => {
+  assertLocal(baseURL);
   test.setTimeout(90_000);
   const ids: string[] = [];
-  const password = randomUUID();
   async function shopper() {
-    const email = `shopper-${randomUUID()}@example.invalid`;
-    const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-    if (created.error) throw created.error;
-    ids.push(created.data.user.id);
-    const client = createClient(url, anon, options);
-    const login = await client.auth.signInWithPassword({ email, password });
-    if (login.error) throw login.error;
-    const headers = { Authorization: `Bearer ${login.data.session.access_token}` };
+    const account = await createShopper();
+    ids.push(account.id);
     const api = (method: string, path: string, data?: object) =>
-      request.fetch('/api/' + path, { method, headers, data });
-    return { client, email, api, id: created.data.user.id };
+      request.fetch('/api/' + path, { method, headers: account.headers, data });
+    return { ...account, api };
   }
   try {
     const owner = await shopper();
@@ -77,7 +61,7 @@ test('shared shopping respects membership, live updates and a cached family swit
 
     await page.goto('/');
     await page.getByLabel('Email').fill(member.email);
-    await page.getByLabel('Wachtwoord').fill(password);
+    await page.getByLabel('Wachtwoord').fill(member.password);
     await page.getByRole('button', { name: 'Inloggen' }).tap();
     await expect(page.getByText('Yoghurt', { exact: true })).toBeVisible();
     const presence = owner.client.channel('shopping:' + a.id, {
@@ -138,7 +122,9 @@ test('shared shopping respects membership, live updates and a cached family swit
     await expect(page).toHaveURL(new RegExp('/settings/' + b.id + '$'));
     await expect(page.getByRole('banner').getByText('Banaan')).toBeVisible();
     await expect(page.getByText('ALDI', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'ALDI', exact: true })).toHaveCount(0);
+    await expect(page.getByText('De familiebeheerder kan de winkels wijzigen.')).toBeVisible();
+    await expect(page.getByLabel('Winkel zoeken')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'ALDI verwijderen' })).toHaveCount(0);
 
     const membership = await member.client.from('family_members').select('id').eq('family_id', a.id).single();
     if (membership.error) throw membership.error;

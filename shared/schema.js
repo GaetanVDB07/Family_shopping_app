@@ -1,8 +1,6 @@
 // Generated from shared/schema.ts by node scripts/generate-runtime-schema.mjs
 import { pgTable, text, serial, boolean, timestamp, uuid, unique, integer, index } from "drizzle-orm/pg-core";
-import { createInsertSchema } from "drizzle-zod";
 import { sql } from "drizzle-orm";
-// Families table
 export const families = pgTable("families", {
     id: uuid("id").primaryKey().defaultRandom(),
     name: text("name").notNull(),
@@ -11,7 +9,6 @@ export const families = pgTable("families", {
     createdAt: timestamp("created_at").notNull().defaultNow(),
     createdBy: uuid("created_by").notNull(), // user id from auth.users
 });
-// Family members junction table
 export const familyMembers = pgTable("family_members", {
     id: uuid("id").primaryKey().defaultRandom(),
     familyId: uuid("family_id").notNull().references(() => families.id, { onDelete: "cascade" }),
@@ -24,7 +21,6 @@ export const familyMembers = pgTable("family_members", {
     familyUserUnique: unique("family_members_family_user_unique").on(table.familyId, table.userId),
     userFamilyIndex: index("family_members_user_family_idx").on(table.userId, table.familyId),
 }));
-// Updated grocery items table
 export const groceryItems = pgTable("grocery_items", {
     id: serial("id").primaryKey(),
     createRef: text("create_ref"),
@@ -49,22 +45,3 @@ export const groceryItems = pgTable("grocery_items", {
     familyListIndex: index("grocery_items_family_list_idx").on(table.familyId, table.listId, table.archivedAt, table.sortOrder),
     historyIndex: index("grocery_items_history_idx").on(table.familyId, table.completedAt, table.archivedAt, table.addedAt),
 }));
-// Schemas for validation
-export const insertFamilySchema = createInsertSchema(families).omit({
-    id: true,
-    codeExpiresAt: true,
-    createdAt: true,
-});
-export const insertFamilyMemberSchema = createInsertSchema(familyMembers).omit({
-    id: true,
-    joinedAt: true,
-});
-export const insertGroceryItemSchema = createInsertSchema(groceryItems).omit({
-    createRef: true,
-    id: true,
-    createdAt: true,
-    addedAt: true,
-}).partial({
-    addedBy: true, // Server will provide this
-    familyId: true, // Server will provide this
-});

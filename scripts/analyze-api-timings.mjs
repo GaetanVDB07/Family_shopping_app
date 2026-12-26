@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-function parseLogPayload(line) {
+export function parseLogPayload(line) {
   try {
     const outer = JSON.parse(line);
     if (typeof outer.message !== 'string') {
