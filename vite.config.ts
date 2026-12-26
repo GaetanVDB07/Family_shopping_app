@@ -22,6 +22,8 @@ export default defineConfig(({ mode }) => ({
     },
   },
   root: path.resolve(__dirname, "client"),
+  // The .env files live next to package.json, not in client/.
+  envDir: __dirname,
   css: {
     postcss: path.resolve(__dirname, "postcss.config.js"),
   },
