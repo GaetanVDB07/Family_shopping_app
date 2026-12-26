@@ -28,11 +28,8 @@ export async function reserveScan(db: Database) {
   `);
   if (!rows.length) throw exhausted();
   const month = rows[0].month;
-  let settled = false;
-  // Settle once against the original month, even across midnight or concurrent scans.
+  // Settle against the original month, even across midnight or concurrent scans.
   async function settle(cost: number) {
-    if (settled) return;
-    settled = true;
     if (!Number.isSafeInteger(cost) || cost === hold) return;
     await db.execute(sql`
       UPDATE shopping_private.receipt_ai_budget SET used_micro_usd = used_micro_usd + ${cost - hold}

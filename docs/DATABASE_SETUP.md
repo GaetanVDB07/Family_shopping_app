@@ -53,6 +53,3 @@ git push origin main
 
 ## 🆘 If Something Goes Wrong
 - Each database is independent - one can't break the other
-
-## 📞 Need Help?
-Run: `./setup-databases.sh` for the interactive guide

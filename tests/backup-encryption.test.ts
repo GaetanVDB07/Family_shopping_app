@@ -1,19 +1,13 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { decryptBackup, encryptBackup } from '../scripts/backup-restore-drill.mjs';
-
-const temporaryDirectories: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
-});
 
 describe('encrypted database backups', () => {
   it('round-trips backup bytes and rejects the wrong key', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'backup-encryption-test-'));
-    temporaryDirectories.push(directory);
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
     const input = path.join(directory, 'input.dump');
     const encrypted = path.join(directory, 'backup.enc');
     const output = path.join(directory, 'output.dump');

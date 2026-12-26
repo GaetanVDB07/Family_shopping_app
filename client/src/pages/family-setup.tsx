@@ -10,16 +10,17 @@ import { Plus, Key, LogOut } from 'lucide-react';
 import { WelcomeMark } from '@/components/welcome-mark';
 import { useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
-import { normalizeJoinCodeInput } from '@/lib/family-code';
+import { isValidJoinCode, normalizeJoinCodeInput } from '@/lib/family-code';
 import { clearPendingJoinCode, resolveInitialJoinCode } from '@/lib/family-invite';
 import { getUserDisplayName } from '@/lib/user-display-name';
 import { useToast } from '@/hooks/use-toast';
 import { userFamiliesQueryKey } from '@/hooks/use-family-status';
 import { getApiErrorMessage, maxLengthInputProps } from '@/lib/api-error';
+import { apiRequest } from '@/lib/queryClient';
 
 export default function FamilySetup() {
   const [, setLocation] = useLocation();
-  const { user, session, signOut } = useAuth();
+  const { user, signOut } = useAuth();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
@@ -58,73 +59,39 @@ export default function FamilySetup() {
     clearPendingJoinCode();
   }, []);
 
-  const handleCreateFamily = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (
+    event: React.FormEvent, url: string, body: object, fallback: string,
+    successMessage: (family: { name: string; code: string }) => string,
+  ) => {
+    event.preventDefault();
     setLoading(true);
     setError('');
     setSuccess('');
 
     try {
-      const response = await fetch('/api/families', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session?.access_token}`,
-        },
-        body: JSON.stringify({ name: familyName.trim() }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || "Kon familie niet aanmaken.");
-      }
-
+      const response = await apiRequest('POST', url, body);
       const { family } = await response.json();
-      setSuccess(`Familie "${family.name}" aangemaakt! Familie code: ${family.code}`);
+      setSuccess(successMessage(family));
 
       queryClient.invalidateQueries({ queryKey: userFamiliesQueryKey(user?.id ?? null) });
 
       scheduleFamiliesRedirect();
     } catch (err) {
-      setError(getApiErrorMessage(err, 'Kon familie niet aanmaken.'));
+      setError(getApiErrorMessage(err, fallback));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleJoinFamily = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
-    setSuccess('');
+  const handleCreateFamily = (event: React.FormEvent) => submit(
+    event, '/api/families', { name: familyName.trim() }, 'Kon familie niet aanmaken.',
+    family => `Familie "${family.name}" aangemaakt! Familie code: ${family.code}`,
+  );
 
-    try {
-      const response = await fetch('/api/families/join', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session?.access_token}`,
-        },
-        body: JSON.stringify({ code: familyCode.trim() }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || 'Kon niet bij familie voegen.');
-      }
-
-      const { family } = await response.json();
-      setSuccess(`Welkom bij familie "${family.name}"!`);
-
-      queryClient.invalidateQueries({ queryKey: userFamiliesQueryKey(user?.id ?? null) });
-
-      scheduleFamiliesRedirect();
-    } catch (err) {
-      setError(getApiErrorMessage(err, 'Kon niet bij familie voegen.'));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const handleJoinFamily = (event: React.FormEvent) => submit(
+    event, '/api/families/join', { code: familyCode }, 'Kon niet bij familie voegen.',
+    family => `Welkom bij familie "${family.name}"!`,
+  );
 
   const handleSignOut = async () => {
     await signOut();
@@ -200,7 +167,7 @@ export default function FamilySetup() {
                   </p>
                 </div>
 
-                <Button type="submit" className="h-12 w-full font-semibold" disabled={loading || familyCode.length !== 6 || !!success}>
+                <Button type="submit" className="h-12 w-full font-semibold" disabled={loading || !isValidJoinCode(familyCode) || !!success}>
                   {loading ? 'Bezig...' : 'Bij Familie Voegen'}
                 </Button>
               </form>

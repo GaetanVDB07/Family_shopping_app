@@ -1,24 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { randomUUID } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
-
-const local = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/;
-const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
-if (!SUPABASE_URL || !local.test(SUPABASE_URL) || !SUPABASE_SERVICE_ROLE_KEY) {
-  throw new Error("Shopping UI checks require local Supabase.");
-}
-const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
+import { admin, assertLocal, createShopper } from "./local";
 
 test("store lists, weekly reminders, scan entry, budget and offline recovery", async ({ baseURL, page }, info) => {
-  if (!baseURL || !local.test(baseURL)) throw new Error("A local app server is required.");
+  assertLocal(baseURL);
   test.setTimeout(120_000);
-  const email = randomUUID() + "@example.invalid";
-  const password = randomUUID();
-  const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-  if (created.error) throw created.error;
-  const id = created.data.user.id;
+  const { id, email, password } = await createShopper();
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const checkBalance = async () => {
     await button("Menu openen").tap();

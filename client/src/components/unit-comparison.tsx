@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { formatEuro } from "@/lib/euro";
+import { formatDay, formatEuro } from "@/lib/euro";
 import { unitPrice } from "@shared/pack-size";
 import { productKey } from "@shared/receipt-matching";
 import { compareStorePrices, storeName, usablePrice, type StorePrice } from "@shared/store-prices";
@@ -43,7 +43,7 @@ export function UnitComparison({ price, groups }: {
       {rows.map(({ price: p, perUnit }) => <li key={p.id} className="grid min-w-0 gap-0.5">
         <strong>{storeName(p.store)} · {formatEuro(perUnit)}/{pack.unit}</strong>
         <span>{p.name} · {formatEuro(p.cents)}</span>
-        <span className="text-muted-foreground">{p.day.split("-").reverse().join("/")} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}</span>
+        <span className="text-muted-foreground">{formatDay(p.day)} · {p.source === "receipt" ? "Kasticket" : "Rekprijs"}</span>
       </li>)}
     </ul>
   </details>;

@@ -1,8 +1,7 @@
-import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { snapshotETag } from "@shared/snapshot-etag";
 import { parseApiErrorBody } from "./api-error";
 
-// We'll need to get the session token dynamically
 let getSessionToken: (() => string | null) | null = null;
 let activeUserId: string | null = null;
 let sessionRequests = new AbortController();
@@ -81,43 +80,10 @@ export async function apiRequest(
   return res;
 }
 
-type UnauthorizedBehavior = "returnNull" | "throw";
-export const getQueryFn: <T>(options: {
-  on401: UnauthorizedBehavior;
-}) => QueryFunction<T> =
-  ({ on401: unauthorizedBehavior }) =>
-  async ({ queryKey }) => {
-    const token = getSessionToken?.();
-    const headers: Record<string, string> = {};
-    
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    const res = await fetch(queryKey[0] as string, {
-      signal: sessionRequests.signal,
-      headers,
-      credentials: "include",
-    });
-
-    if (unauthorizedBehavior === "returnNull" && res.status === 401) {
-      return null;
-    }
-
-    await throwIfResNotOk(res);
-    return await res.json();
-  };
-
 export const createQueryClient = () => new QueryClient({
   defaultOptions: {
     queries: {
-      queryFn: getQueryFn({ on401: "throw" }),
-      refetchInterval: false,
-      refetchOnWindowFocus: true,
       staleTime: 5 * 60 * 1000,
-      retry: false,
-    },
-    mutations: {
       retry: false,
     },
   },

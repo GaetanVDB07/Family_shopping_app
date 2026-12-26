@@ -83,9 +83,7 @@ export function assertCronAuthorized(req: ApiRequest) {
     return;
   }
 
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.substring(7) : '';
-  if (token !== secret) {
+  if (req.headers.authorization !== `Bearer ${secret}`) {
     throw new HttpError(401, 'Unauthorized');
   }
 }
@@ -107,11 +105,10 @@ function getAllowedOrigins() {
 
 export function applyCorsHeaders(req: ApiRequest, res: ApiResponse) {
   const origin = req.headers.origin;
-  const isDev = process.env.NODE_ENV !== 'production';
   const isLocalOrigin = origin && LOCAL_ORIGIN_PREFIXES.some((prefix) => origin.startsWith(prefix));
   const isConfiguredOrigin = origin && getAllowedOrigins().includes(origin);
 
-  if (origin && (isLocalOrigin && isDev || isConfiguredOrigin)) {
+  if (origin && (isLocalOrigin && !isProduction() || isConfiguredOrigin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }
@@ -131,10 +128,6 @@ export function getRequestId(req: ApiRequest) {
   return req.apiRequestId;
 }
 
-function getRequestRoute(req: ApiRequest) {
-  return new URL(req.url, 'http://localhost').pathname;
-}
-
 export function logApiStage(req: ApiRequest, stage: string, startedAt: number, details: Record<string, unknown> = {}) {
   const durationMs = Date.now() - startedAt;
   req.apiTimings ??= [];
@@ -144,7 +137,7 @@ export function logApiStage(req: ApiRequest, stage: string, startedAt: number, d
     level: 'info',
     message: 'api_stage_completed',
     requestId: getRequestId(req),
-    route: getRequestRoute(req),
+    route: new URL(req.url, 'http://localhost').pathname,
     stage,
     duration_ms: durationMs,
     region: process.env.VERCEL_REGION || null,

@@ -1,17 +1,9 @@
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FamilyInviteShare } from '@/components/family-invite-share';
 
-const toastSpy = vi.fn();
-
-vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: toastSpy }),
-}));
-
 describe('FamilyInviteShare', () => {
   beforeEach(() => {
-    toastSpy.mockReset();
     vi.stubGlobal('location', { origin: 'https://example.com' });
     Object.assign(navigator, {
       clipboard: {
@@ -20,11 +12,12 @@ describe('FamilyInviteShare', () => {
     });
   });
 
-  it('renders invite link and QR code for the family code', () => {
-    render(<FamilyInviteShare familyCode="123456" />);
+  it('renders invite link and QR code for the family code', async () => {
+    const { container } = render(<FamilyInviteShare familyCode="123456" />);
 
     expect(screen.getByDisplayValue('https://example.com/family-setup?code=123456')).toBeInTheDocument();
-    expect(screen.getByText('Scan om direct te joinen')).toBeInTheDocument();
+    // The icons are svgs too, so select the QR code by its size.
+    await waitFor(() => expect(container.querySelector('svg[height="160"]')).toBeInTheDocument());
   });
 
   it('copies the invite link to the clipboard', async () => {
