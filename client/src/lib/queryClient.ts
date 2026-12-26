@@ -1,4 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
+import { snapshotETag } from "@shared/snapshot-etag";
 import { parseApiErrorBody } from "./api-error";
 
 let getSessionToken: (() => string | null) | null = null;
@@ -33,9 +34,11 @@ export async function apiRequest(
   url: string,
   data?: unknown | undefined,
   signal?: AbortSignal,
-  options?: Pick<RequestInit, "keepalive" | "referrerPolicy">,
+  options?: Pick<RequestInit, "keepalive" | "referrerPolicy"> & { revalidate?: unknown },
 ): Promise<Response> {
   const token = getSessionToken?.();
+  const requestSignal = signal ? AbortSignal.any([signal, sessionRequests.signal]) : sessionRequests.signal;
+  const { revalidate, ...fetchOptions } = options ?? {};
   const headers: Record<string, string> = {};
   
   if (data) {
@@ -46,15 +49,33 @@ export async function apiRequest(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, {
-    ...options,
-    signal: signal ? AbortSignal.any([signal, sessionRequests.signal]) : sessionRequests.signal,
+  // Capture the exact query value for this request. A mutation, Realtime
+  // update or account switch can replace it before the response arrives.
+  let snapshot: string | undefined;
+  if (method === "GET" && token && activeUserId && revalidate !== undefined && globalThis.crypto?.subtle) {
+    snapshot = JSON.stringify(revalidate);
+    headers["If-None-Match"] = await snapshotETag(activeUserId, url, snapshot);
+  }
+
+  const request = () => fetch(url, {
+    ...fetchOptions,
+    signal: requestSignal,
     method,
     headers,
     body: data ? JSON.stringify(data) : undefined,
     credentials: "include",
   });
 
+  let res = await request();
+  if (res.status === 304 && snapshot) {
+    requestSignal.throwIfAborted();
+    if (res.headers.get("ETag") === headers["If-None-Match"]) {
+      return new Response(snapshot, { headers: res.headers });
+    }
+    // A proxy may have stripped or rewritten the validator. Request the body.
+    delete headers["If-None-Match"];
+    res = await request();
+  }
   await throwIfResNotOk(res);
   return res;
 }

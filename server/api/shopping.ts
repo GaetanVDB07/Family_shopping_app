@@ -12,7 +12,7 @@ import { correctReceipt } from './receipt-corrections.js';
 import { priceHistory, priceObservations } from './price-history.js';
 import { getDatabase, type Database, type Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
-import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from './http.js';
+import { HttpError, parseRequestBody, sendSnapshot, type ApiRequest, type ApiResponse } from './http.js';
 
 export function listFilter(listId: string | null | undefined) {
   return listId ? eq(groceryItems.listId, listId) : isNull(groceryItems.listId);
@@ -127,9 +127,10 @@ async function readShopping(db: Database, familyId: string, userId: string) {
 export async function handleShopping(req: ApiRequest, res: ApiResponse, id: string) {
   const user = await authenticateUser(req);
   const familyId = parseRequestBody(z.uuid(), id);
-  const respond = (data: ShoppingData) => res.status(200).json(
-    receiptAiEnabled(familyId) ? { ...data, aiReceipts: true } : data,
-  );
+  const respond = (data: ShoppingData) => {
+    const body = receiptAiEnabled(familyId) ? { ...data, aiReceipts: true } : data;
+    return req.method === 'GET' ? sendSnapshot(req, res, user.id, body) : res.status(200).json(body);
+  };
   if (req.method === 'GET') return respond(await readShopping(await getDatabase(), familyId, user.id));
 
   const input = parseRequestBody(shoppingActionSchema, req.body);

@@ -1,3 +1,4 @@
+import { webcrypto } from "node:crypto";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -214,6 +215,46 @@ describe("Grocery list with real React Query hooks", () => {
     await act(async () => { await client.invalidateQueries({ queryKey: [...key, "history"] }); });
     expect(history).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("button", { name: "Appels" })).toBeVisible();
+  });
+
+  it("revalidates both live queries and stops using the old validator after a local change", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const tags = new Map<string, string>();
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const tag = new Headers(init.headers).get("If-None-Match");
+      if (!tag) throw new Error("Missing validator");
+      if (tags.has(url) && tags.get(url) !== tag) return Response.json([pending]);
+      tags.set(url, tag);
+      return new Response(null, { status: 304, headers: { ETag: tag } });
+    });
+    mountList();
+    const shoppingKey = ["/api/shopping", "a"];
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: shoppingKey });
+      await client.invalidateQueries({ queryKey: key });
+    });
+    expect(tags.has(shoppingUrl)).toBe(true);
+    expect(tags.has("/api/grocery-items/a")).toBe(true);
+    expect(client.getQueryState(shoppingKey)?.status).toBe("success");
+    expect(getCachedGroceryItems("a", "shopper")).toEqual([item]);
+    await act(async () => {
+      client.setQueryData(key, [{ ...item, name: "Melk lokaal" }]);
+      await client.invalidateQueries({ queryKey: key });
+    });
+    expect(await screen.findByText("Appels")).toBeInTheDocument();
+  });
+
+  it("requests a fresh list if a proxy strips the ETag from a 304", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const conditional: boolean[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      conditional.push(new Headers(init.headers).has("If-None-Match"));
+      return conditional.length === 1 ? new Response(null, { status: 304 }) : Response.json([pending]);
+    });
+    mountList();
+    await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+    expect(conditional).toEqual([true, false]);
+    expect(await screen.findByText("Appels")).toBeInTheDocument();
   });
 
   it("drops cached list names and spending on a confirmed shopping access denial", async () => {

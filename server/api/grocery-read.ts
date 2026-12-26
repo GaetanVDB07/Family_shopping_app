@@ -3,7 +3,7 @@ import { familyMembers, groceryItems, type GroceryItem, type FamilyMember } from
 import { authenticateUser, type Shopper } from './auth.js';
 import { getDatabase, type Database } from './database.js';
 import { getUserFamilyMembership } from './grocery-lock.js';
-import { logApiStage, type ApiRequest, type ApiResponse } from './http.js';
+import { logApiStage, sendSnapshot, type ApiRequest, type ApiResponse } from './http.js';
 
 type GroceryRow = Omit<GroceryItem, 'addedBy'> & { addedByUserId: string };
 
@@ -139,7 +139,7 @@ export async function handleGetGroceryItemsByFamily(req: ApiRequest, res: ApiRes
     rowCount: items.length,
   });
 
-  return res.status(200).json(items);
+  return sendSnapshot(req, res, user.id, items);
 }
 
 export async function handleGetGroceryHistoryByFamily(req: ApiRequest, res: ApiResponse, familyId: string) {
