@@ -1,6 +1,6 @@
 {
   "name": "family-shopping-app",
-  "version": "1.31.2",
+  "version": "1.31.3",
   "engines": {
     "node": "24.x"
   },
