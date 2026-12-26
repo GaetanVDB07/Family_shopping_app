@@ -121,23 +121,28 @@ describe("GroceryList shopping-friendly polish", () => {
     expect(progressBar).toHaveAttribute("aria-valuemax", "3");
   });
 
-  it("loads drag-and-drop controls only after reorder mode is requested", async () => {
-    mockItems.push(
-      groceryItem({ id: 1, name: "Melk", sortOrder: 0 }),
-      groceryItem({ id: 2, name: "Brood", sortOrder: 1 }),
+  it("limits loading placeholders but makes every pending item draggable on request", async () => {
+    mockItems = Array.from({ length: 30 }, (_, index) =>
+      groceryItem({ id: index + 1, name: `Melk ${index + 1}`, sortOrder: index }),
     );
 
     render(<GroceryList />);
 
-    expect(screen.queryByRole("button", { name: "Melk verslepen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /verslepen/ })).not.toBeInTheDocument();
 
     const reorderButton = screen.getByRole("button", { name: "Volgorde" });
     expect(reorderButton).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(reorderButton);
 
+    const loading = screen.getByLabelText("Lijst laden");
+    expect(loading).toHaveAttribute("aria-busy", "true");
+    expect(loading.children).toHaveLength(12);
+    expect(loading.style.minHeight).toBe("134.5rem");
+
     expect(
-      await screen.findByRole("button", { name: "Melk verslepen" }, { timeout: 5_000 }),
+      await screen.findByRole("button", { name: "Melk 30 verslepen" }, { timeout: 5_000 }),
     ).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /verslepen/ })).toHaveLength(30);
     expect(screen.getByRole("button", { name: "Klaar" })).toHaveAttribute("aria-pressed", "true");
   });
 
