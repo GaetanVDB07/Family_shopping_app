@@ -14,8 +14,8 @@ export function useShopping(userId: string, familyId: string, online: boolean) {
   const queryKey = ["/api/shopping", familyId];
   const query = useQuery<ShoppingData>({
     queryKey,
-    queryFn: async () => {
-      const data: ShoppingData = await (await apiRequest("GET", endpoint)).json();
+    queryFn: async ({ signal }) => {
+      const data: ShoppingData = await (await apiRequest("GET", endpoint, undefined, signal)).json();
       if (!Array.isArray(data?.lists) || !Array.isArray(data.recurring) || !Array.isArray(data.purchases)) {
         throw new Error("Ongeldige lijstgegevens");
       }
