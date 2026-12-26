@@ -12,7 +12,7 @@ on:
 jobs:
   release-flow:
     name: Local Supabase release flow
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     steps:
       - name: Checkout repository
