@@ -1,10 +1,12 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import pg from 'pg';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { migrate } from './migrate.mjs';
 import path from 'node:path';
 
+const playwright = fileURLToPath(import.meta.resolve('@playwright/test/cli'));
 const SUPABASE_CLI_VERSION = '2.109.1';
 // GitHub-hosted runners start with an empty Docker daemon. Local runs still reset their
 // verified test database unless the caller explicitly opts into reuse.
@@ -101,8 +103,24 @@ async function startSupabase() {
   }
 }
 
+async function installChromium() {
+  console.log('Installing Chromium headless shell and system dependencies...');
+  const installer = spawn(process.execPath, [playwright, 'install', '--with-deps', '--only-shell', 'chromium'], {
+    stdio: 'inherit',
+  });
+  const [code, signal] = await once(installer, 'close');
+  if (code !== 0) throw new Error(`Chromium installation failed (${signal ?? code}).`);
+}
+
 console.log('Starting local Supabase for release E2E tests...');
-await startSupabase();
+if (freshRunner && process.env.E2E_INSTALL_CHROMIUM === '1') {
+  // Start the installer before the synchronous CLI. Wait for both, even on failure.
+  const results = await Promise.allSettled([installChromium(), startSupabase()]);
+  const errors = results.filter(result => result.status === 'rejected').map(result => result.reason);
+  if (errors.length) throw new AggregateError(errors, 'Release environment setup failed.');
+} else {
+  await startSupabase();
+}
 const local = parseEnv(supabase(['status', '-o', 'env'], { capture: true }));
 
 if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(local.API_URL ?? '')) {
@@ -146,5 +164,4 @@ await waitForLocalAuth(local.API_URL);
 console.log('Building the app against the local Supabase test project...');
 run(process.execPath, [npmCli('npm-cli.js'), 'run', 'build'], { env });
 console.log('Running Playwright release flows...');
-const playwright = fileURLToPath(import.meta.resolve('@playwright/test/cli'));
 run(process.execPath, [playwright, 'test', ...process.argv.slice(2)], { env });

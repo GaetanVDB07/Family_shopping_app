@@ -27,10 +27,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Run release E2E flow
+      - name: Install Chromium alongside Supabase and run the release flow
+        env:
+          E2E_INSTALL_CHROMIUM: '1'
         run: npm run test:e2e:local
 
       - name: Upload Playwright artifacts

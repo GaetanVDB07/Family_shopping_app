@@ -330,6 +330,24 @@ test('lists isolate bulk operations and preserve family purchase history', async
     expect(revised.receipts).toContainEqual({ id: legacy, day, store: 'ALDI', totalCents: 405, revision: 1 });
     expect(revised.storePrices).toEqual(saved.storePrices);
 
+    // A paid ticket repeats a full day of imported prices. Paging past it
+    // must skip the older copies and still see the day beyond the next page.
+    const storePage = { store: 'SPAR', search: '' };
+    const imported = { ...receipt, store: storePage.store, day: '2025-01-03',
+      lines: Array.from({ length: 30 }, (_, i) => ({ name: 'Pasta ' + i, barcode: null, cents: 100, discounted: false })),
+    };
+    await write({ ...price, store: storePage.store, day: '2025-01-01', name: 'Oude kaas' });
+    await write({ ...imported, day: '2025-01-02' });
+    await write(imported);
+    await write({ ...imported, totalCents: 3000 });
+    const firstPage = await history(storePage);
+    expect(firstPage.next?.day).toBe(imported.day);
+    const secondPage = await history({ ...storePage, before: firstPage.next });
+    expect(secondPage.prices.map((row: { day: string }) => row.day)).toEqual(Array(30).fill('2025-01-02'));
+    expect(secondPage.next?.day).toBe('2025-01-02');
+    const lastPage = await history({ ...storePage, before: secondPage.next });
+    expect(lastPage).toMatchObject({ prices: [{ name: 'Oude kaas' }], next: null });
+
     // A portion belongs to the receipt but must never become a fixed package price.
     const portion = { name: 'Biefstuk', barcode: '12345678', discounted: false, cents: 460, variableWeight: true };
     const cuts = { ...receipt, day, lines: [portion, { ...portion, cents: 530 }] };
