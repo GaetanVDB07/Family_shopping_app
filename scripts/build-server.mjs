@@ -2,10 +2,10 @@ import { build } from 'esbuild';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import pkg from '../package.json' with { type: 'json' };
 
-// Inject hashed page dependencies into the worker only. Reordering needs a
-// connection and should stay deferred until the shopper asks for it.
+// An installed shell can outlive a deployment. Save every hashed chunk,
+// including the lazy controls that have not been opened yet.
 const offlineAssets = readdirSync('dist/public/assets')
-  .filter(name => /\.(js|css)$/.test(name) && !/^(?:sortable-grocery-list|barcode-decoder)-/.test(name))
+  .filter(name => /\.(js|css)$/.test(name))
   .map(name => '/assets/' + name);
 const worker = readFileSync('client/public/sw.js', 'utf8');
 writeFileSync('dist/public/sw.js', worker.replace(
