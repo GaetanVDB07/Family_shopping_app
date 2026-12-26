@@ -1,49 +1,14 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { familyMembers, families, type FamilyMember, type GroceryItem } from '../../shared/schema.js';
 import { authenticateUser } from './auth.js';
 import { getDatabase, type Database } from './database.js';
+import { getUserFamilyMembership } from './grocery-lock.js';
 import { fetchGroceryItemsForFamily } from './grocery-read.js';
 import { logApiStage, requireFamilyId, type ApiRequest, type ApiResponse } from './http.js';
 
-async function selectPrimaryFamilyMembership(database: Database, userId: string) {
-  const [familyMembership] = await database
-    .select({
-      family: families,
-      member: familyMembers,
-    })
-    .from(familyMembers)
-    .innerJoin(families, eq(familyMembers.familyId, families.id))
-    .where(eq(familyMembers.userId, userId))
-    .orderBy(asc(families.name), asc(familyMembers.joinedAt))
-    .limit(1);
-
-  return familyMembership ?? null;
-}
-
 function invitationForRole(role: string, code: string, codeExpiresAt: Date) {
   return role === 'admin' ? { code, codeExpiresAt } : { code: '' };
-}
-
-export async function handleGetUserFamily(req: ApiRequest, res: ApiResponse) {
-  const user = await authenticateUser(req);
-  const database = await getDatabase();
-
-  const familyMembership = await selectPrimaryFamilyMembership(database, user.id);
-
-  if (!familyMembership) {
-    return res.status(200).json({ family: null });
-  }
-
-  return res.status(200).json({
-    family: {
-      id: familyMembership.family.id,
-      name: familyMembership.family.name,
-      ...invitationForRole(familyMembership.member.role, familyMembership.family.code, familyMembership.family.codeExpiresAt),
-      role: familyMembership.member.role,
-      joinedAt: familyMembership.member.joinedAt,
-    }
-  });
 }
 
 export async function handleGetUserFamilies(req: ApiRequest, res: ApiResponse) {
@@ -126,47 +91,12 @@ function familyMemberDetails(members: FamilyMember[], role: string) {
   }));
 }
 
-export async function handleGetFamilyDetails(req: ApiRequest, res: ApiResponse) {
-  const user = await authenticateUser(req);
-  const database = await getDatabase();
-
-  const userFamily = await selectPrimaryFamilyMembership(database, user.id);
-
-  if (!userFamily) {
-    return res.status(404).json({ message: 'No family found' });
-  }
-
-  const allMembers = await database
-    .select()
-    .from(familyMembers)
-    .where(eq(familyMembers.familyId, userFamily.family.id));
-
-  return res.status(200).json({
-    id: userFamily.family.id,
-    name: userFamily.family.name,
-    ...invitationForRole(userFamily.member.role, userFamily.family.code, userFamily.family.codeExpiresAt),
-    members: familyMemberDetails(allMembers, userFamily.member.role),
-    userRole: userFamily.member.role,
-  });
-}
-
 export async function handleGetFamilyMemberNames(req: ApiRequest, res: ApiResponse, familyId: string) {
   const user = await authenticateUser(req);
   const database = await getDatabase();
   const validatedFamilyId = requireFamilyId(familyId);
 
-  const [membership] = await database
-    .select({ userId: familyMembers.userId })
-    .from(familyMembers)
-    .where(and(
-      eq(familyMembers.userId, user.id),
-      eq(familyMembers.familyId, validatedFamilyId),
-    ))
-    .limit(1);
-
-  if (!membership) {
-    return res.status(403).json({ message: 'Access denied: Not a member of this family' });
-  }
+  await getUserFamilyMembership(database, user.id, validatedFamilyId);
 
   const members = await database
     .select({
@@ -189,7 +119,6 @@ export async function handleGetFamilyDetailsByID(req: ApiRequest, res: ApiRespon
   const user = await authenticateUser(req);
   const database = await getDatabase();
 
-  // Check if user is a member of the requested family
   const [userFamily] = await database
     .select({
       family: families,

@@ -15,10 +15,6 @@ describe('family invite helpers', () => {
     sessionStorage.clear();
   });
 
-  afterEach(() => {
-    sessionStorage.clear();
-  });
-
   it('builds a family-setup deep link with the join code', () => {
     expect(buildFamilyInviteUrl('123456', 'https://example.com')).toBe(
       'https://example.com/family-setup?code=123456',
@@ -70,7 +66,6 @@ describe('captureInviteCodeFromUrl', () => {
   });
 
   afterEach(() => {
-    sessionStorage.clear();
     vi.unstubAllGlobals();
   });
 

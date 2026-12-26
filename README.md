@@ -71,10 +71,8 @@ Open `http://localhost:5000`.
 ## Scripts
 
 - `npm run dev` - start the development server
-- `npm run build` - build the client for production
-- `npm run build:prod` - build with production environment values
+- `npm run build` - build for production; set the `VITE_*` values in the environment first
 - `npm run start` - start the production server
-- `npm run start:prod` - start with production environment values
 - `npm run check` - run TypeScript checks
 - `npm test` - run tests
 - `npm run db:migrate -- --dry-run` - verify pending migrations with the explicitly selected DATABASE_URL

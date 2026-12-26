@@ -1,30 +1,15 @@
-import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import FamiliesOverview from '@/pages/families-overview';
-
-const mockFamilies = [{
-  id: 'family-1',
-  name: 'Test Family',
-  code: '123456',
-  role: 'admin',
-  memberCount: 2,
-}];
 
 vi.mock('@tanstack/react-query', () => ({
   useMutation: () => ({
     isPending: false,
     mutate: vi.fn(),
   }),
-  useQuery: () => ({
-    data: mockFamilies,
-    isLoading: false,
-  }),
-  useQueryClient: () => ({
-    invalidateQueries: vi.fn(),
-    prefetchQuery: vi.fn().mockResolvedValue(undefined),
-  }),
+  useQuery: () => ({ data: undefined, isLoading: false }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
 vi.mock('@/lib/queryClient', () => ({

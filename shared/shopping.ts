@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { shoppingActionSchema } from "./api-validation.js";
 import type { Retailer } from "./retailers.js";
 import type { StorePrice } from "./store-prices.js";
 
@@ -37,20 +39,4 @@ export interface ShoppingData extends ShoppingPreferences {
   purchases: { name: string; listId: string | null; priceCents: number; purchasedAt: string;
     barcode?: string | null; quantity?: string | null; unit?: string | null }[];
 }
-export type ShoppingAction =
-  | { action: "correctReceipt"; id: string; revision: number; totalCents: number;
-      lines: Pick<SavedLine, "quantity" | "cents" | "discounted">[] }
-  | { action: "favoriteStores"; stores: Retailer[]; sparStore?: string | null; branches?: string[]; expectedStoreKeys?: string[] }
-  | ({ action: "recordStorePrice" } & Omit<StorePrice, "id">)
-  | { action: "recordReceipt"; store: string; day: string; totalCents?: number; listId?: string | null;
-      confirmedReceiptCount?: number;
-      lines: (Pick<StorePrice, "name" | "barcode" | "cents" | "discounted"> & {
-        quantity?: number; variableWeight?: boolean; matchId?: number | null;
-        expectedItem?: { name: string; quantity: string | null; unit: string | null; barcode: string | null };
-        skipMatch?: boolean;
-      })[] }
-  | { action: "removeStorePrice"; id: string }
-  | { action: "createList"; name: string }
-  | ({ action: "preferences" } & ShoppingPreferences)
-  | { action: "subscribe"; itemId: number }
-  | { action: "unsubscribe" | "added"; id: string };
+export type ShoppingAction = z.input<typeof shoppingActionSchema>;

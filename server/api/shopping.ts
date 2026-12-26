@@ -190,7 +190,7 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
             AND ${input.store} = ANY(${activeStoreKeys}) FOR SHARE
         `);
         if (!current.rowCount) throw new HttpError(409, 'Controleer de gekozen winkel in de familie-instellingen.');
-        // Older clients send price observations without a confirmed receipt total.
+        // Without a confirmed total ("Alleen prijzen bewaren", or an older client), save only the prices.
         if (input.action === 'recordReceipt' && input.totalCents != null) {
           await assertShoppingList(tx, familyId, input.listId);
           conflict = await recordSpending(tx, familyId, input);
