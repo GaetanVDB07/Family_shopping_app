@@ -6,7 +6,7 @@ import { purgeGrocerySnapshots, purgeOfflineGroceryFamily } from '@/lib/offline-
 import { queuedGroceryFamilies } from '@/lib/offline-grocery-queue';
 import type { AppBootstrapData } from '@shared/schema';
 
-type FamilyStatus = AppBootstrapData & { offline?: boolean };
+export type FamilyStatus = AppBootstrapData & { offline?: boolean };
 
 export function userFamiliesQueryKey(userId: string | null) {
   return ['/api/user/families', userId] as const;

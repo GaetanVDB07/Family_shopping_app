@@ -1,6 +1,5 @@
-import { useContext } from "react";
 import { PriceHints } from "@/lib/price-hints";
-import React, { useState, useRef, memo } from "react";
+import React, { memo, useContext, useMemo, useRef, useState } from "react";
 import { GroceryItem } from "@shared/schema";
 import { formatAddedAt } from "@shared/format-added-at";
 import { Button } from "@/components/ui/button";
@@ -8,25 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Trash2, Check, Pencil, X, GripVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
+import { formatDay, formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { getGroceryItemAddedByDisplayName } from "@/lib/family-member-names";
-
-function formatQuantityLine(quantity: string | null, unit: string | null): string | null {
-  if (quantity && unit) {
-    return `${quantity} ${unit}`;
-  }
-  if (quantity) {
-    return quantity;
-  }
-  if (unit) {
-    return unit;
-  }
-  return null;
-}
 
 export type GroceryItemDeleteSource = "swipe" | "button";
 
-interface GroceryItemProps {
+export interface GroceryItemProps {
   item: GroceryItem;
   shoppingMode?: boolean;
   onToggle: (id: number) => void;
@@ -95,7 +81,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   dragHandleRef,
 }: GroceryItemProps) {
   const hints = useContext(PriceHints);
-  const quantityLine = formatQuantityLine(item.quantity, item.unit);
+  const quantityLine = [item.quantity, item.unit].filter(Boolean).join(" ");
   const addedByDisplay = getGroceryItemAddedByDisplayName(item);
   const [isPressed, setIsPressed] = useState(false);
   const [swipeOffset, setSwipeOffset] = useState(0);
@@ -115,7 +101,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
   const needsPrice = isEditing ? priceCents === null : item.priceCents == null;
   const automatic = needsPrice ? hints?.line(preview) : undefined;
   const canSuggest = needsPrice && !automatic && !shoppingMode && !!onUpdate && !preview.barcode;
-  const alternatives = React.useMemo(() =>
+  const alternatives = useMemo(() =>
     canSuggest && hints ? hints.alternatives({ name: preview.name }, !isEditing) : [],
     [hints, canSuggest, preview.name, isEditing]);
   const [showMore, setShowMore] = useState(false);
@@ -266,7 +252,7 @@ export const GroceryItemComponent = memo(function GroceryItemComponent({
                       <span className="shrink-0 tabular-nums family-ink">{formatEuro(price.cents)}</span>
                     </span>
                     <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                      {price.storeName} · {price.source === "receipt" ? "kasticket" : "rekprijs"} {price.day.split("-").reverse().join("/")} · per stuk
+                      {price.storeName} · {price.source === "receipt" ? "kasticket" : "rekprijs"} {formatDay(price.day)} · per stuk
                     </span>
                   </button>
                 ))}

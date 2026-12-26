@@ -84,12 +84,7 @@ export function notifyMaxLengthLimit(toast: ErrorToastFn, maxLength: number): vo
   }
 
   lastMaxLengthToastAt = now;
-  toast({
-    title: "Fout",
-    description: maxLengthMessage(maxLength),
-    variant: "destructive",
-    duration: VALIDATION_ERROR_TOAST_DURATION,
-  });
+  toastApiError(toast, null, maxLengthMessage(maxLength));
 }
 
 export function maxLengthInputProps(maxLength: number, toast: ErrorToastFn) {

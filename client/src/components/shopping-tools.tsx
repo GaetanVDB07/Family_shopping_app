@@ -14,8 +14,9 @@ import {
 import { branchChain, familyStores, maxBranches, storeName } from "@shared/store-prices";
 import { trackUsage } from "@/lib/usage";
 import { PriceHints } from "@/lib/price-hints";
-import { formatEuro } from "@/lib/euro";
-import { budgetSummary, categoryFor, isDue, itemKey, suggestions } from "@/lib/shopping-insights";
+import { formatDay, formatEuro } from "@/lib/euro";
+import { productKey } from "@shared/receipt-matching";
+import { budgetSummary, categoryFor, isDue, suggestions } from "@/lib/shopping-insights";
 import { BarcodeScanner } from "./barcode-scanner";
 
 export interface ShoppingToolsProps {
@@ -65,7 +66,7 @@ function Budget({ items, shopping, online, familyId, onAction }: ShoppingToolsPr
       {shopping.receipts.slice(0, limit).map((r, i) => <button key={r.id ?? i}
         className="flex min-h-12 w-full items-center gap-2 border-b py-2 text-left" disabled={!r.id || !familyId}
         onClick={() => setEditing(r.id!)}>
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{r.day.split("-").reverse().join("/")} · {storeName(r.store)}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{formatDay(r.day)} · {storeName(r.store)}</span>
         <strong>{formatEuro(r.totalCents)}</strong>
         {r.id && familyId && <span className="family-ink">Bekijk</span>}
       </button>)}
@@ -89,10 +90,10 @@ function Tips({ items, history, listId, shopping, onAdd, onAction, online }: Sho
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const weekly = shopping.recurring.filter(entry => entry.listId === listId);
-  const scheduled = new Set(weekly.map(entry => itemKey(entry.name)));
-  const pending = new Set(items.filter(item => !item.completed).map(item => itemKey(item.name)));
+  const scheduled = new Set(weekly.map(entry => productKey(entry.name)));
+  const pending = new Set(items.filter(item => !item.completed).map(item => productKey(item.name)));
   const recent = suggestions(items, history, shopping.purchases, listId)
-    .filter(({ item }) => !scheduled.has(itemKey(item.name))).slice(0, 5);
+    .filter(({ item }) => !scheduled.has(productKey(item.name))).slice(0, 5);
   const options = new Map<string, GroceryItem>();
   const departments = new Map<string, number>();
   for (const item of items) {
@@ -101,7 +102,7 @@ function Tips({ items, history, listId, shopping, onAdd, onAction, online }: Sho
     departments.set(department, (departments.get(department) ?? 0) + 1);
   }
   for (const item of [...items, ...history]) {
-    const key = itemKey(item.name);
+    const key = productKey(item.name);
     if ((item.listId ?? null) === listId && item.id > 0 && !scheduled.has(key) && !options.has(key)) {
       options.set(key, item);
     }
@@ -125,7 +126,7 @@ function Tips({ items, history, listId, shopping, onAdd, onAction, online }: Sho
       <h3 className="flex items-center gap-2 font-semibold"><CalendarDays size={16} aria-hidden />Wekelijks</h3>
       {weekly.length === 0 && <p>Kies een product voor een nieuwe suggestie na zeven dagen.</p>}
       {weekly.map(entry => {
-        const onList = pending.has(itemKey(entry.name));
+        const onList = pending.has(productKey(entry.name));
         const due = isDue(entry.lastAddedAt);
         return <div key={entry.id} className="flex min-w-0 items-center gap-2">
           <div className="min-w-0 flex-1">

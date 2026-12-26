@@ -4,7 +4,7 @@ import type { ReceiptDetail } from "@shared/shopping";
 import { storeName } from "@shared/store-prices";
 import { unitPrice } from "@shared/pack-size";
 import { apiRequest } from "@/lib/queryClient";
-import { formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
+import { formatDay, formatEuro, parsePriceCents, priceInputValue } from "@/lib/euro";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import type { ShoppingToolsProps } from "./shopping-tools";
@@ -84,7 +84,7 @@ function Correction({ ticket, onAction, close, online, reload, busy, setBusy }: 
     } finally { setBusy(false); }
   }}>
     <h3 ref={title} tabIndex={-1} className="font-semibold outline-none [overflow-wrap:anywhere]">
-      {storeName(ticket.store)} · {ticket.day.split("-").reverse().join("/")}
+      {storeName(ticket.store)} · {formatDay(ticket.day)}
     </h3>
     <fieldset disabled={busy} className="grid min-w-0 gap-2">
       <label className="grid gap-1 font-medium">Betaald totaal (€)
