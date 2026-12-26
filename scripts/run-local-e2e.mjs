@@ -1,6 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -121,19 +123,39 @@ function playwrightCli() {
   return fileURLToPath(import.meta.resolve('@playwright/test/cli'));
 }
 
-async function prepareBrowser() {
+// install-deps only needs playwright-core. Install that single, locked package
+// outside the project so npm ci can replace node_modules at the same time.
+async function installSystemDependencies() {
+  const start = performance.now();
+  const { lockfileVersion, packages } = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  const core = packages['node_modules/playwright-core'];
+  if (!core?.integrity || core.version !== packages['node_modules/playwright'].dependencies['playwright-core']) {
+    throw new Error('Expected a locked playwright-core matching the project Playwright version.');
+  }
+  const directory = await mkdtemp(path.join(tmpdir(), 'e2e-deps-'));
+  try {
+    const manifest = { devDependencies: { 'playwright-core': core.version } };
+    const lock = { lockfileVersion, packages: { '': manifest, 'node_modules/playwright-core': core } };
+    await writeFile(path.join(directory, 'package.json'), JSON.stringify(manifest));
+    await writeFile(path.join(directory, 'package-lock.json'), JSON.stringify(lock));
+    await run([npmCli('npm-cli.js'), 'ci', '--prefix', directory, '--ignore-scripts']);
+    await run([path.join(directory, 'node_modules/playwright-core/cli.js'), 'install-deps', 'chromium']);
+    console.log(`Chromium system dependencies finished in ${Math.round(performance.now() - start)}ms.`);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function installBrowser() {
   const start = performance.now();
   console.log('Installing project dependencies with npm ci...');
   await run([npmCli('npm-cli.js'), 'ci']);
   const installed = performance.now();
   console.log(`npm ci finished in ${Math.round(installed - start)}ms.`);
   const playwright = playwrightCli();
-  console.log('Installing Chromium headless shell and system dependencies...');
-  await waitForSetup([
-    run([playwright, 'install-deps', 'chromium']),
-    run([playwright, 'install', '--only-shell', 'chromium']),
-  ]);
-  console.log(`Chromium installation finished in ${Math.round(performance.now() - installed)}ms.`);
+  console.log('Installing Chromium headless shell...');
+  await run([playwright, 'install', '--only-shell', 'chromium']);
+  console.log(`Chromium headless shell finished in ${Math.round(performance.now() - installed)}ms.`);
   return playwright;
 }
 
@@ -141,7 +163,7 @@ async function prepareBrowser() {
 // Only resolve project imports once npm ci has finished replacing that directory.
 console.log('Starting local Supabase for release E2E tests...');
 const [playwright, local] = freshRunner && process.env.E2E_INSTALL_DEPENDENCIES === '1'
-  ? await waitForSetup([prepareBrowser(), startSupabase()])
+  ? await waitForSetup([installBrowser(), startSupabase(), installSystemDependencies()])
   : [playwrightCli(), await startSupabase()];
 const { default: pg } = await import('pg');
 const { migrate } = await import('./migrate.mjs');
