@@ -17,12 +17,11 @@ import { Label } from "@/components/ui/label";
 import { isValidJoinCode, normalizeJoinCodeInput } from "@/lib/family-code";
 import { clearPendingJoinCode, resolveInitialJoinCode } from "@/lib/family-invite";
 import { prefetchGroceryItems } from "@/hooks/use-grocery-items";
-import { preloadGroceryListPage } from "@/lib/page-preload";
 
 export default function FamiliesOverview() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
-  const { allFamilies, familiesLoading, isOfflineMembership } = useFamilyStatus();
+  const { allFamilies: families, isOfflineMembership } = useFamilyStatus();
   const { updateCurrentFamily } = useCurrentFamily();
   const { toast } = useToast();
   const [joinCode, setJoinCode] = useState("");
@@ -43,10 +42,6 @@ export default function FamiliesOverview() {
     clearPendingJoinCode();
   }, [isOfflineMembership]);
 
-  const families = allFamilies;
-  const isLoading = familiesLoading;
-
-  // Join family mutation
   const joinFamilyMutation = useMutation({
     mutationFn: async (code: string) => {
       const response = await apiRequest("POST", "/api/families/join", { code });
@@ -62,7 +57,6 @@ export default function FamiliesOverview() {
     },
   });
 
-  // Create family mutation
   const createFamilyMutation = useMutation({
     mutationFn: async (name: string) => {
       const response = await apiRequest("POST", "/api/families", {
@@ -93,13 +87,12 @@ export default function FamiliesOverview() {
   };
 
   const navigateToFamily = (familyId: string) => {
-    // Store the current family ID for the grocery list
     updateCurrentFamily(familyId);
     setLocation(`/grocery-list/${familyId}`);
   };
 
   const prefetchFamilyData = useCallback((familyId: string) => {
-    preloadGroceryListPage();
+    void import("@/pages/grocery-list");
     if (!user || isOfflineMembership) return;
     void prefetchGroceryItems(queryClient, familyId, user.id);
   }, [queryClient, user, isOfflineMembership]);
@@ -134,23 +127,6 @@ export default function FamiliesOverview() {
     setLocation(`/family-management/${familyId}`);
   };
 
-  if (isLoading) {
-    return (
-      <div className="page-panel" role="status">
-        <div className="page-top">
-          <h1 className="text-lg font-semibold">Families laden…</h1>
-        </div>
-        <div className="p-4">
-          <div className="animate-pulse space-y-4">
-            <div className="h-32 bg-muted rounded"></div>
-            <div className="h-32 bg-muted rounded"></div>
-            <div className="h-32 bg-muted rounded"></div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="page-panel">
       <header className="page-top">
@@ -172,7 +148,6 @@ export default function FamiliesOverview() {
             Je bent offline. Je kunt je opgeslagen boodschappenlijsten nog gebruiken.
           </p>
         )}
-        {/* Action Buttons */}
         <fieldset disabled={isOfflineMembership} className="grid min-w-0 grid-cols-2 gap-2">
           <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
             <DialogTrigger asChild>
@@ -259,8 +234,7 @@ export default function FamiliesOverview() {
           </Dialog>
         </fieldset>
 
-        {/* Families List */}
-        {families && families.length > 0 ? (
+        {families.length > 0 ? (
           <div className="space-y-3">
             {families.map((family) => (
               <Card

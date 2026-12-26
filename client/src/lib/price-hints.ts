@@ -4,7 +4,7 @@ import { compareStorePrices, familyStores, recentPrice, usablePrice, type StoreP
 import { brusselsDate } from "@shared/product";
 import { receiptLookup, packageCount, priceKey, productKey } from "@shared/receipt-matching";
 import { packSize } from "@shared/pack-size";
-import { formatEuro } from "./euro";
+import { formatDay, formatEuro } from "./euro";
 import { purchaseEstimates } from "./shopping-insights";
 
 type Item = { name: string; barcode?: string | null; quantity?: string | null; unit?: string | null; listId?: string | null };
@@ -23,7 +23,17 @@ function searchText(value: string) {
 export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
   const stores = familyStores(data);
   const previous = purchaseEstimates(data.purchases, today);
-  const knownProduct = receiptLookup(data.aliases);
+  // Receipt aliases and both indexes use the same pack-aware keys for this snapshot.
+  const keys = new Map<string, string>();
+  function keyFor(name: string) {
+    let key = keys.get(name);
+    if (key === undefined) {
+      key = priceKey(name);
+      keys.set(name, key);
+    }
+    return key;
+  }
+  const knownProduct = receiptLookup(data.aliases, keyFor);
   const names = new Map<string, Price[]>();
   const codes = new Map<string, Price[]>();
   const known = new Map<string, Set<string>>();
@@ -32,21 +42,28 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
     values.push(value);
     map.set(key, values);
   }
-  // Aliases are learned from receipts. A shelf price was named by the family itself.
-  const observed = (rows: StorePrice[] = []): Price[] => rows
-    .filter(row => usablePrice(row, today) && stores.some(s => s.id === row.store))
-    .map(row => ({ ...row, ...(row.source === "receipt" && knownProduct(row, row.store)),
-      printed: productKey(row.name) }));
-  // The server leaves promotions out of priceHints. They are no regular price, but
-  // a second barcode seen there still makes a name ambiguous.
-  for (const { name, barcode } of observed([...(data.priceHints ?? []), ...(data.storePrices ?? [])])) {
-    if (!barcode) continue;
-    const key = priceKey(name);
-    known.set(key, (known.get(key) ?? new Set()).add(gtin(barcode)));
+  const storeIds = new Set(stores.map(store => store.id));
+  const regular: Price[] = [];
+  function observe(rows: StorePrice[] | undefined, includePrices: boolean) {
+    for (const row of rows ?? []) {
+      if (!storeIds.has(row.store) || !usablePrice(row, today)) continue;
+      // Only receipt names can be replaced by a learned alias.
+      const { name, barcode } = row.source === "receipt" ? knownProduct(row, row.store) : row;
+      if (barcode) {
+        const key = keyFor(name);
+        known.set(key, (known.get(key) ?? new Set()).add(gtin(barcode)));
+      }
+      if (includePrices && !row.discounted) {
+        regular.push({ ...row, name, barcode: barcode ?? null, printed: productKey(row.name) });
+      }
+    }
   }
-  for (const price of observed(data.priceHints ?? data.storePrices).sort(compareStorePrices)) {
-    if (price.discounted) continue;
-    add(names, priceKey(price.name), price);
+  observe(data.priceHints, true);
+  // Even when the server supplies regular prices, recent promotions can reveal
+  // a second barcode and make a name ambiguous.
+  observe(data.storePrices, data.priceHints == null);
+  for (const price of regular.sort(compareStorePrices)) {
+    add(names, keyFor(price.name), price);
     if (price.barcode) add(codes, gtin(price.barcode), price);
   }
   // A barcode match is never mixed with prices that merely share the name.
@@ -76,9 +93,10 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
   const describe = (rows: ReturnType<typeof lookup>) =>
     rows.map(row => row.storeName + " " + formatEuro(row.cents) +
         (row.source === "shelf" ? " (rekprijs)" : recentPrice(row.day, today) ? "" :
-          " (kasticket " + row.day.split("-").reverse().join("/") + ")")).join(" · ");
+          " (kasticket " + formatDay(row.day) + ")")).join(" · ");
   const suggest = [...names].filter(([key]) => (known.get(key)?.size ?? 0) <= 1).map(([, rows]) => rows[0]);
-  const products = suggest.map(({ name }) => ({ name, text: searchText(name), pack: packSize(name) }));
+  const prepareProducts = () => suggest.map(({ name }) => ({ name, text: searchText(name), pack: packSize(name) }));
+  let products: ReturnType<typeof prepareProducts> | undefined;
   function resolve(item: Item) {
     const rows = lookup(item);
     const count = packageCount(item);
@@ -103,6 +121,7 @@ export function buildPriceHints(data: ShoppingData, today = brusselsDate()) {
       const words = query.split(" ");
       const matches = [];
       const key = priceKey(item.name);
+      products ??= prepareProducts();
       for (const product of products) {
         if (pack && product.pack && (pack.count !== product.pack.count ||
           pack.amount !== product.pack.amount || pack.unit !== product.pack.unit)) continue;

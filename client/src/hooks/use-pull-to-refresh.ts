@@ -1,16 +1,13 @@
 import { useState, useRef, useEffect } from 'react';
 
+const THRESHOLD = 80;
+const RESISTANCE = 2.5;
+
 interface UsePullToRefreshOptions {
   onRefresh: () => Promise<void>;
-  threshold?: number;
-  resistance?: number;
 }
 
-export function usePullToRefresh({ 
-  onRefresh, 
-  threshold = 80, 
-  resistance = 2.5 
-}: UsePullToRefreshOptions) {
+export function usePullToRefresh({ onRefresh }: UsePullToRefreshOptions) {
   const [isPulling, setIsPulling] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pullDistance, setPullDistance] = useState(0);
@@ -58,15 +55,11 @@ export function usePullToRefresh({
     const diffY = currentY - startY.current;
     const diffX = Math.abs(currentX - startX.current);
 
-    // Only trigger pull-to-refresh if:
-    // 1. Moving down (diffY > 0)
-    // 2. Vertical movement is significantly more than horizontal (to avoid conflict with swipe-to-delete)
-    // 3. Minimum vertical movement threshold
+    // Mostly vertical movement only, so this doesn't conflict with swipe-to-delete.
     if (diffY > 0 && diffY > diffX * 1.5 && diffY > 20) {
-      // Prevent default scrolling when pulling down
       e.preventDefault();
       
-      const distance = Math.min(diffY / resistance, threshold * 1.5);
+      const distance = Math.min(diffY / RESISTANCE, THRESHOLD * 1.5);
       pullDistanceRef.current = distance;
       isPullingRef.current = distance > 10;
       setPullDistance(distance);
@@ -81,7 +74,7 @@ export function usePullToRefresh({
       return;
     }
 
-    if (pullDistanceRef.current >= threshold) {
+    if (pullDistanceRef.current >= THRESHOLD) {
       isRefreshingRef.current = true;
       setIsRefreshing(true);
       try {
@@ -117,7 +110,7 @@ export function usePullToRefresh({
       target.removeEventListener('touchcancel', handleTouchCancel);
       window.removeEventListener('scroll', checkScrollPosition);
     };
-  }, [threshold, resistance]);
+  }, []);
 
   return {
     isPulling,

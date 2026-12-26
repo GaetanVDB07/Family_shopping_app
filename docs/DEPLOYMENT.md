@@ -1,5 +1,14 @@
 # Deployment Guide
 
+## Upgrade for the receipt barcode index
+
+Back up the database and schedule both `npm run db:migrate -- --dry-run` and
+`npm run db:migrate` for a quiet period. Each pass builds the barcode index in
+`20261226141000_receipt_lines_by_barcode.sql` inside the migration transaction.
+Reads continue, but writes to receipt lines wait until the transaction ends.
+If the runner times out, the transaction rolls back and the API keeps working
+with the previous indexes.
+
 ## Upgrade to 1.29.9
 
 Back up the database, preview the versioned migrations with `--dry-run` and apply
@@ -170,7 +179,7 @@ throttled per browser and server instance. Messages, URLs and stacks are omitted
 ## Upgrade to 1.12.0
 
 Use the same Supabase project for PostgreSQL, Auth and Realtime in each environment.
-For a new project, push the public schema first. For an existing 1.11 installation,
+For a new project, use the versioned migrations above instead. For an existing 1.11 installation,
 the first SQL script below adds the required public column with a default.
 Run these scripts in order **before deploying the new API**, using the project's
 SQL editor or a privileged database connection.
@@ -241,11 +250,7 @@ Rebuild with the target project's public Vite variables before releasing.
 
 ### 4. Local Development
 ```bash
-# Copy development environment
-npm run dev:load-env
-
-# Or manually:
-cp .env.development .env
+# Reads .env.development
 npm run dev
 ```
 
@@ -272,7 +277,7 @@ npm run dev
 ### Daily Development
 ```bash
 # Start development server
-npm run dev:load-env
+npm run dev
 
 # Make changes and test locally
 # Commit and push to git
@@ -283,8 +288,8 @@ git push origin main
 
 ### Deploy Updates to Production
 ```bash
-# Build for production
-npm run build:prod
+# Build for production, with the VITE_* values set in your environment
+npm run build
 
 # Deploy (if using Vercel)
 vercel --prod

@@ -9,17 +9,15 @@ import {
   setCachedGroceryItems,
 } from "@/lib/offline-grocery-cache";
 import { CHANGE_TIMEOUT_MS } from "@/lib/list-change";
-import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
+import { applyQueuedGroceryMutations, withOfflineFlag, type GroceryItemsResult } from "@/lib/offline-grocery-pending";
 import { GroceryItem } from "@shared/schema";
 
-type GroceryItemsResult = GroceryItem[] & { isOfflineData?: boolean };
+type QueryContext = { signal?: AbortSignal; client?: QueryClient };
 const EMPTY: GroceryItem[] = [];
 
-function withOfflineFlag(
-  items: GroceryItem[],
-  isOfflineData: boolean,
-): GroceryItemsResult {
-  return Object.assign([...items], { isOfflineData });
+function readCachedGroceryItems(familyId: string, userId: string): GroceryItemsResult | undefined {
+  const items = getCachedGroceryItems(familyId, userId);
+  return items ? withOfflineFlag(applyQueuedGroceryMutations(familyId, items, userId), true) : undefined;
 }
 
 function isAuthorizationError(error: unknown): boolean {
@@ -27,7 +25,12 @@ function isAuthorizationError(error: unknown): boolean {
   return status === 401 || status === 403;
 }
 
-export async function fetchGroceryItems(familyId: string, userId: string, signal?: AbortSignal): Promise<GroceryItemsResult> {
+export async function fetchGroceryItems(
+  familyId: string,
+  userId: string,
+  signal?: AbortSignal,
+  client?: QueryClient,
+): Promise<GroceryItemsResult> {
   const assertCurrent = () => {
     if (!userId || userId !== getActiveUserId() || signal?.aborted) {
       throw new DOMException("Grocery request cancelled", "AbortError");
@@ -41,6 +44,7 @@ export async function fetchGroceryItems(familyId: string, userId: string, signal
       undefined,
       // With a saved list, don't keep the shopper waiting on a weak signal.
       getCachedGroceryItems(familyId, userId) ? AbortSignal.timeout(CHANGE_TIMEOUT_MS) : undefined,
+      { revalidate: client?.getQueryData(["/api/grocery-items", familyId]) },
     );
     const items = (await response.json()) as GroceryItem[];
     assertCurrent();
@@ -59,14 +63,8 @@ export async function fetchGroceryItems(familyId: string, userId: string, signal
       throw error;
     }
 
-    const cachedItems = getCachedGroceryItems(familyId, userId);
-    if (cachedItems) {
-      return withOfflineFlag(
-        applyQueuedGroceryMutations(familyId, cachedItems, userId),
-        true,
-      );
-    }
-
+    const cachedItems = readCachedGroceryItems(familyId, userId);
+    if (cachedItems) return cachedItems;
     throw error;
   }
 }
@@ -74,7 +72,8 @@ export async function fetchGroceryItems(familyId: string, userId: string, signal
 export function groceryItemsQueryOptions(familyId: string, userId: string) {
   return {
     queryKey: ["/api/grocery-items", familyId] as const,
-    queryFn: ({ signal }: { signal?: AbortSignal } = {}) => fetchGroceryItems(familyId, userId, signal),
+    queryFn: ({ signal, client }: QueryContext) =>
+      fetchGroceryItems(familyId, userId, signal, client),
     staleTime: 60_000,
   };
 }
@@ -87,29 +86,15 @@ export function useGroceryItems(familyId: string | null | undefined) {
   const userId = useAuth().user?.id;
   const query = useQuery<GroceryItemsResult>({
     queryKey: ["/api/grocery-items", familyId ?? null],
-    queryFn: async ({ signal }: { signal?: AbortSignal } = {}) => {
+    queryFn: async ({ signal, client }: QueryContext = {}) => {
       if (!familyId || !userId) {
         return withOfflineFlag([], false);
       }
 
-      return fetchGroceryItems(familyId, userId, signal);
+      return fetchGroceryItems(familyId, userId, signal, client);
     },
     enabled: !!familyId && !!userId,
-    initialData: () => {
-      if (!familyId || !userId) {
-        return undefined;
-      }
-
-      const cachedItems = getCachedGroceryItems(familyId, userId);
-      if (!cachedItems) {
-        return undefined;
-      }
-
-      return withOfflineFlag(
-        applyQueuedGroceryMutations(familyId, cachedItems, userId),
-        true,
-      );
-    },
+    initialData: () => familyId && userId ? readCachedGroceryItems(familyId, userId) : undefined,
     // Treat persisted data as a fast visual snapshot, then refresh it in the
     // background instead of blocking the list behind the network request.
     initialDataUpdatedAt: 0,

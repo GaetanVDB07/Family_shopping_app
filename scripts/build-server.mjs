@@ -13,9 +13,9 @@ writeFileSync('dist/public/sw.js', worker.replace(
   `const OFFLINE_ASSETS = ${JSON.stringify(offlineAssets)};`,
 ));
 
-// Load Drizzle and its schema adapter as one module instead of resolving
+// Load Drizzle as one module instead of resolving
 // the ORM's full ESM graph on every cold start. Keep pg and other packages external.
-const bundled = new Set(['drizzle-orm', 'drizzle-zod']);
+const bundled = new Set(['drizzle-orm']);
 const { metafile } = await build({
   entryPoints: ['./server/index.ts'],
   bundle: true,
