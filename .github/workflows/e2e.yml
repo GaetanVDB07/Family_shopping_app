@@ -15,6 +15,16 @@ jobs:
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     steps:
+      # Use the database digest from the pinned Supabase CLI's Artifacts.ts.
+      # The CLI still verifies image availability and starts every service.
+      - name: Preload the Supabase Postgres image during checkout
+        id: postgres
+        background: true
+        run: |
+          if ! timeout 30s docker pull --quiet ghcr.io/supabase/cli/postgres:17.12.0.012-r0@sha256:997626519a7e706114c382bf5e297a66e70d0c34a60325c494f81b7089906381; then
+            echo "::warning::Postgres preload missed. Supabase will fetch the required image during startup."
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v7
 
@@ -28,6 +38,8 @@ jobs:
         env:
           E2E_INSTALL_DEPENDENCIES: '1'
         run: npm run test:e2e:local
+
+      - wait: postgres
 
       - name: Upload Playwright artifacts
         if: failure()
