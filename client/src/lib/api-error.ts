@@ -47,7 +47,7 @@ const translations: [RegExp, string][] = [
   [/^cannot delete account while/i, "Je bent de enige admin van een familie met andere leden. Maak eerst iemand anders admin of verwijder de andere leden."],
   [/^account deletion has already been requested/i, "Je account wordt al verwijderd."],
   [/^you are already the admin/i, "Je bent al admin."],
-  [/^(member not found|the new administrator is no longer|the current administrator changed|family changed)/i,
+  [/^(member not found|the new administrator is no longer|the current administrator changed)/i,
     "De familie is intussen gewijzigd. Vernieuw de pagina en probeer het opnieuw."],
 ];
 const looksEnglish = /\b(the|an|error|not|failed|cannot|could|invalid|your|please|denied|required|unexpected|unavailable|timeout|timed)\b|^</i;

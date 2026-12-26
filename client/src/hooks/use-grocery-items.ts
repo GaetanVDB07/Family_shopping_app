@@ -65,7 +65,7 @@ export async function fetchGroceryItems(familyId: string, userId: string, signal
 export function groceryItemsQueryOptions(familyId: string, userId: string) {
   return {
     queryKey: ["/api/grocery-items", familyId] as const,
-    queryFn: ({ signal }: { signal?: AbortSignal } = {}) => fetchGroceryItems(familyId, userId, signal),
+    queryFn: ({ signal }: { signal?: AbortSignal }) => fetchGroceryItems(familyId, userId, signal),
     staleTime: 60_000,
   };
 }

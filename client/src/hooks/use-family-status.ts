@@ -105,25 +105,12 @@ export function useFamilyStatus(routeFamilyId?: string) {
   const familiesLoading = waitingForSession || queryLoading;
   const familyDataReady = !user || (!waitingForSession && isSuccess);
   const families = bootstrapData?.families ?? [];
-  const primaryFamily = families[0] ?? null;
 
   return {
     isOfflineMembership: bootstrapData?.offline === true,
-    familyMembership: primaryFamily
-      ? {
-          id: primaryFamily.familyId,
-          name: primaryFamily.familyName,
-          code: primaryFamily.familyCode,
-          role: primaryFamily.role,
-          joinedAt: primaryFamily.joinedAt,
-        }
-      : null,
-    loading: familiesLoading,
-    error: error?.message || null,
     familyError: error?.message || null,
     familyDataReady,
     refetchFamilies: refetch,
-    hasFamily: families.length > 0,
     allFamilies: families,
     familiesLoading,
     hasFamilies: families.length > 0,

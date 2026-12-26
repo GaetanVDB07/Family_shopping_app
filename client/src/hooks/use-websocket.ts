@@ -23,6 +23,8 @@ export function useWebSocket(props: UseWebSocketProps) {
     handlers.current = props;
   });
 
+  const lastSubscribed = useRef<string>();
+
   useEffect(() => {
     if (!userId || !accessToken || !familyId) return;
 
@@ -32,7 +34,7 @@ export function useWebSocket(props: UseWebSocketProps) {
     let channel: RealtimeChannel | undefined;
     let retryTimer: number | undefined;
     let attempts = 0;
-    let subscribed = false;
+    const subscription = `${userId}:${familyId}`;
 
     const scheduleReconnect = () => {
       if (disposed || retryTimer !== undefined) return;
@@ -84,8 +86,9 @@ export function useWebSocket(props: UseWebSocketProps) {
             if (status === 'SUBSCRIBED') {
               window.clearTimeout(retryTimer);
               retryTimer = undefined;
-              if (subscribed || attempts > 0) handlers.current.onResync?.();
-              subscribed = true;
+              // A token refresh rejoins too, and Realtime does not replay what it missed.
+              if (lastSubscribed.current === subscription || attempts > 0) handlers.current.onResync?.();
+              lastSubscribed.current = subscription;
               attempts = 0;
             } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
               scheduleReconnect();
