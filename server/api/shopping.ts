@@ -12,7 +12,7 @@ import { correctReceipt } from './receipt-corrections.js';
 import { priceHistory, priceObservations } from './price-history.js';
 import { getDatabase, type Database, type Transaction } from './database.js';
 import { withGroceryWrite } from './grocery-lock.js';
-import { HttpError, parseRequestBody, type ApiRequest, type ApiResponse } from './http.js';
+import { HttpError, parseRequestBody, sendSnapshot, type ApiRequest, type ApiResponse } from './http.js';
 
 export function listFilter(listId: string | null | undefined) {
   return listId ? eq(groceryItems.listId, listId) : isNull(groceryItems.listId);
@@ -106,6 +106,13 @@ async function readShopping(db: Database, familyId: string, userId: string) {
         FROM unnest(${activeStoreKeys}) AS favorite(key)
         CROSS JOIN LATERAL (SELECT * FROM ${priceHistory}
           WHERE family_id = m.family_id AND store = favorite.key
+            -- store_prices is unique on the history grouping keys, even for null barcodes.
+            -- A full page there rules out earlier days. Keep all ties and newer receipt lines.
+            AND observed_on >= coalesce((
+              SELECT observed_on FROM shopping_private.store_prices
+              WHERE family_id = m.family_id AND store = favorite.key
+              ORDER BY observed_on DESC LIMIT 1 OFFSET ${pricePageSize - 1}
+            ), '-infinity'::date)
           ORDER BY observed_on DESC, created_at DESC, id DESC LIMIT ${pricePageSize}) recent), '[]') AS "storePrices",
       coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY created_at, id)
         FROM shopping_private.shopping_lists WHERE family_id = m.family_id), '[]') AS lists,
@@ -127,9 +134,10 @@ async function readShopping(db: Database, familyId: string, userId: string) {
 export async function handleShopping(req: ApiRequest, res: ApiResponse, id: string) {
   const user = await authenticateUser(req);
   const familyId = parseRequestBody(z.uuid(), id);
-  const respond = (data: ShoppingData) => res.status(200).json(
-    receiptAiEnabled(familyId) ? { ...data, aiReceipts: true } : data,
-  );
+  const respond = (data: ShoppingData) => {
+    const body = receiptAiEnabled(familyId) ? { ...data, aiReceipts: true } : data;
+    return req.method === 'GET' ? sendSnapshot(req, res, user.id, body) : res.status(200).json(body);
+  };
   if (req.method === 'GET') return respond(await readShopping(await getDatabase(), familyId, user.id));
 
   const input = parseRequestBody(shoppingActionSchema, req.body);
@@ -190,7 +198,7 @@ export async function handleShopping(req: ApiRequest, res: ApiResponse, id: stri
             AND ${input.store} = ANY(${activeStoreKeys}) FOR SHARE
         `);
         if (!current.rowCount) throw new HttpError(409, 'Controleer de gekozen winkel in de familie-instellingen.');
-        // Older clients send price observations without a confirmed receipt total.
+        // Without a confirmed total ("Alleen prijzen bewaren", or an older client), save only the prices.
         if (input.action === 'recordReceipt' && input.totalCents != null) {
           await assertShoppingList(tx, familyId, input.listId);
           conflict = await recordSpending(tx, familyId, input);

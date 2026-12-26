@@ -1,6 +1,8 @@
 import express from 'express';
 import request from 'supertest';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { expressMiddleware } from '../api/index.js';
+import { request as callApi } from './helpers/api-request';
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
@@ -13,72 +15,13 @@ vi.mock('@supabase/supabase-js', () => ({
   }),
 }));
 
-vi.mock('pg', () => ({
-  Pool: vi.fn(function Pool() {
-    return {
-      on: vi.fn(),
-      query: vi.fn(async () => undefined),
-    };
-  }),
-}));
+process.env.SUPABASE_URL = 'http://supabase.test';
+process.env.SUPABASE_ANON_KEY = 'anon-test-key';
 
-vi.mock('drizzle-orm/node-postgres', () => ({
-  drizzle: () => ({
-    select: vi.fn(() => ({
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn(async () => []),
-    })),
-  }),
-}));
-
-async function callHandler(method: string, url: string, headers: Record<string, string> = {}) {
-  const { default: handler } = await import('../api/index.js');
-  const req = {
-    method,
-    url,
-    headers: {
-      host: 'localhost',
-      ...headers,
-    },
-    body: undefined,
-  };
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    setHeader(name: string, value: string) {
-      this.headers[name] = value;
-      return this;
-    },
-    status(code: number) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data: unknown) {
-      this.body = data;
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-
-  await handler(req, res);
-  return res;
-}
-
-// The first load of the API takes seconds; keep it out of the first test's time limit.
-beforeAll(() => import('../api/index.js'), 60_000);
+const callHandler = (method: string, url: string, headers: Record<string, string> = {}) =>
+  callApi(method, url, undefined, headers);
 
 describe('API entry point integration', () => {
-  beforeEach(() => {
-    vi.resetModules();
-    process.env.DATABASE_URL = 'postgres://test';
-    process.env.SUPABASE_URL = 'http://supabase.test';
-    process.env.SUPABASE_ANON_KEY = 'anon-test-key';
-  });
-
   it('returns 404 for unknown API routes', async () => {
     const res = await callHandler('GET', '/api/does-not-exist');
 
@@ -89,14 +32,14 @@ describe('API entry point integration', () => {
   it('requires authentication on protected routes', async () => {
     expect((await callHandler('POST', '/api/usage')).statusCode).toBe(401);
     expect((await callHandler('POST', '/api/client-errors')).statusCode).toBe(401);
-    const res = await callHandler('GET', '/api/user/family');
+    const res = await callHandler('GET', '/api/user/families');
 
     expect(res.statusCode).toBe(401);
     expect(res.body).toMatchObject({ message: 'No authorization token provided' });
   });
 
   it('rejects invalid bearer tokens', async () => {
-    const res = await callHandler('GET', '/api/user/family', {
+    const res = await callHandler('GET', '/api/user/families', {
       authorization: 'Bearer invalid-token',
     });
 
@@ -114,15 +57,7 @@ describe('API entry point integration', () => {
 });
 
 describe('expressMiddleware adapter', () => {
-  beforeEach(() => {
-    vi.resetModules();
-    process.env.DATABASE_URL = 'postgres://test';
-    process.env.SUPABASE_URL = 'http://supabase.test';
-    process.env.SUPABASE_ANON_KEY = 'anon-test-key';
-  });
-
   it('skips only the start log for /api/ping through Express', async ({ onTestFinished }) => {
-    const { expressMiddleware } = await import('../api/index.js');
     const app = express();
     app.use('/api', expressMiddleware);
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});

@@ -4,24 +4,25 @@ import type { GroceryItem } from "@shared/schema";
 import { apiRequest, getActiveUserId } from "@/lib/queryClient";
 import { CHANGE_TIMEOUT_MS } from "@/lib/list-change";
 import { getCachedGroceryItems } from "@/lib/offline-grocery-cache";
-import { applyQueuedGroceryMutations } from "@/lib/offline-grocery-pending";
+import { applyQueuedGroceryMutations, type GroceryItemsResult } from "@/lib/offline-grocery-pending";
 import {
   enqueueGroceryMutation,
   groceryValues,
   inspectGroceryQueue,
   newTemporaryId,
   resolveGroceryConflict,
+  type ConflictAction,
   type GroceryConflict,
   type GroceryValues,
+  type OfflineGroceryMutationInput,
   queuePrefix,
   recoverLegacyGroceryQueue,
   replayGroceryMutationQueue,
 } from "@/lib/offline-grocery-queue";
 
-type GroceryItemsQueryCache = (GroceryItem[] & { isOfflineData?: boolean }) | undefined;
+type GroceryItemsQueryCache = GroceryItemsResult | undefined;
 
-interface AddItemOptions {
-  listId?: string | null;
+export interface AddItemOptions {
   priceCents?: number | null;
   barcode?: string | null;
   notes?: string;
@@ -87,7 +88,7 @@ export function useOfflineGrocerySync({
   }, [familyId, userId]);
 
   const resolveConflict = useCallback(async (
-    conflict: GroceryConflict, action: "discard" | "retry" | "copy", server?: GroceryItem,
+    conflict: GroceryConflict, action: ConflictAction, server?: GroceryItem,
   ) => {
     const first = conflict.entries[0];
     if (!familyId || !isOnline || isOfflineData || !canReplay || first.familyId !== familyId ||
@@ -190,7 +191,7 @@ export function useOfflineGrocerySync({
   // Each function skips the queue while online. Callers force it when a request
   // could not reach the server. `sentAs` is the ID that add was sent with.
   const queueAddItem = useCallback(
-    (name: string, options?: AddItemOptions, sentAs?: string): boolean => {
+    (name: string, options?: AddItemOptions & { listId?: string | null }, sentAs?: string): boolean => {
       if ((!shouldQueue && !sentAs) || !familyId) {
         return false;
       }
@@ -220,78 +221,39 @@ export function useOfflineGrocerySync({
     [familyId, queryClient, refreshQueuedMutationCount, shouldQueue, userId, userLabel],
   );
 
-  const queueToggleItem = useCallback(
-    (item: GroceryItem, force = false): boolean => {
-      if ((!shouldQueue && !force && item.id >= 0) || !familyId) {
-        return false;
-      }
-
-      const completed = !item.completed;
-      enqueueGroceryMutation(familyId, {
-        type: "toggle",
-        before: groceryValues(item),
-        payload: { id: item.id, completed },
-      }, userId);
-
-      queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
-        return mapGroceryItemsQueryData(old, (oldItems) =>
-          oldItems.map((entry) => (entry.id === item.id ? { ...entry, completed } : entry)),
-        );
-      });
-
-      refreshQueuedMutationCount();
-      return true;
-    },
-    [familyId, queryClient, refreshQueuedMutationCount, shouldQueue, userId],
-  );
-
-  const queueUpdateItem = useCallback(
-    (id: number, updates: Partial<GroceryValues>, before: GroceryValues, force = false): boolean => {
+  const queueChange = useCallback(
+    (id: number, force: boolean, mutation: OfflineGroceryMutationInput, mapItems: (items: GroceryItem[]) => GroceryItem[]): boolean => {
       if ((!shouldQueue && !force && id >= 0) || !familyId) {
         return false;
       }
 
-      enqueueGroceryMutation(familyId, {
-        type: "edit",
-        before,
-        payload: { id, updates },
-      }, userId);
-
-      queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
-        return mapGroceryItemsQueryData(old, (oldItems) =>
-          oldItems.map((entry) => (entry.id === id ? { ...entry, ...updates } : entry)),
-        );
-      });
-
+      // This throws when storage is full. Only show changes that were saved.
+      enqueueGroceryMutation(familyId, mutation, userId);
+      queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) =>
+        mapGroceryItemsQueryData(old, mapItems));
       refreshQueuedMutationCount();
       return true;
     },
     [familyId, queryClient, refreshQueuedMutationCount, shouldQueue, userId],
   );
 
-  const queueDeleteItem = useCallback(
-    (item: GroceryItem, force = false): boolean => {
-      if ((!shouldQueue && !force && item.id >= 0) || !familyId) {
-        return false;
-      }
+  const queueToggleItem = useCallback((item: GroceryItem, force = false): boolean => {
+    const { id } = item;
+    const completed = !item.completed;
+    return queueChange(id, force, { type: "toggle", before: groceryValues(item), payload: { id, completed } },
+      items => items.map(entry => entry.id === id ? { ...entry, completed } : entry));
+  }, [queueChange]);
 
-      enqueueGroceryMutation(familyId, {
-        type: "delete",
-        before: groceryValues(item),
-        payload: { id: item.id },
-      }, userId);
+  const queueUpdateItem = useCallback((
+    id: number, updates: Partial<GroceryValues>, before: GroceryValues, force = false,
+  ): boolean => queueChange(id, force, { type: "edit", before, payload: { id, updates } },
+    items => items.map(entry => entry.id === id ? { ...entry, ...updates } : entry)), [queueChange]);
 
-      queryClient.setQueryData(groceryItemsQueryKey(familyId), (old: GroceryItemsQueryCache) => {
-        return mapGroceryItemsQueryData(old, (oldItems) =>
-          oldItems.filter((entry) => entry.id !== item.id),
-        );
-      });
-
-      refreshQueuedMutationCount();
-      return true;
-    },
-    [familyId, queryClient, refreshQueuedMutationCount, shouldQueue, userId],
-  );
+  const queueDeleteItem = useCallback((item: GroceryItem, force = false): boolean => {
+    const { id } = item;
+    return queueChange(id, force, { type: "delete", before: groceryValues(item), payload: { id } },
+      items => items.filter(entry => entry.id !== id));
+  }, [queueChange]);
 
   return {
     conflicts,
