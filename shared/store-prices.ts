@@ -50,9 +50,11 @@ export interface StorePrice {
   discounted: boolean;
 }
 
+export const recentPriceDays = 30;
+
 export function recentPrice(day: string, today = brusselsDate()) {
   const age = Date.parse(today) - Date.parse(day);
-  return age >= 0 && age <= 30 * 86400000;
+  return age >= 0 && age <= recentPriceDays * 86400000;
 }
 
 // Paid prices remain useful until the family buys that product again.

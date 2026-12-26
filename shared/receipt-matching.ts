@@ -14,7 +14,11 @@ export function sameReceiptItem(a: ListProduct, b: ListProduct) {
     (a.quantity ?? null) === (b.quantity ?? null) && (a.unit ?? null) === (b.unit ?? null);
 }
 
-export const productKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("nl-BE");
+export function productKey(name: string) {
+  const clean = name.trim().replace(/\s+/g, " ");
+  // Dutch lowercasing of ASCII needs no locale lookup.
+  return /\P{ASCII}/u.test(clean) ? clean.toLocaleLowerCase("nl-BE") : clean.toLowerCase();
+}
 
 // Equivalent printed measures can share history. Keep the pack count, so
 // 2 x 500 ml is never equivalent to one 1 l bottle. Leave unclear sizes alone.
@@ -23,10 +27,10 @@ export function priceKey(name: string) {
   return pack ? JSON.stringify([productKey(pack.label), pack.count, pack.amount, pack.unit]) : productKey(name);
 }
 
-export function receiptLookup(aliases: ShoppingData["aliases"]) {
+export function receiptLookup(aliases: ShoppingData["aliases"], keyFor = priceKey) {
   type Alias = NonNullable<ShoppingData["aliases"]>[number];
   const index = new Map<string, Alias | null>();
-  const key = (store: string, label: string) => store + "\n" + priceKey(label);
+  const key = (store: string, label: string) => store + "\n" + keyFor(label);
   for (const alias of aliases ?? []) {
     const id = key(alias.store, alias.label);
     const previous = index.get(id);
