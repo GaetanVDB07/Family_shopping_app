@@ -107,34 +107,12 @@ export async function handleCreateGroceryItem(req: ApiRequest, res: ApiResponse)
 
 export async function handleUpdateGroceryItem(req: ApiRequest, res: ApiResponse, itemId: number) {
   const user = await authenticateUser(req);
-  const { name, completed, quantity, unit, notes, familyId, expected, priceCents, barcode } = parseRequestBody(
-    updateGroceryItemRequestSchema,
-    req.body,
-  );
+  const { familyId, expected, ...fields } = parseRequestBody(updateGroceryItemRequestSchema, req.body);
+  const { completed } = fields;
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
-    const updates: Partial<GroceryItem> = {};
-    if (priceCents !== undefined) updates.priceCents = priceCents;
-    if (barcode !== undefined) updates.barcode = barcode;
-    if (name !== undefined) {
-      updates.name = name;
-    }
-    if (completed !== undefined) {
-      updates.completed = completed;
-      if (completed === true) {
-        updates.completedAt = new Date();
-      } else if (completed === false) {
-        updates.completedAt = null;
-      }
-    }
-    if (notes !== undefined) {
-      updates.notes = notes;
-    }
-    if (quantity !== undefined) {
-      updates.quantity = quantity;
-    }
-    if (unit !== undefined) {
-      updates.unit = unit;
-    }
+    const scope = and(eq(groceryItems.id, itemId), eq(groceryItems.familyId, userFamily.familyId));
+    const updates: Partial<GroceryItem> = { ...fields };
+    if (completed !== undefined) updates.completedAt = completed ? new Date() : null;
 
     const checked = expected
       ? await checkExpectedItem(tx, userFamily.familyId, itemId, expected, updates)
@@ -156,10 +134,7 @@ export async function handleUpdateGroceryItem(req: ApiRequest, res: ApiResponse,
           archivedAt: groceryItems.archivedAt,
         })
         .from(groceryItems)
-        .where(and(
-          eq(groceryItems.id, itemId),
-          eq(groceryItems.familyId, userFamily.familyId),
-        ))
+        .where(scope)
         .limit(1);
 
       if (existingItem?.completed || existingItem?.archivedAt) {
@@ -174,10 +149,7 @@ export async function handleUpdateGroceryItem(req: ApiRequest, res: ApiResponse,
       .update(groceryItems)
       .set(updates.completed === false && updates.priceCents === undefined
         ? { ...updates, priceCents: reopenedPrice } : updates)
-      .where(and(
-        eq(groceryItems.id, itemId),
-        eq(groceryItems.familyId, userFamily.familyId)
-      ))
+      .where(scope)
       .returning();
 
     if (!item) {
@@ -213,6 +185,7 @@ export async function handleDeleteGroceryItem(req: ApiRequest, res: ApiResponse,
   const body = parseRequestBody(deleteGroceryItemRequestSchema, req.body);
   const familyId = requestUrl.searchParams.get('familyId') ?? body.familyId;
   const result = await withGroceryWrite(user.id, familyId, async (tx, userFamily) => {
+    const scope = and(eq(groceryItems.id, itemId), eq(groceryItems.familyId, userFamily.familyId));
     const [existingItem] = body.expected
       ? [await checkExpectedItem(tx, userFamily.familyId, itemId, body.expected, {}, true)]
       : await tx
@@ -221,11 +194,7 @@ export async function handleDeleteGroceryItem(req: ApiRequest, res: ApiResponse,
         completed: groceryItems.completed,
       })
       .from(groceryItems)
-      .where(and(
-        eq(groceryItems.id, itemId),
-        eq(groceryItems.familyId, userFamily.familyId),
-        isNull(groceryItems.archivedAt),
-      ))
+      .where(and(scope, isNull(groceryItems.archivedAt)))
       .limit(1);
 
     if (!existingItem) {
@@ -236,10 +205,7 @@ export async function handleDeleteGroceryItem(req: ApiRequest, res: ApiResponse,
       const [archivedItem] = await tx
         .update(groceryItems)
         .set({ archivedAt: new Date() })
-        .where(and(
-          eq(groceryItems.id, itemId),
-          eq(groceryItems.familyId, userFamily.familyId),
-        ))
+        .where(scope)
         .returning();
 
       if (archivedItem.priceCents != null) {
@@ -254,10 +220,7 @@ export async function handleDeleteGroceryItem(req: ApiRequest, res: ApiResponse,
 
     const deletedItems = await tx
       .delete(groceryItems)
-      .where(and(
-        eq(groceryItems.id, itemId),
-        eq(groceryItems.familyId, userFamily.familyId),
-      ))
+      .where(scope)
       .returning();
 
     if (deletedItems.length === 0) {

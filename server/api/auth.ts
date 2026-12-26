@@ -7,7 +7,6 @@ export interface Shopper {
   name?: string;
 }
 
-// Supabase setup
 let supabase: SupabaseClient | undefined;
 let supabaseService: SupabaseClient | undefined;
 
@@ -37,22 +36,7 @@ export function getSupabaseServiceClient() {
 
 const AUTH_CACHE_TTL_MS = 60_000;
 const AUTH_CACHE_MAX_SIZE = 500;
-const authUserCache = new Map<string, { user: Shopper; cachedAt: number }>();
-
-function isJwtStillValid(token: string) {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) {
-      return false;
-    }
-
-    const payload: unknown = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-    return typeof payload === 'object' && payload !== null && 'exp' in payload &&
-      typeof payload.exp === 'number' && payload.exp * 1000 > Date.now();
-  } catch {
-    return false;
-  }
-}
+const authUserCache = new Map<string, { user: Shopper; cachedAt: number; expiresAt: number }>();
 
 function getCachedAuthUser(token: string) {
   const cached = authUserCache.get(token);
@@ -60,7 +44,7 @@ function getCachedAuthUser(token: string) {
     return null;
   }
 
-  if (Date.now() - cached.cachedAt > AUTH_CACHE_TTL_MS || !isJwtStillValid(token)) {
+  if (Date.now() - cached.cachedAt > AUTH_CACHE_TTL_MS || !(cached.expiresAt > Date.now())) {
     authUserCache.delete(token);
     return null;
   }
@@ -68,7 +52,7 @@ function getCachedAuthUser(token: string) {
   return cached.user;
 }
 
-function setCachedAuthUser(token: string, user: Shopper) {
+function setCachedAuthUser(token: string, user: Shopper, expiresAt: number) {
   if (authUserCache.size >= AUTH_CACHE_MAX_SIZE) {
     const oldestToken = authUserCache.keys().next().value;
     if (oldestToken) {
@@ -76,10 +60,9 @@ function setCachedAuthUser(token: string, user: Shopper) {
     }
   }
 
-  authUserCache.set(token, { user, cachedAt: Date.now() });
+  authUserCache.set(token, { user, cachedAt: Date.now(), expiresAt });
 }
 
-// Authentication helper
 export async function authenticateUser(req: ApiRequest) {
   const authStartedAt = Date.now();
   const authHeader = req.headers.authorization;
@@ -115,7 +98,7 @@ export async function authenticateUser(req: ApiRequest) {
       || email?.split('@')[0],
   };
 
-  setCachedAuthUser(token, authenticatedUser);
+  setCachedAuthUser(token, authenticatedUser, claims.exp * 1000);
   logApiStage(req, 'auth', authStartedAt, {
     cache: 'miss',
     algorithm: data?.header?.alg || null,

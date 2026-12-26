@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { directoryStore, directoryStores, searchStores } from "../shared/store-directory";
 import { branchChain, storeName } from "../shared/store-prices";
-import { receiptBranchId } from "../shared/receipt-branch";
+import { matchReceiptBranch } from "../shared/receipt-branch";
 
 it("keeps every official ID unique, selectable and distinguishable in the store selector", () => {
   expect(new Set(directoryStores.map(s => s.id)).size).toBe(directoryStores.length);
@@ -27,6 +27,6 @@ it("puts local branches before nearby branches without expanding specific reques
 it("matches printed addresses to the same IDs used for prices", () => {
   for (const id of ["spar-lichtervelde", "Delhaize:be-10044899", "ALDI:be-3486487"]) {
     const store = directoryStore(id)!;
-    expect(receiptBranchId(store.chain, store, directoryStores)).toBe(id);
+    expect(matchReceiptBranch(store.chain, store, directoryStores).branchId).toBe(id);
   }
 });

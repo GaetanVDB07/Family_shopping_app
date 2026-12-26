@@ -41,8 +41,12 @@ export async function handlePriceHistory(req: ApiRequest, res: ApiResponse, id: 
   const family = parseRequestBody(z.uuid(), id);
   const input = parseRequestBody(query, req.body);
   const before = "before" in input && input.before;
-  const cursor = before ? sql`AND (observed_on, created_at, id) <
-    (${before.day}::date, ${before.createdAt}::timestamptz, ${before.id}::uuid)` : sql``;
+  // PostgreSQL can prune whole days before DISTINCT ON. Apply the exact cursor
+  // after deduplication so an older copy cannot reappear on the next page.
+  const cursor = before ? sql`
+    AND observed_on <= ${before.day}::date
+    AND (observed_on, created_at, id) < (${before.day}::date, ${before.createdAt}::timestamptz, ${before.id}::uuid)
+  ` : sql``;
   const order = sql`observed_on DESC, created_at DESC, id DESC`;
   // Keep the latest ordinary price for each chain even after many promotions.
   // Rank receipts first so recent shelf entries cannot displace the last paid price.
@@ -59,7 +63,16 @@ export async function handlePriceHistory(req: ApiRequest, res: ApiResponse, id: 
     WHERE family_id = m.family_id AND store = ${input.store}
       AND store = ANY(${activeStoreKeys})
       ${cursor}
-      ${input.search ? sql`AND strpos(lower(name || ' ' || coalesce(barcode, '')), lower(${input.search})) > 0` : sql``}
+      ${input.search ? sql`AND strpos(lower(name || ' ' || coalesce(barcode, '')), lower(${input.search})) > 0` : sql`
+        -- store_prices is unique on the history keys, including null barcodes.
+        -- Count a page plus lookahead on days strictly before the cursor day.
+        -- Keep the entire boundary day, or all history if there are too few rows.
+        AND observed_on >= coalesce((
+          SELECT observed_on FROM shopping_private.store_prices
+          WHERE family_id = m.family_id AND store = ${input.store}
+            ${before ? sql`AND observed_on < ${before.day}::date` : sql``}
+          ORDER BY observed_on DESC LIMIT 1 OFFSET ${pricePageSize}
+        ), '-infinity'::date)`}
     ORDER BY ${order} LIMIT ${pricePageSize + 1}
   `;
   // Keep timestamp microseconds in the cursor; JS Date would round different writes together.

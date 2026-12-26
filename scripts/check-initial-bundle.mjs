@@ -30,6 +30,9 @@ for (const token of ["bg-primary/10", "border-primary/20", "bg-muted/60"]) {
     throw new Error(`Missing production theme utility: ${token}`);
   }
 }
+if (/:not\(\[hidden\]\)\s*~\s*:not\(\[hidden\]\)/.test(css)) {
+  throw new Error("Tailwind sibling spacing makes Chromium restyle the grocery list on check-off");
+}
 const maximumGzipBytes = 125 * 1024;
 const accidentallyPreloaded = initialAssets.filter((asset) =>
   /(?:sortable|dnd)/i.test(asset.assetPath),

@@ -7,7 +7,7 @@ import { trackUsage } from "@/lib/usage";
 export function useShoppingMode() {
   const [shoppingMode, setMode] = useState(false);
   const [wakeEnabled, setWakeEnabled] = useState(false);
-  const wakeSupported = typeof navigator !== "undefined" && !!navigator.wakeLock?.request;
+  const wakeSupported = !!navigator.wakeLock?.request;
 
   function setShoppingMode(active: boolean) {
     setMode(active);

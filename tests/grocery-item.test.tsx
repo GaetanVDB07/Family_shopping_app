@@ -1,4 +1,4 @@
-import React from 'react'
+import type { ComponentProps } from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { GroceryItemComponent, groceryItemPropsAreEqual } from '../client/src/components/grocery-item'
@@ -21,6 +21,14 @@ const sampleItem: GroceryItem = {
   completedAt: null,
   archivedAt: null,
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
+}
+
+// No onUpdate by default: passing it turns on the edit button.
+function renderItem(props: Partial<ComponentProps<typeof GroceryItemComponent>> = {}) {
+  const onToggle = vi.fn()
+  const onDelete = vi.fn()
+  render(<GroceryItemComponent item={sampleItem} onToggle={onToggle} onDelete={onDelete} {...props} />)
+  return { onToggle, onDelete }
 }
 
 describe('GroceryItemComponent', () => {
@@ -57,17 +65,14 @@ describe('GroceryItemComponent', () => {
   })
 
   it('renders item name and triggers toggle', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    render(<GroceryItemComponent item={sampleItem} onToggle={onToggle} onDelete={onDelete} />)
+    const { onToggle } = renderItem()
     expect(screen.getByText('Milk')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Milk afvinken' }))
     expect(onToggle).toHaveBeenCalledWith(1)
   })
 
   it('disables destructive gestures and secondary actions in shopping mode', () => {
-    const onDelete = vi.fn()
-    render(<GroceryItemComponent item={sampleItem} shoppingMode onToggle={vi.fn()} onDelete={onDelete} onUpdate={vi.fn()} />)
+    const { onDelete } = renderItem({ shoppingMode: true, onUpdate: vi.fn() })
     expect(screen.queryByRole('button', { name: 'Milk verwijderen' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Milk bewerken' })).toBeNull()
     const name = screen.getByText('Milk')
@@ -79,7 +84,7 @@ describe('GroceryItemComponent', () => {
 
   it('edits euro prices and keeps the original price for conflict checks', async () => {
     const onUpdate = vi.fn()
-    render(<GroceryItemComponent item={{ ...sampleItem, priceCents: 159 }} onToggle={vi.fn()} onDelete={vi.fn()} onUpdate={onUpdate} />)
+    renderItem({ item: { ...sampleItem, priceCents: 159 }, onUpdate })
     expect(screen.getByText(/€\s*1,59/)).toBeVisible()
     fireEvent.click(screen.getByLabelText('Milk bewerken'))
     const price = screen.getByLabelText('Totaalprijs (€)')
@@ -96,25 +101,13 @@ describe('GroceryItemComponent', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-06-11T15:00:00.000Z'))
 
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    render(<GroceryItemComponent item={sampleItem} onToggle={onToggle} onDelete={onDelete} />)
+    renderItem()
     expect(screen.getByText(/door tester · vandaag/i)).toBeInTheDocument()
   })
 
   it('edits item details', async () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
     const onUpdate = vi.fn()
-
-    render(
-      <GroceryItemComponent
-        item={{ ...sampleItem, quantity: '1', unit: 'L', notes: 'Halfvol' }}
-        onToggle={onToggle}
-        onDelete={onDelete}
-        onUpdate={onUpdate}
-      />
-    )
+    renderItem({ item: { ...sampleItem, quantity: '1', unit: 'L', notes: 'Halfvol' }, onUpdate })
 
     expect(screen.getByText('1 L')).toBeVisible()
     expect(screen.getByText('Halfvol')).toBeVisible()
@@ -136,16 +129,7 @@ describe('GroceryItemComponent', () => {
   })
 
   it('does not treat touches on the reorder handle as swipe-to-delete gestures', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    render(
-      <GroceryItemComponent
-        item={sampleItem}
-        onToggle={onToggle}
-        onDelete={onDelete}
-        dragHandleProps={{ role: 'button', tabIndex: 0 }}
-      />
-    )
+    const { onDelete } = renderItem({ dragHandleProps: { role: 'button', tabIndex: 0 } })
 
     const handle = screen.getByRole('button', { name: 'Milk verslepen' })
 
@@ -162,19 +146,7 @@ describe('GroceryItemComponent', () => {
   })
 
   it('places delete between edit and the drag handle', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    const onUpdate = vi.fn()
-
-    render(
-      <GroceryItemComponent
-        item={sampleItem}
-        onToggle={onToggle}
-        onDelete={onDelete}
-        onUpdate={onUpdate}
-        dragHandleProps={{ role: 'button', tabIndex: 0 }}
-      />
-    )
+    renderItem({ onUpdate: vi.fn(), dragHandleProps: { role: 'button', tabIndex: 0 } })
 
     const editButton = screen.getByRole('button', { name: 'Milk bewerken' })
     const deleteButton = screen.getByRole('button', { name: 'Milk verwijderen' })
@@ -190,9 +162,7 @@ describe('GroceryItemComponent', () => {
   })
 
   it('reports a left swipe as a "swipe" delete', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    render(<GroceryItemComponent item={sampleItem} onToggle={onToggle} onDelete={onDelete} />)
+    const { onDelete } = renderItem()
 
     const name = screen.getByText('Milk')
     fireEvent.touchStart(name, { touches: [{ clientX: 120, clientY: 20 }] })
@@ -203,9 +173,7 @@ describe('GroceryItemComponent', () => {
   })
 
   it('reports a trash button click as a "button" delete', () => {
-    const onToggle = vi.fn()
-    const onDelete = vi.fn()
-    render(<GroceryItemComponent item={sampleItem} onToggle={onToggle} onDelete={onDelete} />)
+    const { onDelete } = renderItem()
 
     fireEvent.click(screen.getByRole('button', { name: 'Milk verwijderen' }))
 
