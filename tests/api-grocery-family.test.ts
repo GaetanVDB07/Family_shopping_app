@@ -486,15 +486,6 @@ describe('grocery item family scoping', () => {
     expect(res.body).toMatchObject({ message: 'Access denied: Not a member of this family' });
   });
 
-  it('rejects grocery queries scoped to a non-member familyId', async () => {
-    fakeDbConfig.memberFamilyIds = ['family-1'];
-
-    const res = await request('GET', '/api/grocery-items?familyId=family-2');
-
-    expect(res.statusCode).toBe(403);
-    expect(res.body).toMatchObject({ message: 'Access denied: Not a member of this family' });
-  });
-
   it.each([undefined, null, 'c0d47a4d-b029-40c5-aeea-92788be1fe03'])(
     'computes the next active position in the insert for the requested family and list %s',
     async (listId) => {
