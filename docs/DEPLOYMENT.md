@@ -1,6 +1,6 @@
 # Deployment Guide
 
-## Upgrade to 1.30.3
+## Upgrade for the receipt barcode index
 
 Back up the database and schedule both `npm run db:migrate -- --dry-run` and
 `npm run db:migrate` for a quiet period. Each pass builds the barcode index in
