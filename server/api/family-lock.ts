@@ -4,39 +4,22 @@ import { generateFamilyCode } from '../../shared/join-security.js';
 import { getDatabase, type Database, type Transaction } from './database.js';
 import { HttpError, requireFamilyId } from './http.js';
 
-export async function countFamilyAdmins(database: Database, familyId: string, options: { excludeUserId?: string } = {}) {
-  const { excludeUserId } = options;
-  const conditions = [
-    eq(familyMembers.familyId, familyId),
-    eq(familyMembers.role, 'admin'),
-  ];
-
-  if (excludeUserId) {
-    conditions.push(ne(familyMembers.userId, excludeUserId));
-  }
-
+export async function countFamilyMembers(database: Database, familyId: string, options: { excludeUserId?: string; role?: 'admin' } = {}) {
+  const { excludeUserId, role } = options;
   const [result] = await database
     .select({ value: count() })
     .from(familyMembers)
-    .where(and(...conditions));
+    .where(and(
+      eq(familyMembers.familyId, familyId),
+      role && eq(familyMembers.role, role),
+      excludeUserId ? ne(familyMembers.userId, excludeUserId) : undefined,
+    ));
 
   return Number(result?.value ?? 0);
 }
 
-export async function countFamilyMembers(database: Database, familyId: string, options: { excludeUserId?: string } = {}) {
-  const { excludeUserId } = options;
-  const conditions = [eq(familyMembers.familyId, familyId)];
-
-  if (excludeUserId) {
-    conditions.push(ne(familyMembers.userId, excludeUserId));
-  }
-
-  const [result] = await database
-    .select({ value: count() })
-    .from(familyMembers)
-    .where(and(...conditions));
-
-  return Number(result?.value ?? 0);
+export function countFamilyAdmins(database: Database, familyId: string, options: { excludeUserId?: string } = {}) {
+  return countFamilyMembers(database, familyId, { ...options, role: 'admin' });
 }
 
 // Helper function to generate unique family codes

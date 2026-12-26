@@ -31,7 +31,7 @@ const rowSchema = dealSchema.omit({ ean: true }).extend({
   name: field.min(1), brand: field.nullish(), quantity: field.nullish(),
 });
 
-type Folder = "spar_be" | "aldi_be";
+type Folder = z.output<typeof rowSchema>["retailer"];
 export function folderOffers(rows: unknown[], today: string, retailer: Folder) {
   const offers = new Map<string, StoreOffer>();
   for (const row of rows) {

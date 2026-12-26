@@ -97,11 +97,10 @@ function getAllowedOrigins() {
 
 export function applyCorsHeaders(req: ApiRequest, res: ApiResponse) {
   const origin = req.headers.origin;
-  const isDev = process.env.NODE_ENV !== 'production';
   const isLocalOrigin = origin && LOCAL_ORIGIN_PREFIXES.some((prefix) => origin.startsWith(prefix));
   const isConfiguredOrigin = origin && getAllowedOrigins().includes(origin);
 
-  if (origin && (isLocalOrigin && isDev || isConfiguredOrigin)) {
+  if (origin && (isLocalOrigin && !isProduction() || isConfiguredOrigin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }

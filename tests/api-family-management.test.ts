@@ -257,6 +257,9 @@ function createSelectBuilder(selectedFields?: unknown) {
       fakeDb.locks.push(lock);
       return this;
     },
+    orderBy() {
+      return this;
+    },
     then(resolve: any, reject: any) {
       return Promise.resolve(this.rows).then(resolve, reject);
     },
