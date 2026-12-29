@@ -300,7 +300,8 @@ flowchart LR
   Main -->|"auto sync workflow"| Develop
 
   subgraph GHA["GitHub Actions"]
-    CI["ci.yml<br/>check + test"]
+    CI["ci.yml<br/>validate + unit tests"]
+    E2E["e2e.yml<br/>local Supabase + Playwright"]
     Ver["version-bump.yml<br/>version rules"]
     Branch["branch-policy.yml<br/>source branch names"]
     Sync["sync-main-to-develop.yml"]
@@ -308,9 +309,11 @@ flowchart LR
   end
 
   Develop --> CI
+  Develop --> E2E
   Develop --> Ver
   Develop --> Branch
   Main --> CI
+  Main --> E2E
   Main --> Ver
   Main --> Sync
   Keep --> ProdURL["PROD_BASE_URL"]
@@ -323,7 +326,8 @@ also recognizes automated main syncs and Dependabot-authored updates.
 
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
-| `ci.yml` | PRs to `develop`/`main`, push to `develop` | `npm run check` + `npm test` |
+| `ci.yml` | PRs to `develop`/`main`, push to `develop` | Typecheck, verify schema, audit dependencies, build and run Vitest |
+| `e2e.yml` | PRs to `develop`/`main`, push to `develop` | Test the production build against disposable Supabase in mobile Chromium |
 | `version-bump.yml` | PRs to `develop`/`main` | Enforces version bump rules via `scripts/check-version-bump.mjs` |
 | `branch-policy.yml` | PRs to `develop` | Checks the source branch and the Dependabot exception |
 | `sync-main-to-develop.yml` | Push to `main` | Merges `main` back into `develop` through a PR that merges itself once the required checks pass |
@@ -380,9 +384,31 @@ All authenticated routes require a valid Supabase JWT in the `Authorization` hea
 
 ## 11. Testing
 
-- **Runner** — Vitest (`vitest.config.ts`)
-- **Environment** — jsdom with `@testing-library/react`
-- **Setup** — `tests/setup.ts`
+- **Unit tests** — Vitest (`vitest.config.ts`) uses Node by default. DOM tests use jsdom with `@testing-library/react` and `tests/setup.ts`.
+- **Release tests** — Playwright (`playwright.config.ts`) uses real Chromium and a local Supabase stack. See [release browser tests](../scripts/README.md#release-browser-tests) for setup and troubleshooting.
+
+The two workflows run independently. To find the slowest check on a PR,
+compare their completion times, including time queued for a runner.
+
+On a fresh hosted runner, the release workflow overlaps the Docker downloads
+with checkout. The CLI still verifies and starts the services. The build uses
+the disposable stack's credentials. Playwright waits for both the production
+build and Chromium's system libraries.
+
+```mermaid
+flowchart LR
+  Runner[Hosted runner] --> Images[Preload pinned images]
+  Runner --> Checkout[Checkout and Node setup]
+  Images -. Docker cache .-> Stack[Start Supabase]
+  Checkout --> Stack
+  Checkout --> Npm[npm ci] --> Shell[Chromium shell]
+  Checkout --> Libs[Chromium system libraries]
+  Stack --> DB[Check migrations twice and verify Auth]
+  Shell --> DB
+  DB --> Build[Production build]
+  Build --> Tests[Playwright]
+  Libs --> Tests
+```
 
 Test coverage includes API route logic (mocked Supabase/pg/Drizzle), React components, version bump scripts, and server utilities.
 

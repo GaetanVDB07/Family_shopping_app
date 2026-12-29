@@ -81,6 +81,11 @@ Open `http://localhost:5000`.
 - `npm run fix:start` - start a fix branch from develop with a version bump
 - `npm run hotfix:start` - start a hotfix branch from main with a version bump
 
+For a release check failure, see [Release browser tests](scripts/README.md#release-browser-tests)
+before running the suite locally. GitHub starts a fresh Supabase stack and runs
+six Playwright workers. Local runs use one worker and reset the selected test
+database by default. Use a separate disposable project.
+
 ## Repository Flow
 
 This repository uses a three-level branch flow:

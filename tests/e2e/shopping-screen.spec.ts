@@ -19,6 +19,9 @@ async function checkAccessibility(page: Page, screen: string) {
     .toBe(page.viewportSize()!.width);
 }
 
+// Each viewport creates its own account, family and uniquely named snapshot.
+// Let the next free worker pick up either case without waiting for the other.
+test.describe.configure({ mode: 'parallel' });
 test.use({ timezoneId: 'Europe/Brussels', locale: 'nl-BE', deviceScaleFactor: 1 });
 
 for (const [theme, width] of [['light', 320], ['dark', 390]] as const) {

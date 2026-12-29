@@ -172,6 +172,15 @@ Run `npm run test:e2e:local` on a disposable project for migration, concurrency,
 offline, accessibility and screenshot checks. The concurrency test uses six
 shoppers by default. Set `E2E_SHOPPERS` from 2 to 20 and optionally set
 `E2E_MAX_WRITE_P95_MS` to enforce a latency target for that environment.
+
+In the [hosted release check](../scripts/README.md#release-browser-tests),
+look for `flaky` in the Playwright summary even when the job is green. A test
+retry starts a new browser session. The weak-signal test separately checks
+that the app retries on its own in the original session. It verifies the
+saved rows while responses are still being dropped and after the connection
+recovers. To reproduce it on a disposable project, run
+`npm run test:e2e:local -- tests/e2e/connectivity.spec.ts`.
+
 Filter server logs for `client_error` to monitor errors by version, screen,
 and error class. Only authenticated, online clients report and reports are
 throttled per browser and server instance. Messages, URLs and stacks are omitted.

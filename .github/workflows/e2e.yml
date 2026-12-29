@@ -12,9 +12,25 @@ on:
 jobs:
   release-flow:
     name: Local Supabase release flow
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     steps:
+      # Start the four Docker downloads while checkout and Node setup run.
+      # These digests come from packages/stack/src/Artifacts.ts in Supabase CLI 3.8.0.
+      - name: Preload Supabase images
+        id: images
+        background: true
+        run: |
+          images=(
+            ghcr.io/supabase/cli/postgres:17.12.0.012-r0@sha256:997626519a7e706114c382bf5e297a66e70d0c34a60325c494f81b7089906381
+            ghcr.io/supabase/cli/realtime:v2.194.4-r0@sha256:7a73d0007c2dc2cef2ddaa99106b8803d956de6ee25d2717a0e34105cc853f98
+            ghcr.io/supabase/cli/auth:v2.200.0-r0@sha256:577b9222af5d4c8d8d49149280d5c6a59c997170eba9b558b3030d01c47bbd9a
+            ghcr.io/supabase/cli/postgrest:v16.8-r0@sha256:af4796f4afffbf489cf3a3b713c86f4cff9f443739dbead23a9da4afc3115a72
+          )
+          if ! printf '%s\n' "${images[@]}" | xargs -P 4 -n 1 timeout 30s docker pull --quiet; then
+            echo "::warning::Supabase will fetch missing images during normal startup."
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v7
 
@@ -24,14 +40,14 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Run release E2E flow
+      - name: Install project and browser dependencies alongside Supabase and run the release flow
+        env:
+          E2E_INSTALL_DEPENDENCIES: '1'
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/release-node-cache
+          npm_config_prefer_offline: 'true'
         run: npm run test:e2e:local
+
+      - wait: images
 
       - name: Upload Playwright artifacts
         if: failure()
