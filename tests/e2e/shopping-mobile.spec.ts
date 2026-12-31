@@ -66,6 +66,7 @@ test("store lists, weekly reminders, scan entry, budget and offline recovery", a
     await checkBalance();
     await button("Markt").tap();
     await page.getByRole("dialog").getByRole("button", { name: "Boodschappen", exact: true }).tap();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(button("Peren afvinken ongedaan maken")).toHaveCount(0);
     await button("Boodschappen").tap();
     await button("Markt").tap();
