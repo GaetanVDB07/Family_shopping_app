@@ -36,6 +36,7 @@ test("store lists, weekly reminders, scan entry, budget and offline recovery", a
     await button("Boodschappen").tap();
     await page.getByLabel("Nieuwe lijst").fill("Markt");
     await button("Lijst aanmaken").tap();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(button("Markt")).toBeVisible();
     await button("Scan").tap();
     await page.getByPlaceholder("8 of 12 tot 14 cijfers").fill("12345670");
